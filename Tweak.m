@@ -180,7 +180,7 @@ static int64_t XKEGetId(int slot) {
         if ([self hitTestInView:sub pointInWindow:pw event:e]) return YES;
     }
     if ([v isKindOfClass:[UIButton class]] || [v isKindOfClass:[UITextField class]]) {
-        return [v userInteractionEnabled] && ![v isHidden];
+        return [v isUserInteractionEnabled] && ![v isHidden];
     }
     return NO;
 }
