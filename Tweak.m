@@ -176,7 +176,7 @@ static void XKESaveListPos(CGPoint c) {
     [[NSUserDefaults standardUserDefaults] setObject:
      [NSString stringWithFormat:@"%0.0f,%0.0f", c.x, c.y] forKey:@"xke_list_pos"];
     [[NSUserDefaults standardUserDefaults] synchronize];
-    XKEUpdateHitRect(3, CGRectMake(c.x - 75, c.y - 17, 150, 34));  // listBtn 尺寸
+    XKEUpdateHitRect(5, CGRectMake(c.x - 60, c.y - 14, 120, 28));  // listBtn 尺寸(索引5)
 }
 @implementation XKEListBtn
 - (void)onPan:(UIPanGestureRecognizer *)g {
@@ -197,7 +197,7 @@ static BOOL XKEInRect(CGPoint p, CGRect r);   // 前置声明
 
 // ★ 命中矩形表：pointInside 每帧每次触摸都会被调用，绝不能在这里做递归/坐标变换/遍历子视图。
 //   这里只保存 window 坐标系下各交互控件的 frame，pointInside 里只做几个矩形比较。
-#define XKE_MAX_HITRECT 8
+#define XKE_MAX_HITRECT 12
 static CGRect xkeHitRects[XKE_MAX_HITRECT];
 static int xkeHitCount = 0;
 static BOOL xkeEditActive = NO;
@@ -364,7 +364,7 @@ static void XKEBuildUI(void) {
     [xkeWindow addSubview:pass];
 
     CGFloat sz = 42;   // ★ 缩小：58 -> 42
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < 5; i++) {   // ★ 5 个侠客按钮
         XKEBtn *b = [XKEBtn buttonWithType:UIButtonTypeCustom];
         [b setFrame:CGRectMake(0,0,sz,sz)]; [b setSlot:i];
         CGPoint c = CGPointMake(ls.width - 55 - i*52, 90 + i*56);   // 斜排
@@ -402,7 +402,8 @@ static void XKEBuildUI(void) {
     }
 
     // 「ID对照表」按钮：放到屏幕顶部中间（蓝框位置），可拖动，位置持久化
-    CGFloat lw = 150, lh = 34;
+    // ★ 缩小到刚好包住文字
+    CGFloat lw = 120, lh = 28;
     CGPoint lc = CGPointMake(ls.width * 0.50, ls.height * 0.033);
     NSString *lp = [[NSUserDefaults standardUserDefaults] stringForKey:@"xke_list_pos"];
     if (lp) {
@@ -418,15 +419,15 @@ static void XKEBuildUI(void) {
     [listBtn setTitleColor:[UIColor colorWithRed:0.95 green:0.78 blue:0.25 alpha:1] forState:UIControlStateNormal];
     [listBtn setBackgroundColor:[UIColor colorWithWhite:0.15 alpha:0.8]];
     [[listBtn layer] setCornerRadius:6];
-    [[listBtn titleLabel] setFont:[UIFont boldSystemFontOfSize:11]];
+    [[listBtn titleLabel] setFont:[UIFont boldSystemFontOfSize:10]];
     [listBtn addTarget:xkeHelper action:@selector(listHeroes:) forControlEvents:UIControlEventTouchUpInside];
     [listBtn addGestureRecognizer:[[UIPanGestureRecognizer alloc]
                                    initWithTarget:listBtn action:@selector(onPan:)]];
     [pass addSubview:listBtn];
     XKERegisterHitRect([listBtn frame]);   // 索引 3
 
-    // 一行小状态提示
-    xkeStatus = [[UILabel alloc] initWithFrame:CGRectMake(10, ls.height-46, ls.width-20, 22)];
+    // 一行小状态提示：★ 移到聊天频道栏上方（屏幕 ~0.81H 处），不再压在聊天栏下面
+    xkeStatus = [[UILabel alloc] initWithFrame:CGRectMake(10, ls.height - 220, ls.width-20, 20)];
     [xkeStatus setText:@"长按填ID / 点按切换"];
     [xkeStatus setTextColor:[UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1]];
     [xkeStatus setFont:[UIFont systemFontOfSize:9]];
@@ -435,12 +436,12 @@ static void XKEBuildUI(void) {
     [pass addSubview:xkeStatus];
 
     [xkeWindow setHidden:NO];
-    XKELog(@"v14 UI 创建, base=0x%lx", (unsigned long)XKESlide());
+    XKELog(@"v15 UI 创建, base=0x%lx", (unsigned long)XKESlide());
 }
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v14 注入 ===");
+    XKELog(@"=== XKE v15 注入 ===");
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         @try { XKEBuildUI(); }
