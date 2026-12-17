@@ -115,7 +115,7 @@ static void XKEBuildEdit(int slot, XKEBtn *btn);
 static void XKESavePos(int slot, CGPoint c) {
     [[NSUserDefaults standardUserDefaults] setObject:
      [NSString stringWithFormat:@"%0.0f,%0.0f", c.x, c.y]
-     forKey:[NSString stringWithFormat:@"xke6_pos_%d", slot]];
+     forKey:[NSString stringWithFormat:@"xke7_pos_%d", slot]];
     [[NSUserDefaults standardUserDefaults] synchronize];
 }
 static int64_t XKEGetId(int slot) {
@@ -234,25 +234,33 @@ static void XKEBuildEdit(int slot, XKEBtn *btn) {
 static void XKEBuildUI(void) {
     if (xkeWindow) return;
     if (!xkeHelper) xkeHelper = [[XKEHelper alloc] init];
-    CGSize ls = CGSizeMake(MAX([UIScreen mainScreen].bounds.size.width, [UIScreen mainScreen].bounds.size.height),
-                           MIN([UIScreen mainScreen].bounds.size.width, [UIScreen mainScreen].bounds.size.height));
+    // ★ 用 window scene 的真实坐标空间，绝不交换宽高：
+    //   游戏是横屏内容，但 scene.bounds 反映系统真实方向；交换宽高会让 window 被旋转90°，
+    //   文字和按钮全跟着竖过来（用户截图里"扫描侠客ID"竖排就是这个原因）。
     UIWindowScene *scene = nil;
     if (@available(iOS 13.0, *)) {
         for (UIScene *s in [[UIApplication sharedApplication] connectedScenes])
             if ([s isKindOfClass:[UIWindowScene class]]) { scene = (UIWindowScene *)s; break; }
     }
+    CGRect realBounds;
+    if (@available(iOS 13.0, *)) {
+        realBounds = scene ? scene.coordinateSpace.bounds : [UIScreen mainScreen].bounds;
+    } else {
+        realBounds = [UIScreen mainScreen].bounds;
+    }
+    CGSize ls = realBounds.size;
     if (scene) xkeWindow = [[UIWindow alloc] initWithWindowScene:scene];
-    else xkeWindow = [[UIWindow alloc] initWithFrame:CGRectMake(0,0,ls.width,ls.height)];
-    [xkeWindow setFrame:CGRectMake(0,0,ls.width,ls.height)];
+    else xkeWindow = [[UIWindow alloc] initWithFrame:realBounds];
+    [xkeWindow setFrame:realBounds];
     [xkeWindow setWindowLevel:UIWindowLevelAlert + 500];
     [xkeWindow setBackgroundColor:[UIColor clearColor]];
     [xkeWindow setUserInteractionEnabled:YES];
-    UIViewController *vc = [[UIViewController alloc] init];
-    [xkeWindow setRootViewController:vc];
-    [vc.view setBackgroundColor:[UIColor clearColor]];
-    XKEPass *pass = [[XKEPass alloc] initWithFrame:CGRectMake(0,0,ls.width,ls.height)];
+    // ★ 不设 rootViewController：rootVC 会按设备方向做 transform，
+    //   在强制横屏游戏里会把整个悬浮层旋转90°。直接加 view 到 window 最稳。
+    XKEPass *pass = [[XKEPass alloc] initWithFrame:realBounds];
+    [pass setBackgroundColor:[UIColor clearColor]];
     [pass setUserInteractionEnabled:YES];
-    [vc.view addSubview:pass];
+    [xkeWindow addSubview:pass];
 
     CGFloat sz = 58;
     for (int i = 0; i < 3; i++) {
@@ -260,7 +268,7 @@ static void XKEBuildUI(void) {
         [b setFrame:CGRectMake(0,0,sz,sz)]; [b setSlot:i];
         CGPoint c = CGPointMake(ls.width - 75 - i*66, 120 + i*80);
         NSString *ps = [[NSUserDefaults standardUserDefaults]
-                        stringForKey:[NSString stringWithFormat:@"xke6_pos_%d", i]];
+                        stringForKey:[NSString stringWithFormat:@"xke7_pos_%d", i]];
         if (ps) {
             NSArray *a = [ps componentsSeparatedByString:@","];
             if (a.count == 2) c = CGPointMake([a[0] floatValue], [a[1] floatValue]);
