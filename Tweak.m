@@ -163,6 +163,24 @@ static int64_t XKEGetId(int slot) {
 }
 @end
 
+// 「ID对照表」按钮：可拖动 + 点击复制对照表，位置持久化
+@interface XKEListBtn : UIButton
+- (void)onPan:(UIPanGestureRecognizer *)g;
+@end
+static void XKESaveListPos(CGPoint c) {
+    [[NSUserDefaults standardUserDefaults] setObject:
+     [NSString stringWithFormat:@"%0.0f,%0.0f", c.x, c.y] forKey:@"xke_list_pos"];
+    [[NSUserDefaults standardUserDefaults] synchronize];
+}
+@implementation XKEListBtn
+- (void)onPan:(UIPanGestureRecognizer *)g {
+    CGPoint t = [g translationInView:[self superview]];
+    [self setCenter:CGPointMake(self.center.x+t.x, self.center.y+t.y)];
+    [g setTranslation:CGPointMake(0, 0) inView:[self superview]];
+    if (g.state == UIGestureRecognizerStateEnded) XKESaveListPos(self.center);
+}
+@end
+
 @interface XKEPass : UIView @end
 @implementation XKEPass
 - (UIView *)hitTest:(CGPoint)pt withEvent:(UIEvent *)e {
@@ -253,52 +271,60 @@ static void XKESetStatus(NSString *s) { if (xkeStatus) xkeStatus.text = s; }
 static void XKEBuildEdit(int slot, XKEBtn *btn) {
     if (editMask) return;
     CGRect sf = [xkeWindow bounds];
+    // 缩小后的输入面板：放在屏幕上部（红框位置），键盘弹出时不会被下半屏键盘遮住
+    CGFloat bw = 240, bh = 118;
+    CGFloat bx = (sf.size.width - bw) / 2;
+    CGFloat by = sf.size.height * 0.10;   // 上部约 10% 处
     editMask = [[UIView alloc] initWithFrame:sf];
     [editMask setTag:999];
-    [editMask setBackgroundColor:[UIColor colorWithWhite:0 alpha:0.6]];
+    [editMask setBackgroundColor:[UIColor colorWithWhite:0 alpha:0.45]];
     [xkeWindow addSubview:editMask];
     UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc]
                                    initWithTarget:xkeHelper action:@selector(maskTap:)];
     [editMask addGestureRecognizer:tap];
 
-    editBox = [[UIView alloc] initWithFrame:CGRectMake((sf.size.width-280)/2,
-                                                        (sf.size.height-150)/2, 280, 150)];
+    editBox = [[UIView alloc] initWithFrame:CGRectMake(bx, by, bw, bh)];
     [editBox setBackgroundColor:[UIColor colorWithRed:0.1 green:0.11 blue:0.15 alpha:0.98]];
-    [[editBox layer] setCornerRadius:12];
+    [[editBox layer] setCornerRadius:10];
     [[editBox layer] setBorderColor:[UIColor colorWithRed:0.95 green:0.78 blue:0.25 alpha:1].CGColor];
-    [[editBox layer] setBorderWidth:1.5];
+    [[editBox layer] setBorderWidth:1.2];
     [editMask addSubview:editBox];
 
-    UILabel *lab = [[UILabel alloc] initWithFrame:CGRectMake(10,8,260,24)];
-    [lab setText:[NSString stringWithFormat:@"侠客%d 的 ID（int64 数字）", slot+1]];
+    UILabel *lab = [[UILabel alloc] initWithFrame:CGRectMake(6,4,bw-12,20)];
+    [lab setText:[NSString stringWithFormat:@"侠客%d ID", slot+1]];
     [lab setTextColor:[UIColor colorWithRed:0.95 green:0.78 blue:0.25 alpha:1]];
+    [lab setFont:[UIFont boldSystemFontOfSize:12]];
     [lab setTextAlignment:NSTextAlignmentCenter];
     [editBox addSubview:lab];
 
-    xkeHelper.tf = [[UITextField alloc] initWithFrame:CGRectMake(14,40,252,36)];
+    xkeHelper.tf = [[UITextField alloc] initWithFrame:CGRectMake(12,28,bw-24,32)];
     [xkeHelper.tf setBorderStyle:UITextBorderStyleRoundedRect];
     [xkeHelper.tf setBackgroundColor:[UIColor whiteColor]];
     [xkeHelper.tf setTextAlignment:NSTextAlignmentCenter];
+    [xkeHelper.tf setFont:[UIFont systemFontOfSize:13]];
+    [xkeHelper.tf setKeyboardType:UIKeyboardTypeNumberPad];
     NSString *cur = [[NSUserDefaults standardUserDefaults]
                      stringForKey:[NSString stringWithFormat:@"xke6_id_%d", slot]];
     [xkeHelper.tf setText:cur ?: @""];
-    [xkeHelper.tf setPlaceholder:@"例：2278006888595210752"];
+    [xkeHelper.tf setPlaceholder:@"int64 数字"];
     [editBox addSubview:xkeHelper.tf];
     xkeHelper.slot = slot; xkeHelper.btn = btn;
 
     UIButton *ok = [UIButton buttonWithType:UIButtonTypeSystem];
-    [ok setFrame:CGRectMake(160,90,100,40)];
+    [ok setFrame:CGRectMake(bw/2+6, bh-42, bw/2-16, 32)];
     [ok setTitle:@"确定" forState:UIControlStateNormal];
     [ok setBackgroundColor:[UIColor colorWithRed:0.12 green:0.45 blue:0.78 alpha:1]];
     [ok setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    [[ok titleLabel] setFont:[UIFont boldSystemFontOfSize:13]];
     [ok addTarget:xkeHelper action:@selector(okEdit:) forControlEvents:UIControlEventTouchUpInside];
     [editBox addSubview:ok];
 
     UIButton *cl = [UIButton buttonWithType:UIButtonTypeSystem];
-    [cl setFrame:CGRectMake(20,90,100,40)];
+    [cl setFrame:CGRectMake(10, bh-42, bw/2-16, 32)];
     [cl setTitle:@"取消" forState:UIControlStateNormal];
     [cl setBackgroundColor:[UIColor colorWithWhite:0.3 alpha:1]];
     [cl setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    [[cl titleLabel] setFont:[UIFont boldSystemFontOfSize:13]];
     [cl addTarget:xkeHelper action:@selector(closeEdit:) forControlEvents:UIControlEventTouchUpInside];
     [editBox addSubview:cl];
 }
@@ -367,15 +393,27 @@ static void XKEBuildUI(void) {
         [pass addSubview:b];
     }
 
-    // 一个小「ID对照表」按钮：点了把所有侠客 ID/战力复制到剪贴板
-    UIButton *listBtn = [UIButton buttonWithType:UIButtonTypeSystem];
-    [listBtn setFrame:CGRectMake(10, ls.height - 76, 96, 26)];
+    // 「ID对照表」按钮：放到屏幕顶部中间（蓝框位置），可拖动，位置持久化
+    CGFloat lw = 150, lh = 34;
+    CGPoint lc = CGPointMake(ls.width * 0.50, ls.height * 0.033);
+    NSString *lp = [[NSUserDefaults standardUserDefaults] stringForKey:@"xke_list_pos"];
+    if (lp) {
+        NSArray *a = [lp componentsSeparatedByString:@","];
+        if (a.count == 2) lc = CGPointMake([a[0] floatValue], [a[1] floatValue]);
+    }
+    lc.x = MAX(lw/2, MIN(lc.x, ls.width - lw/2));
+    lc.y = MAX(lh/2, MIN(lc.y, ls.height - lh/2));
+    XKEListBtn *listBtn = [XKEListBtn buttonWithType:UIButtonTypeCustom];
+    [listBtn setFrame:CGRectMake(0, 0, lw, lh)];
+    [listBtn setCenter:lc];
     [listBtn setTitle:@"ID对照表" forState:UIControlStateNormal];
     [listBtn setTitleColor:[UIColor colorWithRed:0.95 green:0.78 blue:0.25 alpha:1] forState:UIControlStateNormal];
-    [listBtn setBackgroundColor:[UIColor colorWithWhite:0.15 alpha:0.85]];
+    [listBtn setBackgroundColor:[UIColor colorWithWhite:0.15 alpha:0.8]];
     [[listBtn layer] setCornerRadius:6];
-    [[listBtn titleLabel] setFont:[UIFont boldSystemFontOfSize:10]];
+    [[listBtn titleLabel] setFont:[UIFont boldSystemFontOfSize:11]];
     [listBtn addTarget:xkeHelper action:@selector(listHeroes:) forControlEvents:UIControlEventTouchUpInside];
+    [listBtn addGestureRecognizer:[[UIPanGestureRecognizer alloc]
+                                   initWithTarget:listBtn action:@selector(onPan:)]];
     [pass addSubview:listBtn];
 
     // 一行小状态提示
@@ -388,12 +426,12 @@ static void XKEBuildUI(void) {
     [pass addSubview:xkeStatus];
 
     [xkeWindow setHidden:NO];
-    XKELog(@"v11 UI 创建, slide=0x%lx", (unsigned long)XKESlide());
+    XKELog(@"v13 UI 创建, base=0x%lx", (unsigned long)XKESlide());
 }
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v11 注入 ===");
+    XKELog(@"=== XKE v13 注入 ===");
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         @try { XKEBuildUI(); }
