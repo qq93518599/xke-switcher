@@ -26,6 +26,16 @@
 
 #pragma mark - ===== RVA 常量 =====
 static const uintptr_t RVA_REQ_CHANGE_CAPTAIN = 0x41D57C8;
+static const uintptr_t RVA_CPM_INSTANCE       = 0x33759C4;   // CardPlayerManager.get_Instance()
+
+// il2cpp.h 精确字段偏移（arm64）
+#define DIC_FIELD_OFFSET      0x18   // CardPlayerManager._cardPlayerDic
+#define DIC_VALUESLOTS        0x28   // Dictionary.valueSlots (CardPlayer_array*)
+#define DIC_COUNT             0x38   // Dictionary.count
+#define ARRAY_DATA_OFFSET      0x20   // Il2CppArray: klass+monitor+bounds+max_length
+#define CP_PLAYERID           0x20   // CardPlayer._playerID (int64)
+#define CP_FIGHTINGCAPACITY   0x3C   // CardPlayer._fightingCapacity (int32)
+#define CP_SATIETY_OFFSET     0x00   // 见下方说明（不参与核心逻辑）
 
 static uintptr_t gSlide = 0;
 static NSMutableString *xkeLogBuffer = nil;
@@ -58,6 +68,37 @@ static void XKEDoSwitch(int64_t heroId) {
     FnReqChangeCaptain fn = (FnReqChangeCaptain)fnaddr;
     fn(heroId, NULL);   // 隐藏 MethodInfo* 参数
     XKELog(@"ReqChangeCaptain 已调用；等 2~5 秒看屏幕战力变化");
+}
+
+#pragma mark - ===== 侠客ID对照表 =====
+typedef void *(*FnGetInstance)(const void *);
+
+// 遍历 CardPlayerManager._cardPlayerDic，把所有侠客 ID/战力复制到剪贴板
+static NSString *XKEListHeroes(void) {
+    uintptr_t instFn = XKESlide() + RVA_CPM_INSTANCE;
+    FnGetInstance gi = (FnGetInstance)instFn;
+    uint8_t *mgr = (uint8_t *)gi(NULL);   // 静态方法隐藏 MethodInfo* 参数
+    if (!mgr) return @"get_Instance 返回空";
+    uint8_t *dic = *(uint8_t **)(mgr + DIC_FIELD_OFFSET);
+    if (!dic) return @"_cardPlayerDic 为空（可能还没进游戏/未加载角色）";
+    uint8_t *valueSlots = *(uint8_t **)(dic + DIC_VALUESLOTS);
+    int32_t count = *(int32_t *)(dic + DIC_COUNT);
+    if (!valueSlots || count <= 0 || count > 500) return [NSString stringWithFormat:@"字典异常 count=%d", count];
+
+    NSMutableString *out = [NSMutableString string];
+    [out appendFormat:@"共 %d 个侠客（ID=可填的int64, 战力=屏幕显示值）\n", count];
+    int ok = 0;
+    for (int32_t i = 0; i < count; i++) {
+        uint8_t *cp = *(uint8_t **)(valueSlots + ARRAY_DATA_OFFSET + i * sizeof(void *));
+        if (!cp) continue;
+        int64_t pid = *(int64_t *)(cp + CP_PLAYERID);
+        int32_t fc  = *(int32_t *)(cp + CP_FIGHTINGCAPACITY);
+        if (pid <= 0) continue;
+        [out appendFormat:@"%d. ID=%lld  战力=%d\n", ok + 1, (long long)pid, fc];
+        ok++;
+    }
+    [out appendFormat:@"\n有效 %d 个。长按按钮把想切的ID填进去即可。", ok];
+    return out;
 }
 
 #pragma mark - ===== UI =====
@@ -149,6 +190,7 @@ static BOOL XKEInRect(CGPoint p, CGRect r);   // 前置声明
 - (void)closeEdit:(id)s;
 - (void)okEdit:(id)s;
 - (void)maskTap:(UITapGestureRecognizer *)g;
+- (void)listHeroes:(id)s;
 @property (nonatomic, strong) UITextField *tf;
 @property (nonatomic, assign) int slot;
 @property (nonatomic, strong) XKEBtn *btn;
@@ -185,6 +227,12 @@ static void XKESetStatus(NSString *s) { if (xkeStatus) xkeStatus.text = s; }
                   forState:UIControlStateNormal];
     }
     [self closeEdit:nil];
+}
+- (void)listHeroes:(id)s {
+    NSString *r = XKEListHeroes();
+    [UIPasteboard generalPasteboard].string = r;
+    XKELog(@"列角色: %@", r.length > 300 ? [r substringToIndex:300] : r);
+    XKESetStatus(@"ID对照表已复制到剪贴板→粘贴查看");
 }
 @end
 
@@ -305,7 +353,18 @@ static void XKEBuildUI(void) {
         [pass addSubview:b];
     }
 
-    // 只留一行小状态提示，不再有扫描/日志按钮
+    // 一个小「ID对照表」按钮：点了把所有侠客 ID/战力复制到剪贴板
+    UIButton *listBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+    [listBtn setFrame:CGRectMake(10, ls.height - 76, 96, 26)];
+    [listBtn setTitle:@"ID对照表" forState:UIControlStateNormal];
+    [listBtn setTitleColor:[UIColor colorWithRed:0.95 green:0.78 blue:0.25 alpha:1] forState:UIControlStateNormal];
+    [listBtn setBackgroundColor:[UIColor colorWithWhite:0.15 alpha:0.85]];
+    [[listBtn layer] setCornerRadius:6];
+    [[listBtn titleLabel] setFont:[UIFont boldSystemFontOfSize:10]];
+    [listBtn addTarget:xkeHelper action:@selector(listHeroes:) forControlEvents:UIControlEventTouchUpInside];
+    [pass addSubview:listBtn];
+
+    // 一行小状态提示
     xkeStatus = [[UILabel alloc] initWithFrame:CGRectMake(10, ls.height-46, ls.width-20, 22)];
     [xkeStatus setText:@"长按填ID / 点按切换"];
     [xkeStatus setTextColor:[UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1]];
@@ -315,12 +374,12 @@ static void XKEBuildUI(void) {
     [pass addSubview:xkeStatus];
 
     [xkeWindow setHidden:NO];
-    XKELog(@"v10 UI 创建, slide=0x%lx", (unsigned long)XKESlide());
+    XKELog(@"v11 UI 创建, slide=0x%lx", (unsigned long)XKESlide());
 }
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v10 注入 ===");
+    XKELog(@"=== XKE v11 注入 ===");
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         @try { XKEBuildUI(); }
