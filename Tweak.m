@@ -1,13 +1,14 @@
 //
-//  XKEProbe v3 — 指尖江湖 iOS 注入探测 + 悬浮窗
-//  ==================================================
-//  v3 改动（针对"日志弹窗横竖屏乱跳、截图不全"）：
-//   1) 去掉 UIAlertController 日志弹窗
-//   2) 加【复制日志】按钮：点一下把全部日志复制到系统剪贴板
-//      -> 打开备忘录/微信直接粘贴发我，不用截图
-//   3) 日志写多路径（App Documents / tmp），路径在界面显示
-//   4) 日志精简：只保留关键行（IMAGE/SYM/摘要），不刷屏
-//   5) 保留 v2 的触摸修复（initWithWindowScene）+ 按钮点击反馈
+//  XKE v5 — 指尖江湖 iOS 悬浮按钮（斜排三块 / 可拖动 / 可编辑文字 / 锁定横屏）
+//  ==============================================================================
+//  v5 改动：
+//   1) 三个斜排小方块按钮（仿蓝框大小），每个可独立拖动，位置持久化
+//   2) 蓝底 + 长按编辑文字（头像拿不到，用文字代替），文字持久化
+//   3) 【锁定横屏】固定横屏坐标系 + rootVC 只支持 landscape，按钮不再横竖乱跳
+//   4) 空白触摸穿透到游戏，不影响游戏操作
+//
+//  注：v3 日志显示 lua/il2cpp 符号全 MISS，iOS 版暂无法走 ReqChangeCaptain。
+//      本版先把悬浮按钮做到好用，点击仅反馈日志，切人逻辑待后续方案。
 //
 
 #import <UIKit/UIKit.h>
@@ -18,13 +19,8 @@
 #import <stdarg.h>
 #import <string.h>
 
-#pragma mark - ===== 配置：三个侠客（探测版不切人） =====
-static const char *XKEHeroIDs[3]   = { "", "", "" };
-static const char *XKEHeroNames[3] = { "侠客1", "侠客2", "侠客3" };
-
-#pragma mark - ===== 日志（精简 + 多路径 + 内存） =====
+#pragma mark - ===== 日志 =====
 static NSMutableString *xkeLogBuffer = nil;
-static UILabel *xkeStatusLabel = nil;
 
 static NSString *XKEDocLogPath(void) {
     return [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/xke_switcher.log"];
@@ -36,152 +32,178 @@ static void XKELog(NSString *fmt, ...) {
     NSString *s = [[NSString alloc] initWithFormat:fmt arguments:ap];
     va_end(ap);
     if (!xkeLogBuffer) xkeLogBuffer = [NSMutableString string];
-    // 限制长度，防止剪贴板/文件过大
-    if (xkeLogBuffer.length > 60000) return;
-    [xkeLogBuffer appendFormat:@"%@\n", s];
-
-    NSArray *paths = @[
-        XKEDocLogPath(),
-        [NSTemporaryDirectory() stringByAppendingPathComponent:@"xke_switcher.log"],
-        @"/tmp/xke_switcher.log"
-    ];
-    for (NSString *p in paths) {
-        FILE *f = fopen([p fileSystemRepresentation], "a");
-        if (f) { fprintf(f, "%s\n", [s UTF8String]); fclose(f); }
-    }
+    if (xkeLogBuffer.length < 60000) [xkeLogBuffer appendFormat:@"%@\n", s];
+    FILE *f = fopen([XKEDocLogPath() fileSystemRepresentation], "a");
+    if (f) { fprintf(f, "%s\n", [s UTF8String]); fclose(f); }
     NSLog(@"[XKE] %@", s);
 }
 
-static void XKESetStatus(NSString *s) {
-    if (xkeStatusLabel) xkeStatusLabel.text = s;
+#pragma mark - ===== 固定横屏尺寸 =====
+static CGSize XKELandscapeSize(void) {
+    CGRect b = [[UIScreen mainScreen] bounds];
+    return CGSizeMake(MAX(b.size.width, b.size.height), MIN(b.size.width, b.size.height));
 }
 
-#pragma mark - ===== 安全符号探测（精简输出） =====
-static NSString *XKEProbe(void) {
-    XKELog(@"=== XKE v3 探测开始 ===");
-    XKELog(@"iOS=%@ bundle=%@ ver=%@",
-           [UIDevice currentDevice].systemVersion,
-           [NSBundle mainBundle].bundleIdentifier,
-           [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"]);
-
-    int n = _dyld_image_count();
-    int imgHits = 0;
-    for (int i = 0; i < n; i++) {
-        const char *p = _dyld_get_image_name(i);
-        if (!p) continue;
-        NSString *ns = [NSString stringWithUTF8String:p];
-        BOOL hit = [ns rangeOfString:@"lua" options:NSCaseInsensitiveSearch].location != NSNotFound ||
-                   [ns rangeOfString:@"il2cpp" options:NSCaseInsensitiveSearch].location != NSNotFound ||
-                   [ns rangeOfString:@"jx3" options:NSCaseInsensitiveSearch].location != NSNotFound ||
-                   [ns rangeOfString:@"slua" options:NSCaseInsensitiveSearch].location != NSNotFound;
-        if (hit) { XKELog(@"IMAGE %@", [ns lastPathComponent]); imgHits++; }
-    }
-
-    const char *syms[] = {
-        "lua_gettop", "lua_settop", "luaL_loadstring", "lua_pcallk", "lua_tolstring",
-        "lua_pushstring", "lua_pushcclosure", "lua_pushinteger", "lua_call",
-        "il2cpp_domain_get", "il2cpp_domain_get_assemblies", "il2cpp_assembly_get_image",
-        "il2cpp_image_get_class_count", "il2cpp_image_get_class", "il2cpp_class_get_name",
-        "il2cpp_class_get_fields", "il2cpp_field_get_name", "il2cpp_field_get_offset",
-        "il2cpp_field_get_value_object", "il2cpp_class_get_method_from_name",
-        "il2cpp_runtime_invoke", "il2cpp_string_new", "il2cpp_thread_attach",
-        "il2cpp_object_get_class", "il2cpp_object_unbox",
-        NULL
-    };
-    int okCount = 0;
-    BOOL luaOK = NO, il2cppOK = NO;
-    for (int i = 0; syms[i] != NULL; i++) {
-        void *p = dlsym(RTLD_DEFAULT, syms[i]);
-        void *found = p;
-        if (!found) {
-            for (int j = 0; j < n && !found; j++) {
-                const char *path = _dyld_get_image_name(j);
-                if (!path) continue;
-                void *h = dlopen(path, RTLD_LAZY | RTLD_NOLOAD);
-                if (!h) continue;
-                found = dlsym(h, syms[i]);
-                dlclose(h);
-            }
-        }
-        if (found) {
-            okCount++;
-            XKELog(@"SYM OK %s", syms[i]);
-            if (strstr(syms[i], "lua")) luaOK = YES;
-            if (strstr(syms[i], "il2cpp")) il2cppOK = YES;
-        } else {
-            XKELog(@"SYM MISS %s", syms[i]);
-        }
-    }
-    XKELog(@"=== 结束 镜像命中=%d 符号命中=%d lua=%@ il2cpp=%@ ===",
-           imgHits, okCount, luaOK ? @"OK" : @"无", il2cppOK ? @"OK" : @"无");
-    XKELog(@"日志路径: %@", XKEDocLogPath());
-
-    return [NSString stringWithFormat:@"镜像%d 符号%d lua:%@ il2cpp:%@",
-            imgHits, okCount, luaOK ? @"OK" : @"无", il2cppOK ? @"OK" : @"无"];
+#pragma mark - ===== 锁横屏的 rootVC =====
+@interface XKERootVC : UIViewController
+@end
+@implementation XKERootVC
+- (BOOL)shouldAutorotate { return YES; }
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations {
+    return UIInterfaceOrientationMaskLandscape;   // 只支持横屏 -> 悬浮窗不再竖屏
 }
+- (UIInterfaceOrientation)preferredInterfaceOrientationForPresentation {
+    return UIInterfaceOrientationLandscapeRight;
+}
+- (BOOL)prefersStatusBarHidden { return YES; }
+@end
 
-#pragma mark - ===== UI =====
+#pragma mark - ===== 穿透容器 =====
+@interface XKEPassView : UIView
+@end
+@implementation XKEPassView
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    UIView *hit = [super hitTest:point withEvent:event];
+    return (hit == self) ? nil : hit;   // 空白穿透游戏
+}
+@end
+
+#pragma mark - ===== 按钮 =====
 static UIWindow *xkeWindow = nil;
+static UIView *editMask = nil;
+static XKERootVC *xkeRoot = nil;
 
-@interface XKEDragView : UIView
-@end
-@implementation XKEDragView
-- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
-    UITouch *t = [touches anyObject];
-    CGPoint p = [t locationInView:[self superview]];
-    CGPoint prev = [t previousLocationInView:[self superview]];
-    CGPoint d = CGPointMake(p.x - prev.x, p.y - prev.y);
-    [xkeWindow setCenter:CGPointMake(xkeWindow.center.x + d.x, xkeWindow.center.y + d.y)];
-}
-@end
-
-@interface XKEButton : UIButton
+@interface XKEHeroButton : UIButton
 @property (nonatomic, assign) int slot;
-- (void)xkeTap:(id)sender;
+- (void)onTap;
+- (void)onLong:(UILongPressGestureRecognizer *)g;
+- (void)onPan:(UIPanGestureRecognizer *)g;
 @end
-@implementation XKEButton
-- (void)xkeTap:(id)sender {
-    const char *hid = XKEHeroIDs[self.slot];
-    NSString *msg = (!hid || !*hid) ?
-        [NSString stringWithFormat:@"侠客%d 未配ID(探测版)", self.slot + 1] :
-        [NSString stringWithFormat:@"将切侠客%d", self.slot + 1];
-    XKELog(@"[点击] slot=%d", self.slot + 1);
-    [self setTitle:@"✓ 已点到" forState:UIControlStateNormal];
-    XKESetStatus(msg);
-    __weak XKEButton *w = self;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)),
+
+static void XKESavePos(int slot, CGPoint c) {
+    NSString *v = [NSString stringWithFormat:@"%0.0f,%0.0f", c.x, c.y];
+    [[NSUserDefaults standardUserDefaults] setObject:v
+        forKey:[NSString stringWithFormat:@"xke5_pos_%d", slot + 1]];
+    [[NSUserDefaults standardUserDefaults] synchronize];
+}
+
+static void XKEShowEditor(int slot, XKEHeroButton *btn);
+
+@implementation XKEHeroButton
+- (void)onTap {
+    XKELog(@"[点击] 侠客%d（探测版，暂不切人）", self.slot + 1);
+    NSString *old = self.currentTitle ?: @"";
+    [self setTitle:@"✓" forState:UIControlStateNormal];
+    __weak XKEHeroButton *w = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.9 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
-        [w setTitle:[NSString stringWithUTF8String:XKEHeroNames[w.slot]] forState:UIControlStateNormal];
+        [w setTitle:old forState:UIControlStateNormal];
     });
 }
-@end
-
-@interface XKEHelper : NSObject
-- (void)copyLog:(id)sender;
-@end
-@implementation XKEHelper
-- (void)copyLog:(id)sender {
-    NSString *txt = xkeLogBuffer ? [NSString stringWithString:xkeLogBuffer] : @"(空)";
-    [UIPasteboard generalPasteboard].string = txt;
-    UIButton *b = (UIButton *)sender;
-    if ([b isKindOfClass:[UIButton class]]) {
-        [b setTitle:[NSString stringWithFormat:@"✓已复制 %lu字", (unsigned long)txt.length]
-           forState:UIControlStateNormal];
-        __weak UIButton *wb = b;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2 * NSEC_PER_SEC)),
-                       dispatch_get_main_queue(), ^{
-            [wb setTitle:@"复制日志(粘贴发我)" forState:UIControlStateNormal];
-        });
-    }
-    XKESetStatus(@"日志已复制→粘贴到微信/备忘录发我");
+- (void)onLong:(UILongPressGestureRecognizer *)g {
+    if (g.state == UIGestureRecognizerStateBegan) XKEShowEditor(self.slot, self);
+}
+- (void)onPan:(UIPanGestureRecognizer *)g {
+    CGPoint t = [g translationInView:[self superview]];
+    [self setCenter:CGPointMake(self.center.x + t.x, self.center.y + t.y)];
+    [g setTranslation:CGPointZero inView:[self superview]];
+    if (g.state == UIGestureRecognizerStateEnded) XKESavePos(self.slot, self.center);
 }
 @end
 
-static XKEHelper *xkeHelper = nil;
+#pragma mark - ===== 文字编辑浮层（横屏坐标） =====
+@interface XKEEditor : NSObject
+@property (nonatomic, assign) int slot;
+@property (nonatomic, strong) UITextField *tf;
+@property (nonatomic, strong) UIView *mask;
+@property (nonatomic, strong) XKEHeroButton *btn;
+- (void)onOK;
+- (void)onCancel;
+@end
 
-static void XKEBuildFloatingUI(void) {
+@implementation XKEEditor
+- (void)onOK {
+    NSString *t = [self.tf text];
+    if (!t || [t length] == 0) t = [NSString stringWithFormat:@"侠客%d", self.slot + 1];
+    [[NSUserDefaults standardUserDefaults] setObject:t
+        forKey:[NSString stringWithFormat:@"xke5_title_%d", self.slot + 1]];
+    [[NSUserDefaults standardUserDefaults] synchronize];
+    [self.btn setTitle:t forState:UIControlStateNormal];
+    XKELog(@"[编辑] 按钮%d 文字=%@", self.slot + 1, t);
+    [self onCancel];
+}
+- (void)onCancel {
+    [self.mask removeFromSuperview];
+    if (editMask == self.mask) editMask = nil;
+}
+@end
+
+static XKEEditor *xkeEditor = nil;
+
+static void XKEShowEditor(int slot, XKEHeroButton *btn) {
+    if (editMask) return;
+    CGSize ls = XKELandscapeSize();
+    editMask = [[UIView alloc] initWithFrame:CGRectMake(0, 0, ls.width, ls.height)];
+    [editMask setBackgroundColor:[UIColor colorWithWhite:0 alpha:0.55]];
+    [xkeRoot.view addSubview:editMask];
+
+    CGFloat bw = 260, bh = 140;
+    UIView *box = [[UIView alloc] initWithFrame:CGRectMake((ls.width - bw) / 2,
+                                                           (ls.height - bh) / 2, bw, bh)];
+    [box setBackgroundColor:[UIColor colorWithRed:0.11 green:0.12 blue:0.16 alpha:0.98]];
+    [[box layer] setCornerRadius:12];
+    [[box layer] setBorderColor:[UIColor colorWithRed:0.95 green:0.78 blue:0.25 alpha:1].CGColor];
+    [[box layer] setBorderWidth:1.5];
+    [editMask addSubview:box];
+
+    UILabel *lab = [[UILabel alloc] initWithFrame:CGRectMake(10, 8, bw - 20, 22)];
+    [lab setText:[NSString stringWithFormat:@"编辑按钮%d 文字（侠客名字）", slot + 1]];
+    [lab setTextColor:[UIColor colorWithRed:0.95 green:0.78 blue:0.25 alpha:1]];
+    [lab setFont:[UIFont boldSystemFontOfSize:13]];
+    [lab setTextAlignment:NSTextAlignmentCenter];
+    [box addSubview:lab];
+
+    if (!xkeEditor) xkeEditor = [[XKEEditor alloc] init];
+    [xkeEditor setSlot:slot];
+    [xkeEditor setBtn:btn];
+    [xkeEditor setMask:editMask];
+
+    UITextField *tf = [[UITextField alloc] initWithFrame:CGRectMake(14, 36, bw - 28, 36)];
+    [tf setBorderStyle:UITextBorderStyleRoundedRect];
+    [tf setBackgroundColor:[UIColor whiteColor]];
+    [tf setTextAlignment:NSTextAlignmentCenter];
+    [tf setReturnKeyType:UIReturnKeyDone];
+    [tf setPlaceholder:@"输入侠客名字"];
+    NSString *saved = [[NSUserDefaults standardUserDefaults]
+                       stringForKey:[NSString stringWithFormat:@"xke5_title_%d", slot + 1]];
+    [tf setText:saved ?: (btn.currentTitle ?: [NSString stringWithFormat:@"侠客%d", slot + 1])];
+    [box addSubview:tf];
+    [xkeEditor setTf:tf];
+
+    UIButton *ok = [UIButton buttonWithType:UIButtonTypeSystem];
+    [ok setFrame:CGRectMake(bw - 90, 88, 76, 38)];
+    [ok setTitle:@"确定" forState:UIControlStateNormal];
+    [ok setBackgroundColor:[UIColor colorWithRed:0.12 green:0.45 blue:0.78 alpha:1]];
+    [ok setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    [[ok layer] setCornerRadius:8];
+    [ok addTarget:xkeEditor action:@selector(onOK) forControlEvents:UIControlEventTouchUpInside];
+    [box addSubview:ok];
+
+    UIButton *cancel = [UIButton buttonWithType:UIButtonTypeSystem];
+    [cancel setFrame:CGRectMake(14, 88, 76, 38)];
+    [cancel setTitle:@"取消" forState:UIControlStateNormal];
+    [cancel setBackgroundColor:[UIColor colorWithWhite:0.3 alpha:1]];
+    [cancel setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    [[cancel layer] setCornerRadius:8];
+    [cancel addTarget:xkeEditor action:@selector(onCancel) forControlEvents:UIControlEventTouchUpInside];
+    [box addSubview:cancel];
+
+    [tf becomeFirstResponder];
+}
+
+#pragma mark - ===== 构建（固定横屏坐标） =====
+static void XKEBuildUI(void) {
     if (xkeWindow) return;
-    if (!xkeHelper) xkeHelper = [[XKEHelper alloc] init];
 
     UIWindowScene *scene = nil;
     if (@available(iOS 13.0, *)) {
@@ -189,79 +211,78 @@ static void XKEBuildFloatingUI(void) {
             if ([s isKindOfClass:[UIWindowScene class]]) { scene = (UIWindowScene *)s; break; }
         }
     }
+    CGSize ls = XKELandscapeSize();
+    CGRect frame = CGRectMake(0, 0, ls.width, ls.height);   // 固定横屏尺寸
+
     if (scene) xkeWindow = [[UIWindow alloc] initWithWindowScene:scene];
-    else xkeWindow = [[UIWindow alloc] initWithFrame:CGRectMake(0, 0, 0, 0)];
-    [xkeWindow setFrame:CGRectMake(10, 100, 200, 268)];
+    else xkeWindow = [[UIWindow alloc] initWithFrame:frame];
+    [xkeWindow setFrame:frame];
     [xkeWindow setWindowLevel:UIWindowLevelAlert + 500];
     [xkeWindow setBackgroundColor:[UIColor clearColor]];
-    [xkeWindow setHidden:NO];
     [xkeWindow setUserInteractionEnabled:YES];
 
-    UIViewController *vc = [[UIViewController alloc] init];
-    [vc.view setBackgroundColor:[UIColor clearColor]];
-    [xkeWindow setRootViewController:vc];
+    xkeRoot = [[XKERootVC alloc] init];
+    [xkeWindow setRootViewController:xkeRoot];
+    [xkeRoot.view setFrame:frame];
+    [xkeRoot.view setBackgroundColor:[UIColor clearColor]];
 
-    UIView *panel = [[UIView alloc] initWithFrame:[xkeWindow bounds]];
-    [panel setBackgroundColor:[UIColor colorWithWhite:0.0 alpha:0.8]];
-    [[panel layer] setCornerRadius:10];
-    [[panel layer] setBorderColor:[UIColor colorWithRed:0.95 green:0.78 blue:0.25 alpha:1].CGColor];
-    [[panel layer] setBorderWidth:1.5];
-    [panel setUserInteractionEnabled:YES];
-    [[vc view] addSubview:panel];
+    XKEPassView *pass = [[XKEPassView alloc] initWithFrame:frame];
+    [pass setBackgroundColor:[UIColor clearColor]];
+    [pass setUserInteractionEnabled:YES];
+    [xkeRoot.view addSubview:pass];
 
-    XKEDragView *drag = [[XKEDragView alloc] initWithFrame:CGRectMake(0, 0, 200, 32)];
-    [drag setBackgroundColor:[UIColor colorWithRed:0.15 green:0.16 blue:0.2 alpha:1]];
-    [panel addSubview:drag];
-    UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, 200, 32)];
-    [title setText:@"XKE v3 侠客切换"];
-    [title setTextColor:[UIColor colorWithRed:0.95 green:0.78 blue:0.25 alpha:1]];
-    [title setFont:[UIFont boldSystemFontOfSize:13]];
-    [title setTextAlignment:NSTextAlignmentCenter];
-    [drag addSubview:title];
-
+    CGFloat size = 58;
     for (int i = 0; i < 3; i++) {
-        XKEButton *b = [XKEButton buttonWithType:UIButtonTypeSystem];
-        [b setFrame:CGRectMake(10, 40 + i * 46, 180, 38)];
+        XKEHeroButton *b = [XKEHeroButton buttonWithType:UIButtonTypeCustom];
+        [b setFrame:CGRectMake(0, 0, size, size)];
         [b setSlot:i];
-        [b setTitle:[NSString stringWithUTF8String:XKEHeroNames[i]] forState:UIControlStateNormal];
+
+        // 斜着排：右上 -> 左下（基于固定横屏尺寸，不再随方向跳）
+        CGPoint c = CGPointMake(ls.width - 70 - i * 64, 130 + i * 78);
+        NSString *pk = [NSString stringWithFormat:@"xke5_pos_%d", i + 1];
+        NSString *ps = [[NSUserDefaults standardUserDefaults] stringForKey:pk];
+        if (ps) {
+            NSArray *a = [ps componentsSeparatedByString:@","];
+            if ([a count] == 2)
+                c = CGPointMake([[a objectAtIndex:0] floatValue], [[a objectAtIndex:1] floatValue]);
+        }
+        // 越界保护（横竖屏尺寸变化时把按钮拉回可见区）
+        c.x = MAX(size / 2, MIN(c.x, ls.width - size / 2));
+        c.y = MAX(size / 2, MIN(c.y, ls.height - size / 2));
+        [b setCenter:c];
+
+        NSString *tk = [NSString stringWithFormat:@"xke5_title_%d", i + 1];
+        NSString *tt = [[NSUserDefaults standardUserDefaults] stringForKey:tk];
+        if (!tt) tt = [NSString stringWithFormat:@"侠客%d", i + 1];
+        [b setTitle:tt forState:UIControlStateNormal];
         [b setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
-        [b setBackgroundColor:[UIColor colorWithRed:0.12 green:0.45 blue:0.78 alpha:1]];
-        [[b layer] setCornerRadius:8];
-        [b addTarget:b action:@selector(xkeTap:) forControlEvents:UIControlEventTouchUpInside];
-        [panel addSubview:b];
+        [b setBackgroundColor:[UIColor colorWithRed:0.12 green:0.48 blue:0.85 alpha:0.92]];
+        [[b layer] setCornerRadius:10];
+        [[b layer] setBorderColor:[UIColor colorWithRed:0.95 green:0.78 blue:0.25 alpha:1].CGColor];
+        [[b layer] setBorderWidth:1.5];
+        [[b titleLabel] setFont:[UIFont boldSystemFontOfSize:10]];
+        [[b titleLabel] setNumberOfLines:2];
+        [[b titleLabel] setLineBreakMode:NSLineBreakByWordWrapping];
+        [b addTarget:b action:@selector(onTap) forControlEvents:UIControlEventTouchUpInside];
+
+        UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:b action:@selector(onPan:)];
+        [b addGestureRecognizer:pan];
+        UILongPressGestureRecognizer *longp = [[UILongPressGestureRecognizer alloc] initWithTarget:b action:@selector(onLong:)];
+        [longp setMinimumPressDuration:0.7];
+        [b addGestureRecognizer:longp];
+
+        [pass addSubview:b];
     }
-
-    UIButton *copyBtn = [UIButton buttonWithType:UIButtonTypeSystem];
-    [copyBtn setFrame:CGRectMake(10, 182, 180, 34)];
-    [copyBtn setTitle:@"复制日志(粘贴发我)" forState:UIControlStateNormal];
-    [copyBtn setTitleColor:[UIColor colorWithRed:0.95 green:0.78 blue:0.25 alpha:1] forState:UIControlStateNormal];
-    [copyBtn setBackgroundColor:[UIColor colorWithRed:0.2 green:0.2 blue:0.25 alpha:1]];
-    [[copyBtn layer] setCornerRadius:8];
-    [copyBtn addTarget:xkeHelper action:@selector(copyLog:) forControlEvents:UIControlEventTouchUpInside];
-    [panel addSubview:copyBtn];
-
-    xkeStatusLabel = [[UILabel alloc] initWithFrame:CGRectMake(8, 222, 184, 42)];
-    [xkeStatusLabel setText:@"初始化中…"];
-    [xkeStatusLabel setTextColor:[UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1]];
-    [xkeStatusLabel setFont:[UIFont systemFontOfSize:10]];
-    [xkeStatusLabel setNumberOfLines:3];
-    [xkeStatusLabel setTextAlignment:NSTextAlignmentCenter];
-    [panel addSubview:xkeStatusLabel];
-
-    XKELog(@"v3 悬浮窗已创建");
+    [xkeWindow setHidden:NO];
+    XKELog(@"v5 三个斜排按钮已创建（横屏锁定 尺寸%.0fx%.0f）", ls.width, ls.height);
 }
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v3 dylib 注入成功 ===");
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC)),
+    XKELog(@"=== XKE v5 注入成功 ===");
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.5 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
-        @try {
-            NSString *summary = XKEProbe();
-            XKEBuildFloatingUI();
-            XKESetStatus(summary);
-        } @catch (NSException *e) {
-            XKELog(@"异常: %@", [e reason]);
-        }
+        @try { XKEBuildUI(); }
+        @catch (NSException *e) { XKELog(@"异常: %@", [e reason]); }
     });
 }
