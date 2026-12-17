@@ -37,14 +37,18 @@ static const uintptr_t RVA_CPM_INSTANCE       = 0x33759C4;   // CardPlayerManage
 #define CP_FIGHTINGCAPACITY   0x3C   // CardPlayer._fightingCapacity (int32)
 #define CP_SATIETY_OFFSET     0x00   // 见下方说明（不参与核心逻辑）
 
-static uintptr_t gSlide = 0;
+static uintptr_t gBase = 0;
 static NSMutableString *xkeLogBuffer = nil;
 static void XKESetStatus(NSString *s);   // 前置声明
 
+// ★ 关键修复：Il2CppDumper 的 RVA 是相对 __TEXT 段 vmaddr(0x100000000) 的偏移，
+//   dump 里 VA = 0x100000000 + RVA。之前用 slide + RVA 少了 0x100000000，
+//   跳到非代码地址 -> 闪退（点ID对照表闪退的真正原因，切人也从未成功过）。
+//   __TEXT 恰好在 Mach-O 头部，故 image_header(0) = 0x100000000 + slide 就是正确基址。
 static uintptr_t XKESlide(void) {
-    if (gSlide) return gSlide;
-    gSlide = _dyld_get_image_vmaddr_slide(0);   // 主二进制 jx3m
-    return gSlide;
+    if (gBase) return gBase;
+    gBase = (uintptr_t)_dyld_get_image_header(0);   // 主二进制 jx3m 的 __TEXT 基址
+    return gBase;
 }
 
 static void XKELog(NSString *fmt, ...) {
@@ -63,7 +67,7 @@ typedef void (*FnReqChangeCaptain)(int64_t, const void *);
 
 static void XKEDoSwitch(int64_t heroId) {
     uintptr_t fnaddr = XKESlide() + RVA_REQ_CHANGE_CAPTAIN;
-    XKELog(@"切人: slide=0x%lx fn=0x%lx id=%lld", (unsigned long)XKESlide(),
+    XKELog(@"切人: base=0x%lx fn=0x%lx id=%lld", (unsigned long)XKESlide(),
            (unsigned long)fnaddr, (long long)heroId);
     FnReqChangeCaptain fn = (FnReqChangeCaptain)fnaddr;
     fn(heroId, NULL);   // 隐藏 MethodInfo* 参数
@@ -76,11 +80,21 @@ typedef void *(*FnGetInstance)(const void *);
 // 遍历 CardPlayerManager._cardPlayerDic，把所有侠客 ID/战力复制到剪贴板
 static NSString *XKEListHeroes(void) {
     uintptr_t instFn = XKESlide() + RVA_CPM_INSTANCE;
+    XKELog(@"列角色: base=0x%lx instFn=0x%lx", (unsigned long)XKESlide(), (unsigned long)instFn);
     FnGetInstance gi = (FnGetInstance)instFn;
     uint8_t *mgr = (uint8_t *)gi(NULL);   // 静态方法隐藏 MethodInfo* 参数
     if (!mgr) return @"get_Instance 返回空";
+    // 基本指针合法性：避免解引用野指针导致闪退
+    uintptr_t mp = (uintptr_t)mgr;
+    if (mp < 0x100000000ULL || (mp & 0x7) != 0) {
+        return [NSString stringWithFormat:@"get_Instance 返回可疑指针 0x%lx", (unsigned long)mp];
+    }
     uint8_t *dic = *(uint8_t **)(mgr + DIC_FIELD_OFFSET);
     if (!dic) return @"_cardPlayerDic 为空（可能还没进游戏/未加载角色）";
+    uintptr_t dp = (uintptr_t)dic;
+    if (dp < 0x100000000ULL || (dp & 0x7) != 0) {
+        return @"字典指针可疑，已停止遍历（避免闪退）";
+    }
     uint8_t *valueSlots = *(uint8_t **)(dic + DIC_VALUESLOTS);
     int32_t count = *(int32_t *)(dic + DIC_COUNT);
     if (!valueSlots || count <= 0 || count > 500) return [NSString stringWithFormat:@"字典异常 count=%d", count];
