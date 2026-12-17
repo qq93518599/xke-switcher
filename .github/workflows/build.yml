@@ -4,16 +4,11 @@ name: Build XKE dylib (macOS runner)
 # 所以用 macos-latest runner；GitHub 免费提供 Mac，你不需要自己的 Mac。
 
 on:
-  push:
-    paths:
-      - 'Tweak.m'
-      - 'build.sh'
-      - '.github/workflows/build.yml'
   workflow_dispatch:
 
 jobs:
   build:
-    runs-on: macos-latest
+    runs-on: macos-14
     steps:
       - uses: actions/checkout@v4
 
