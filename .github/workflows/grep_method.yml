@@ -1,0 +1,35 @@
+name: Grep target methods (quick)
+
+on: workflow_dispatch
+
+jobs:
+  grep:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '6.0.x'
+      - name: Download dumper + assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl -sL -o dumper.zip "https://github.com/Perfare/Il2CppDumper/releases/download/v6.7.46/Il2CppDumper-net6-v6.7.46.zip"
+          unzip -oq dumper.zip -d dumper
+          mkdir -p assets out
+          gh release download il2cpp-src -R qq93518599/xke-switcher -D assets
+          cat assets/jx3m.part0* > jx3m.bin
+          cp assets/global-metadata.dat metadata.dat
+      - name: Dump
+        run: |
+          cd dumper
+          dotnet Il2CppDumper.dll ../jx3m.bin ../metadata.dat ../out < /dev/null || true
+      - name: Print target methods from script.json
+        run: |
+          echo "===== script.json target methods ====="
+          grep -iE "ReqChangeCaptain|GetChangeCaptainCD|GetActiveCardPlayer|fightingCapacity|PlayerData" out/script.json | head -100
+          echo "===== dump.cs target methods (address + signature) ====="
+          grep -iE "ReqChangeCaptain|GetChangeCaptainCD|GetActiveCardPlayer" out/dump.cs | head -60
+          echo "===== files ====="
+          ls -lh out
