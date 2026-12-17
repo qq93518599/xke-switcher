@@ -1,0 +1,39 @@
+name: Grep2 exact methods
+
+on: workflow_dispatch
+
+jobs:
+  g:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: '6.0.x' }
+      - name: prep
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          curl -sL -o d.zip "https://github.com/Perfare/Il2CppDumper/releases/download/v6.7.46/Il2CppDumper-net6-v6.7.46.zip"
+          unzip -oq d.zip -d dumper
+          mkdir -p assets out
+          gh release download il2cpp-src -R qq93518599/xke-switcher -D assets
+          cat assets/jx3m.part0* > jx3m.bin
+          cp assets/global-metadata.dat metadata.dat
+      - name: dump
+        run: |
+          cd dumper
+          dotnet Il2CppDumper.dll ../jx3m.bin ../metadata.dat ../out < /dev/null || true
+      - name: show
+        run: |
+          echo "###SCRIPT_JSON###"
+          python3 -c "
+import json
+d=json.load(open('out/script.json'))
+if isinstance(d,dict): d=d.get('ScriptMethod',d.get('Methods',[]))
+for m in d:
+    s=json.dumps(m)
+    if 'ReqChangeCaptain' in s or 'GetChangeCaptainCD' in s:
+        print(s)
+" 2>/dev/null || grep -iE "ReqChangeCaptain|GetChangeCaptainCD" out/script.json
+          echo "###DUMP_CS###"
+          grep -n -iE "ReqChangeCaptain|GetChangeCaptainCD" out/dump.cs
+          echo "###END###"
