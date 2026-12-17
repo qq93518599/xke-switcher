@@ -40,6 +40,8 @@ static const uintptr_t RVA_CPM_INSTANCE       = 0x33759C4;   // CardPlayerManage
 static uintptr_t gBase = 0;
 static NSMutableString *xkeLogBuffer = nil;
 static void XKESetStatus(NSString *s);   // 前置声明
+static void XKERegisterHitRect(CGRect r);   // 前置声明
+static void XKEUpdateHitRect(int idx, CGRect r);   // 前置声明
 
 // ★ 关键修复：Il2CppDumper 的 RVA 是相对 __TEXT 段 vmaddr(0x100000000) 的偏移，
 //   dump 里 VA = 0x100000000 + RVA。之前用 slide + RVA 少了 0x100000000，
