@@ -155,6 +155,8 @@ static int64_t XKEGetId(int slot) {
 }
 @end
 
+static BOOL XKEInRect(CGPoint p, CGRect r);   // 前置声明
+
 // ★ 自定义 Window：只有点在按钮/编辑框上才吃触摸，其余全部穿透给游戏。
 @interface XKEWindow : UIWindow
 @end
@@ -163,7 +165,7 @@ static int64_t XKEGetId(int slot) {
     // 编辑浮层弹出时，整屏都要响应（输入框/确定/取消）
     for (UIView *sv in [self subviews]) {
         if ([sv isKindOfClass:[UIView class]] && sv.tag == 999) {
-            if (CGRectContainsPoint([sv frame], point)) return YES;
+            if (XKEInRect(point, [sv frame])) return YES;
         }
     }
     // 递归检查所有子视图（按钮、编辑框），命中才返回 YES
@@ -175,7 +177,7 @@ static int64_t XKEGetId(int slot) {
 - (BOOL)hitTestInView:(UIView *)v pointInWindow:(CGPoint)pw event:(UIEvent *)e {
     // p 始终是 window 坐标系；convertPoint 会正确换算到 v 的 bounds
     CGPoint lv = [v convertPoint:pw fromView:self];
-    if (!CGRectContainsPoint([v bounds], lv)) return NO;
+    if (!XKEInRect(lv, [v bounds])) return NO;
     for (UIView *sub in [v subviews]) {
         if ([self hitTestInView:sub pointInWindow:pw event:e]) return YES;
     }
@@ -199,6 +201,11 @@ static int64_t XKEGetId(int slot) {
 
 static XKEHelper *xkeHelper = nil;
 static UILabel *xkeStatus = nil;
+// 手写矩形命中，避免 CGRectContainsPoint 在精简 SDK 链接不到
+static BOOL XKEInRect(CGPoint p, CGRect r) {
+    return p.x >= r.origin.x && p.x <= r.origin.x + r.size.width &&
+           p.y >= r.origin.y && p.y <= r.origin.y + r.size.height;
+}
 static void XKESetStatus(NSString *s) { if (xkeStatus) xkeStatus.text = s; }
 
 @implementation XKEHelper
