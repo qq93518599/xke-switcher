@@ -189,7 +189,7 @@ static void XKEBuildFloatingUI(void) {
     if (scene) {
         xkeWindow = [[UIWindow alloc] initWithWindowScene:scene];
     } else {
-        xkeWindow = [[UIWindow alloc] initWithFrame:CGRectZero];
+        xkeWindow = [[UIWindow alloc] initWithFrame:CGRectMake(0, 0, 0, 0)];
     }
     [xkeWindow setFrame:CGRectMake(10, 100, 190, 250)];
     [xkeWindow setWindowLevel:UIWindowLevelAlert + 500];
