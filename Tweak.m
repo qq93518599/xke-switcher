@@ -52,48 +52,24 @@ static void XKELog(NSString *fmt, ...) {
 }
 
 #pragma mark - ===== 切人核心 =====
-typedef void (*FnReqChangeCaptain)(int64_t);
-typedef void *(*FnGetInstance)(void);
+// ★ IL2CPP 静态方法签名末尾有隐藏的 const MethodInfo* 参数：
+//   void ReqChangeCaptain(int64_t playerID, const MethodInfo* method);
+//   少传第二个参数会破坏调用约定 -> 闪退（这正是之前 get_Instance 闪退的原因）。
+typedef void (*FnReqChangeCaptain)(int64_t, const void *);
+typedef void *(*FnGetInstance)(const void *);
 
 static void XKEDoSwitch(int64_t heroId) {
     uintptr_t fnaddr = XKESlide() + RVA_REQ_CHANGE_CAPTAIN;
     XKELog(@"切人: slide=0x%lx fn=0x%lx id=%lld", (unsigned long)XKESlide(),
            (unsigned long)fnaddr, (long long)heroId);
     FnReqChangeCaptain fn = (FnReqChangeCaptain)fnaddr;
-    fn(heroId);   // 裸调用 PlayerData.ReqChangeCaptain(long)
+    fn(heroId, NULL);   // 第二个参数是隐藏 MethodInfo*，传 NULL
     XKELog(@"ReqChangeCaptain 已调用；等 2~5 秒看屏幕战力变化");
 }
 
-// 扫描：dump CardPlayerManager 实例内存到剪贴板（用于确定字典布局）
+// 扫描功能已禁用（直接调 get_Instance 会闪退），保留空实现避免编译/调用错误
 static void XKEScan(void) {
-    uintptr_t instFn = XKESlide() + RVA_CPM_INSTANCE;
-    FnGetInstance gi = (FnGetInstance)instFn;
-    void *mgr = gi();
-    XKELog(@"CardPlayerManager 实例 = %p", mgr);
-    if (!mgr) { XKESetClip(@"manager=null"); return; }
-
-    NSMutableString *out = [NSMutableString string];
-    [out appendFormat:@"slide=0x%lx mgr=%p\n", (unsigned long)XKESlide(), mgr];
-    // dump manager 前 0x40 字节（_cardPlayerDic 在 +0x18）
-    uint8_t *p = (uint8_t *)mgr;
-    [out appendString:@"manager bytes:\n"];
-    for (int i = 0; i < 0x40; i += 8) {
-        uint64_t v = *(uint64_t *)(p + i);
-        [out appendFormat:@"  +0x%02X: 0x%016llx\n", i, (unsigned long long)v];
-    }
-    // 读 _cardPlayerDic (偏移 0x18)
-    uintptr_t dic = *(uintptr_t *)(p + 0x18);
-    [out appendFormat:@"_cardPlayerDic = 0x%lx\n", (unsigned long)dic];
-    if (dic) {
-        uint8_t *dp = (uint8_t *)dic;
-        [out appendString:@"dict bytes (first 0x50):\n"];
-        for (int i = 0; i < 0x50; i += 8) {
-            uint64_t v = *(uint64_t *)(dp + i);
-            [out appendFormat:@"  +0x%02X: 0x%016llx\n", i, (unsigned long long)v];
-        }
-    }
-    XKESetClip(out);
-    XKELog(@"扫描结果已复制到剪贴板");
+    XKELog(@"扫描功能已禁用");
 }
 
 static void XKESetClip(NSString *s) {
@@ -209,7 +185,12 @@ static BOOL XKEInRect(CGPoint p, CGRect r) {
 static void XKESetStatus(NSString *s) { if (xkeStatus) xkeStatus.text = s; }
 
 @implementation XKEHelper
-- (void)scan:(id)s { XKEScan(); XKESetStatus(@"扫描结果已复制→粘贴发我"); }
+- (void)scan:(id)s {
+    // 扫描功能因直接调 IL2CPP 方法不稳定会闪退，已禁用；改为静态说明
+    [UIPasteboard generalPasteboard].string =
+      @"侠客ID获取方法：长按按钮直接输入ID数字。ID可在游戏内侠客界面查看，或用已装的其他工具读取。";
+    XKESetStatus(@"扫描已禁用，请长按按钮填ID");
+}
 - (void)copyLog:(id)s {
     [UIPasteboard generalPasteboard].string = xkeLogBuffer ?: @"(空)";
     XKESetStatus(@"日志已复制");
@@ -336,7 +317,7 @@ static void XKEBuildUI(void) {
     // 扫描按钮
     UIButton *scan = [UIButton buttonWithType:UIButtonTypeSystem];
     [scan setFrame:CGRectMake(10, ls.height-140, 130, 36)];
-    [scan setTitle:@"扫描侠客ID" forState:UIControlStateNormal];
+    [scan setTitle:@"取ID说明" forState:UIControlStateNormal];
     [scan setBackgroundColor:[UIColor colorWithRed:0.6 green:0.2 blue:0.2 alpha:0.9]];
     [scan setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
     [scan addTarget:xkeHelper action:@selector(scan:) forControlEvents:UIControlEventTouchUpInside];
