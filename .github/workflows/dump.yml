@@ -1,0 +1,43 @@
+﻿name: Dump IL2CPP methods (JX3 iOS)
+
+on: workflow_dispatch
+
+jobs:
+  dump:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download Il2CppDumper
+        run: |
+          curl -L -o dumper.zip "https://github.com/Perfare/Il2CppDumper/releases/download/v6.7.46/Il2CppDumper-net6-v6.7.46.zip"
+          unzip -o dumper.zip -d dumper
+          chmod +x dumper/*.dll 2>/dev/null || true
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '6.0.x'
+
+      - name: Download IPA from QQ share
+        run: |
+          curl -L -o game.ipa "https://multimedia.qfile.qq.com/download?appid=14901&client_type=web&client_ver=8.9.25&fileid=EhTUowkwuZC1R_rAbAaYPpD2NWE3KBjHpZzbDCC1dCj_-OuMkdqYAzIEcHJvZFD96UlaEPyI-gPR267EQv10O4kSBqR6A2k6_4IBAm5q&fldc=Z489CZ-dheILjhF6zQ24nSafkndRiaEJcdun4g4Il2ZKwA2b12BnDgIcz5Vj1lr-XUFPc7eyLYYuEbsW&rkey=CAQSqAE4W7eD35BoTsls77N1ISyHtn9rcsJjnQuxn1VUBwl4rtAJHNrtCWVBrqXlg58O7sNoJSk8-DK8tJTIMdDRKNgy-wbdiA6_Ah1MxKIzKkaWYQWGR02AbWwQGi-olBG_QhSynDWphBlPaOa2UOLl6CbU_ZgmdCn0zXu6_FCBfP_eIW_ANCWj9PX2ENXjkDFXFgL-xG5RZCBlHEsq6V9gl45P4mFOuBnyLLY"
+          ls -lh game.ipa
+
+      - name: Extract binary + metadata
+        run: |
+          unzip -o game.ipa "Payload/jx3m.app/jx3m" "Payload/jx3m.app/Data/Managed/Metadata/global-metadata.dat" -d extracted
+          ls -lh extracted/Payload/jx3m.app/jx3m extracted/Payload/jx3m.app/Data/Managed/Metadata/global-metadata.dat
+
+      - name: Run Il2CppDumper
+        run: |
+          cd dumper
+          dotnet Il2CppDumper.dll ../extracted/Payload/jx3m.app/jx3m ../extracted/Payload/jx3m.app/Data/Managed/Metadata/global-metadata.dat ../out
+          ls -lh ../out
+
+      - name: Upload dump results
+        uses: actions/upload-artifact@v4
+        with:
+          name: il2cpp_dump
+          path: out/*
+          if-no-files-found: error
