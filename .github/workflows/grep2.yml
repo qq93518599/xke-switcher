@@ -1,6 +1,7 @@
 name: Grep2 exact methods
 
-on: workflow_dispatch
+on:
+  workflow_dispatch:
 
 jobs:
   g:
