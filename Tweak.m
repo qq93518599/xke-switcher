@@ -31,6 +31,8 @@ static const uintptr_t RVA_CP_GET_SAT         = 0x322AFAC;
 
 static uintptr_t gSlide = 0;
 static NSMutableString *xkeLogBuffer = nil;
+static void XKESetStatus(NSString *s);   // 前置声明
+static void XKESetClip(NSString *s);     // 前置声明
 
 static uintptr_t XKESlide(void) {
     if (gSlide) return gSlide;
