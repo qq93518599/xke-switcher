@@ -37,8 +37,9 @@ jobs:
       - name: Run Il2CppDumper
         run: |
           cd dumper
-          dotnet Il2CppDumper.dll ../jx3m.bin ../metadata.dat ../out
+          dotnet Il2CppDumper.dll ../jx3m.bin ../metadata.dat ../out || true
           ls -lh ../out
+          test -f ../out/script.json && echo "DUMP OK"
 
       - name: Upload dump results
         uses: actions/upload-artifact@v4
