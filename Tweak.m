@@ -133,6 +133,9 @@ static void XKESavePos(int slot, CGPoint c) {
      [NSString stringWithFormat:@"%0.0f,%0.0f", c.x, c.y]
      forKey:[NSString stringWithFormat:@"xke7_pos_%d", slot]];
     [[NSUserDefaults standardUserDefaults] synchronize];
+    // 同步命中矩形（slot 0/1/2 对应三个侠客按钮）
+    CGFloat sz = 42;
+    XKEUpdateHitRect(slot, CGRectMake(c.x - sz/2, c.y - sz/2, sz, sz));
 }
 static int64_t XKEGetId(int slot) {
     NSString *s = [[NSUserDefaults standardUserDefaults]
@@ -171,6 +174,7 @@ static void XKESaveListPos(CGPoint c) {
     [[NSUserDefaults standardUserDefaults] setObject:
      [NSString stringWithFormat:@"%0.0f,%0.0f", c.x, c.y] forKey:@"xke_list_pos"];
     [[NSUserDefaults standardUserDefaults] synchronize];
+    XKEUpdateHitRect(3, CGRectMake(c.x - 75, c.y - 17, 150, 34));  // listBtn 尺寸
 }
 @implementation XKEListBtn
 - (void)onPan:(UIPanGestureRecognizer *)g {
@@ -183,38 +187,36 @@ static void XKESaveListPos(CGPoint c) {
 
 @interface XKEPass : UIView @end
 @implementation XKEPass
-- (UIView *)hitTest:(CGPoint)pt withEvent:(UIEvent *)e {
-    UIView *h = [super hitTest:pt withEvent:e];
-    return (h == self) ? nil : h;   // 空白穿透
-}
+// window.pointInside 已保证只有落在按钮矩形上的触摸才会走到这里，
+// 故这里直接让系统命中具体子控件，不再额外做穿透判断。
 @end
 
 static BOOL XKEInRect(CGPoint p, CGRect r);   // 前置声明
 
-// ★ 自定义 Window：只有点在按钮/编辑框上才吃触摸，其余全部穿透给游戏。
+// ★ 命中矩形表：pointInside 每帧每次触摸都会被调用，绝不能在这里做递归/坐标变换/遍历子视图。
+//   这里只保存 window 坐标系下各交互控件的 frame，pointInside 里只做几个矩形比较。
+#define XKE_MAX_HITRECT 8
+static CGRect xkeHitRects[XKE_MAX_HITRECT];
+static int xkeHitCount = 0;
+static BOOL xkeEditActive = NO;
+static void XKERegisterHitRect(CGRect r) {
+    if (xkeHitCount < XKE_MAX_HITRECT) xkeHitRects[xkeHitCount++] = r;
+}
+static void XKEUpdateHitRect(int idx, CGRect r) {
+    if (idx >= 0 && idx < xkeHitCount) xkeHitRects[idx] = r;
+}
+
 @interface XKEWindow : UIWindow
 @end
 @implementation XKEWindow
 - (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event {
-    // 编辑浮层弹出时，整块遮罩都要响应（输入框/确定/取消/点外部关闭）
-    for (UIView *sv in [self subviews]) {
-        if (sv.tag == 999 && XKEInRect(point, [sv frame])) return YES;
-    }
-    for (UIView *sv in [self subviews]) {
-        if ([self hitTestInView:sv pointInWindow:point event:event]) return YES;
+    // 编辑浮层弹出时，整屏都交给它（输入框/确定/取消/点外部关闭）
+    if (xkeEditActive) return YES;
+    // 否则只做静态矩形比较，零递归、零 convertPoint、零视图遍历
+    for (int i = 0; i < xkeHitCount; i++) {
+        if (XKEInRect(point, xkeHitRects[i])) return YES;
     }
     return NO;   // 空白处穿透到游戏
-}
-- (BOOL)hitTestInView:(UIView *)v pointInWindow:(CGPoint)pw event:(UIEvent *)e {
-    CGPoint lv = [v convertPoint:pw fromView:self];
-    if (!XKEInRect(lv, [v bounds])) return NO;
-    for (UIView *sub in [v subviews]) {
-        if ([self hitTestInView:sub pointInWindow:pw event:e]) return YES;
-    }
-    if ([v isKindOfClass:[UIButton class]] || [v isKindOfClass:[UITextField class]]) {
-        return [v isUserInteractionEnabled] && ![v isHidden];
-    }
-    return NO;
 }
 @end
 
@@ -244,6 +246,7 @@ static void XKESetStatus(NSString *s) { if (xkeStatus) xkeStatus.text = s; }
     [editMask removeFromSuperview];
     editMask = nil;
     editBox = nil;
+    xkeEditActive = NO;
 }
 - (void)maskTap:(UITapGestureRecognizer *)g {
     CGPoint p = [g locationInView:editMask];
@@ -279,6 +282,7 @@ static void XKEBuildEdit(int slot, XKEBtn *btn) {
     [editMask setTag:999];
     [editMask setBackgroundColor:[UIColor colorWithWhite:0 alpha:0.45]];
     [xkeWindow addSubview:editMask];
+    xkeEditActive = YES;   // 编辑期间整屏交给浮层，pointInside 直接返回 YES
     UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc]
                                    initWithTarget:xkeHelper action:@selector(maskTap:)];
     [editMask addGestureRecognizer:tap];
@@ -391,6 +395,8 @@ static void XKEBuildUI(void) {
         [lp setMinimumPressDuration:0.7];
         [b addGestureRecognizer:lp];
         [pass addSubview:b];
+        // 注册命中矩形（slot i -> 索引 i）
+        XKERegisterHitRect([b frame]);
     }
 
     // 「ID对照表」按钮：放到屏幕顶部中间（蓝框位置），可拖动，位置持久化
@@ -415,6 +421,7 @@ static void XKEBuildUI(void) {
     [listBtn addGestureRecognizer:[[UIPanGestureRecognizer alloc]
                                    initWithTarget:listBtn action:@selector(onPan:)]];
     [pass addSubview:listBtn];
+    XKERegisterHitRect([listBtn frame]);   // 索引 3
 
     // 一行小状态提示
     xkeStatus = [[UILabel alloc] initWithFrame:CGRectMake(10, ls.height-46, ls.width-20, 22)];
@@ -426,12 +433,12 @@ static void XKEBuildUI(void) {
     [pass addSubview:xkeStatus];
 
     [xkeWindow setHidden:NO];
-    XKELog(@"v13 UI 创建, base=0x%lx", (unsigned long)XKESlide());
+    XKELog(@"v14 UI 创建, base=0x%lx", (unsigned long)XKESlide());
 }
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v13 注入 ===");
+    XKELog(@"=== XKE v14 注入 ===");
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         @try { XKEBuildUI(); }
