@@ -139,7 +139,7 @@ static int64_t XKEGetId(int slot) {
 - (void)onPan:(UIPanGestureRecognizer *)g {
     CGPoint t = [g translationInView:[self superview]];
     [self setCenter:CGPointMake(self.center.x+t.x, self.center.y+t.y)];
-    [g setTranslation:CGPointZero inView:[self superview]];
+    [g setTranslation:CGPointMake(0, 0) inView:[self superview]];
     if (g.state == UIGestureRecognizerStateEnded) XKESavePos(self.slot, self.center);
 }
 - (void)onLong:(UILongPressGestureRecognizer *)g {
