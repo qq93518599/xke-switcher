@@ -155,6 +155,37 @@ static int64_t XKEGetId(int slot) {
 }
 @end
 
+// ★ 自定义 Window：只有点在按钮/编辑框上才吃触摸，其余全部穿透给游戏。
+@interface XKEWindow : UIWindow
+@end
+@implementation XKEWindow
+- (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event {
+    // 编辑浮层弹出时，整屏都要响应（输入框/确定/取消）
+    for (UIView *sv in [self subviews]) {
+        if ([sv isKindOfClass:[UIView class]] && sv.tag == 999) {
+            if (CGRectContainsPoint([sv frame], point)) return YES;
+        }
+    }
+    // 递归检查所有子视图（按钮、编辑框），命中才返回 YES
+    for (UIView *sv in [self subviews]) {
+        if ([self hitTestInView:sv pointInWindow:point event:event]) return YES;
+    }
+    return NO;   // 空白处穿透到游戏
+}
+- (BOOL)hitTestInView:(UIView *)v pointInWindow:(CGPoint)pw event:(UIEvent *)e {
+    // p 始终是 window 坐标系；convertPoint 会正确换算到 v 的 bounds
+    CGPoint lv = [v convertPoint:pw fromView:self];
+    if (!CGRectContainsPoint([v bounds], lv)) return NO;
+    for (UIView *sub in [v subviews]) {
+        if ([self hitTestInView:sub pointInWindow:pw event:e]) return YES;
+    }
+    if ([v isKindOfClass:[UIButton class]] || [v isKindOfClass:[UITextField class]]) {
+        return [v userInteractionEnabled] && ![v isHidden];
+    }
+    return NO;
+}
+@end
+
 @interface XKEHelper : NSObject
 - (void)scan:(id)s;
 - (void)copyLog:(id)s;
@@ -194,6 +225,7 @@ static void XKEBuildEdit(int slot, XKEBtn *btn) {
     if (editMask) return;
     CGRect sf = [xkeWindow bounds];
     editMask = [[UIView alloc] initWithFrame:sf];
+    [editMask setTag:999];
     [editMask setBackgroundColor:[UIColor colorWithWhite:0 alpha:0.6]];
     [xkeWindow addSubview:editMask];
     UIView *box = [[UIView alloc] initWithFrame:CGRectMake((sf.size.width-280)/2, 120, 280, 150)];
@@ -249,8 +281,8 @@ static void XKEBuildUI(void) {
         realBounds = [UIScreen mainScreen].bounds;
     }
     CGSize ls = realBounds.size;
-    if (scene) xkeWindow = [[UIWindow alloc] initWithWindowScene:scene];
-    else xkeWindow = [[UIWindow alloc] initWithFrame:realBounds];
+    if (scene) xkeWindow = [[XKEWindow alloc] initWithWindowScene:scene];
+    else xkeWindow = [[XKEWindow alloc] initWithFrame:realBounds];
     [xkeWindow setFrame:realBounds];
     [xkeWindow setWindowLevel:UIWindowLevelAlert + 500];
     [xkeWindow setBackgroundColor:[UIColor clearColor]];
