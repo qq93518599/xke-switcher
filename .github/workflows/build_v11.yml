@@ -1,0 +1,22 @@
+name: Build XKE v11
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode
+        run: sudo xcode-select -s /Applications/Xcode.app
+      - name: Install ldid
+        run: brew install ldid
+      - name: Build libXKE.dylib
+        run: bash build.sh
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: libXKE
+          path: libXKE.dylib
+          if-no-files-found: error
