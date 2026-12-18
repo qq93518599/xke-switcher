@@ -988,12 +988,21 @@ static NSDictionary *XKESuperNames(void) {
         [cb addTarget:self action:sels[i] forControlEvents:UIControlEventTouchUpInside];
         [xkeWardBox addSubview:cb];
     }
-    // ★ 探查功能（重扫 / 超武表）已从完整版移除
-    UILabel *tip = [[UILabel alloc] initWithFrame:CGRectMake(10, 70, pw-20, 20)];
+    // ★ 临时探测按钮（用完即删）
+    UILabel *tip = [[UILabel alloc] initWithFrame:CGRectMake(10, 70, pw-100, 20)];
     [tip setText:@"点组名折叠 · 点击试穿，切场景会还原"];
     [tip setTextColor:[UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1]];
     [tip setFont:[UIFont systemFontOfSize:9]];
     [xkeWardBox addSubview:tip];
+    UIButton *lp = [UIButton buttonWithType:UIButtonTypeSystem];
+    [lp setFrame:CGRectMake(pw-86, 66, 78, 26)];
+    [lp setTitle:@"头像探测" forState:UIControlStateNormal];
+    [lp setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    [lp setBackgroundColor:[UIColor colorWithRed:0.6 green:0.25 blue:0.7 alpha:1]];
+    [[lp layer] setCornerRadius:6];
+    [[lp titleLabel] setFont:[UIFont boldSystemFontOfSize:10]];
+    [lp addTarget:self action:@selector(luaProbe:) forControlEvents:UIControlEventTouchUpInside];
+    [xkeWardBox addSubview:lp];
 
     UITableView *tv = [[UITableView alloc] initWithFrame:CGRectMake(8, 94, pw-16, ph-142)
                                                      style:UITableViewStylePlain];
@@ -1034,15 +1043,22 @@ static NSDictionary *XKESuperNames(void) {
 }
 - (void)luaProbe:(id)s {
     NSMutableString *out = [NSMutableString string];
-    [out appendFormat:@"=== 超武表字段 v28 ===\nbase=0x%lx\n", (unsigned long)XKEBase()];
+    [out appendFormat:@"=== 头像联动探测 v44 ===\nbase=0x%lx\n", (unsigned long)XKEBase()];
     NSArray *tests = @[
-      // 单条超武配置字段（核对 100xxx 外观 / 200xxx 特效的对应）
-      @"local s={} for k,v in pairs(UISuperWeaponTab[200010] or {}) do s[#s+1]=tostring(k)..'='..tostring(v) end return table.concat(s,',')",
-      @"local s={} for k,v in pairs(UISuperWeaponTab[100010] or {}) do s[#s+1]=tostring(k)..'='..tostring(v) end return table.concat(s,',')",
-      @"local s={} for k,v in pairs(UISuperWeaponShopType or {}) do s[#s+1]=tostring(k)..'='..tostring(v) end return table.concat(s,',')",
-      // 商城/外观信息表
-      @"local s={} for k,v in pairs(UISuperWeaponData.tbSuperWeaponInfo or {}) do s[#s+1]=tostring(k) end return table.concat(s,',')",
-      @"local s={} for k,v in pairs(UISuperWeaponData.tbSuperExteriorInfo or {}) do s[#s+1]=tostring(k) end return table.concat(s,',')"
+      // 1. 官方映射：外装ID -> 头像ID（拿几个外装样本）
+      @"return tostring(Lua2CS and Lua2CS.GetPortraitIDByExteriorID)",
+      @"local ok,v=pcall(function() return Lua2CS.GetPortraitIDByExteriorID(1) end) return 'ex1='..tostring(ok)..'|'..tostring(v)",
+      @"local ok,v=pcall(function() return Lua2CS.GetPortraitIDByExteriorID(100010) end) return 'ex100010='..tostring(ok)..'|'..tostring(v)",
+      // 2. 头像 Vo 字段
+      @"local ok,v=pcall(function() return Lua2CS.GetPortraitVo(1) end) if type(v)=='table' then local s={} for k,x in pairs(v) do s[#s+1]=tostring(k)..'='..tostring(x) end return tostring(ok)..'|'..table.concat(s,',') else return tostring(ok)..'|'..tostring(v) end",
+      // 3. 头像列表 / 当前头像
+      @"local s={} for k,v in pairs(_G) do local t=tostring(k) if string.find(t,'Portrait') or string.find(t,'HeadIcon') then s[#s+1]=t end end return table.concat(s,',')",
+      // 4. Lua2CS 里头像相关函数
+      @"local s={} for k,v in pairs(Lua2CS or {}) do local t=tostring(k) if string.find(t,'Portrait') or string.find(t,'Head') then s[#s+1]=t end end return table.concat(s,',')",
+      // 5. UIEventType 里头像刷新事件
+      @"local s={} for k,v in pairs(UIEventType or {}) do local t=tostring(k) if string.find(t,'Portrait') or string.find(t,'Head') or string.find(t,'Role') then s[#s+1]=t..'='..tostring(v) end end return table.concat(s,',')",
+      // 6. 当前用户头像信息
+      @"local ok,v=pcall(function() return tostring(PlayerData.GetUserPortrait()) end) return tostring(ok)..'|'..tostring(v)"
     ];
     for (NSString *code in tests) {
         void *r = NULL;
@@ -1051,10 +1067,10 @@ static NSDictionary *XKESuperNames(void) {
         NSString *content = XKEReadStr(r);
         [out appendFormat:@"%@\n   -> 值: %@\n\n", code, content ?: @"(非字符串)"];
     }
-    [out appendString:@"★ 看 200010/100010 的字段，确认超武外观 ID 是否就是 100xxx。"];
+    [out appendString:@"★ 重点看 GetPortraitIDByExteriorID 返回值，以及有没有本地刷新头像的事件/函数。"];
     [UIPasteboard generalPasteboard].string = out;
     XKELog(@"%@", out);
-    xkeStatus.text = @"超武表字段已复制→粘贴发我";
+    xkeStatus.text = @"头像探测结果已复制→粘贴发我";
 }
 - (void)cat0:(id)s { [self reloadCat:0]; }
 - (void)cat1:(id)s { [self reloadCat:1]; }
@@ -1426,7 +1442,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v43 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
+    XKELog(@"v44 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -1490,7 +1506,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v43 注入 ===");
+    XKELog(@"=== XKE v44 注入 ===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
