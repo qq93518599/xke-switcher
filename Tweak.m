@@ -1491,22 +1491,48 @@ static UIWindowScene *XKERealSceneLocal(void) {
 }
 
 
-// ★ 音量键恢复：系统音量变化时把所有按键显示回来
+// ★ 音量键恢复：监听 AVAudioSession 的 outputVolume（公开 API，音量键必触发）
+static void *XKEVolumeKVOContext = &XKEVolumeKVOContext;
+@interface XKEVolumeObserver : NSObject
+@end
+static XKEVolumeObserver *xkeVolObserver = nil;
+@implementation XKEVolumeObserver
+- (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object
+                        change:(NSDictionary *)change context:(void *)context {
+    if (context == XKEVolumeKVOContext) {
+        if (xkeAllHidden) XKESetAllHidden(NO);
+    }
+}
+@end
 static void XKESetupVolumeListener(void) {
-    Class cls = NSClassFromString(@"AVSystemController");
-    if (cls && [cls respondsToSelector:@selector(sharedAVSystemController)])
-        (void)[cls performSelector:@selector(sharedAVSystemController)];
-    [[NSNotificationCenter defaultCenter]
-        addObserverForName:@"AVSystemController_SystemVolumeDidChangeNotification"
-                    object:nil queue:[NSOperationQueue mainQueue]
-                usingBlock:^(NSNotification *note) {
-                    if (xkeAllHidden) XKESetAllHidden(NO);
-                }];
+    xkeVolObserver = [[XKEVolumeObserver alloc] init];
+    Class sessionCls = NSClassFromString(@"AVAudioSession");
+    id session = nil;
+    if (sessionCls && [sessionCls respondsToSelector:@selector(sharedInstance)])
+        session = [sessionCls performSelector:@selector(sharedInstance)];
+    if (session) {
+        @try { [session setActive:YES error:nil]; } @catch (NSException *e) {}
+        @try {
+            [session addObserver:xkeVolObserver forKeyPath:@"outputVolume"
+                         options:NSKeyValueObservingOptionNew | NSKeyValueObservingOptionOld
+                         context:XKEVolumeKVOContext];
+        } @catch (NSException *e) { XKELog(@"音量KVO失败: %@", [e reason]); }
+    }
+    // 私有通知名兜底（不同 iOS 版本）
+    for (NSString *name in @[@"AVSystemController_SystemVolumeDidChangeNotification",
+                             @"AVSystemController_EffectiveVolumeDidChangeNotification",
+                             @"_AVSystemController_AudioVolumeDidChangeNotification"]) {
+        [[NSNotificationCenter defaultCenter]
+            addObserverForName:name object:nil queue:[NSOperationQueue mainQueue]
+                    usingBlock:^(NSNotification *note) {
+                        if (xkeAllHidden) XKESetAllHidden(NO);
+                    }];
+    }
 }
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v36 注入 ===");
+    XKELog(@"=== XKE v38 注入 ===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
