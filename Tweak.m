@@ -770,13 +770,33 @@ static void XKEBuildEdit(int slot, BOOL isNew) {
 @interface XKEIndexSlider : UIView
 @property (nonatomic, weak) UITableView *table;
 @property (nonatomic, assign) NSInteger sections;
+@property (nonatomic, strong) UIView *knob;
 - (void)onPan:(UIPanGestureRecognizer *)g;
+- (void)updateKnob:(CGFloat)f;
 @end
 @implementation XKEIndexSlider
+- (instancetype)initWithFrame:(CGRect)f {
+    if (self = [super initWithFrame:f]) {
+        [self setBackgroundColor:[UIColor colorWithWhite:0.25 alpha:0.85]];
+        [[self layer] setCornerRadius:5];
+        _knob = [[UIView alloc] initWithFrame:CGRectMake(1, 2, f.size.width-2, 20)];
+        [_knob setBackgroundColor:[UIColor colorWithRed:0.95 green:0.78 blue:0.25 alpha:1]];
+        [[_knob layer] setCornerRadius:4];
+        [self addSubview:_knob];
+        _sections = 1;
+    }
+    return self;
+}
+- (void)updateKnob:(CGFloat)f {
+    CGFloat kh = MAX(16, self.bounds.size.height / MAX(1, (CGFloat)self.sections));
+    CGFloat y = 2 + f * MAX(0, self.bounds.size.height - kh - 4);
+    [self.knob setFrame:CGRectMake(1, y, self.bounds.size.width-2, kh)];
+}
 - (void)onPan:(UIPanGestureRecognizer *)g {
     if (!self.table || self.sections <= 0) return;
     CGPoint p = [g locationInView:self];
     CGFloat f = MAX(0, MIN(1, p.y / MAX(1, self.bounds.size.height)));
+    [self updateKnob:f];
     NSInteger sec = (NSInteger)(f * (self.sections - 1) + 0.5);
     sec = MAX(0, MIN(sec, self.sections - 1));
     if ([self.table numberOfRowsInSection:sec] > 0) {
@@ -785,18 +805,6 @@ static void XKEBuildEdit(int slot, BOOL isNew) {
     } else {
         [self.table setContentOffset:CGPointMake(0, self.table.contentSize.height * f) animated:NO];
     }
-    [self setNeedsDisplay];
-}
-- (void)drawRect:(CGRect)rect {
-    CGContextRef c = UIGraphicsGetCurrentContext();
-    CGContextSetFillColorWithColor(c, [UIColor colorWithWhite:0.25 alpha:0.85].CGColor);
-    UIBezierPath *bg = [UIBezierPath bezierPathWithRoundedRect:self.bounds cornerRadius:5];
-    [bg fill];
-    // 指示块
-    CGFloat kh = MAX(16, self.bounds.size.height / MAX(1, self.sections));
-    CGRect knob = CGRectMake(1, 2, self.bounds.size.width - 2, kh);
-    CGContextSetFillColorWithColor(c, [UIColor colorWithRed:0.95 green:0.78 blue:0.25 alpha:1].CGColor);
-    [[UIBezierPath bezierPathWithRoundedRect:knob cornerRadius:4] fill];
 }
 @end
 
