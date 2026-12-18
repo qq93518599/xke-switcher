@@ -1068,35 +1068,34 @@ static NSDictionary *XKESuperNames(void) {
 - (void)toggleSection:(UIButton *)b {
     NSInteger sec = b.tag;
     NSNumber *k = @(sec);
-    BOOL accordion = (self.cat == 0 || self.cat == 2);   // 只对外装/武器启用
-    if (accordion) {
-        // ★ 手风琴：点中的组展开，其它组一律收起
-        BOOL wasOpen = ![self.collapsed containsObject:k];
-        [self.collapsed removeAllObjects];
-        for (NSInteger i = 0; i < (NSInteger)self.groups.count; i++)
-            if (i != sec) [self.collapsed addObject:@(i)];
-        if (wasOpen) [self.collapsed addObject:k];   // 再点一次收起，仍定住该组
-    } else {
-        if ([self.collapsed containsObject:k]) [self.collapsed removeObject:k];
-        else [self.collapsed addObject:k];
-    }
+    // ★ 只切换这一组，不动其它组（不做手风琴，避免上方内容消失导致跳动）
+    if ([self.collapsed containsObject:k]) [self.collapsed removeObject:k];
+    else [self.collapsed addObject:k];
     [self rebuildDisplayRows];
+
+    // 外装/武器：记录点击前该组 header 的屏幕相对位置，reload 后让它回到同一位置
+    BOOL anchor = (self.cat == 0 || self.cat == 2);
+    CGFloat visibleY = 0;
+    if (anchor) {
+        CGRect r = [self.table rectForHeaderInSection:sec];
+        visibleY = r.origin.y - self.table.contentOffset.y;
+    }
     [self.table reloadData];
-    if (!accordion) return;
-    // ★ 把点中的组锚定到页面顶部；异步到下一个 runloop，避免被 reloadData 的布局覆盖
-    dispatch_async(dispatch_get_main_queue(), ^{
-        [self.table layoutIfNeeded];
-        CGFloat headerY = 0;
-        for (NSInteger i = 0; i < sec; i++) {
-            headerY += 26;   // section header
-            if (![self.collapsed containsObject:@(i)])
-                headerY += [self.displayRows[i] count] * 36;
-        }
-        CGFloat maxY = MAX(0, self.table.contentSize.height + self.table.contentInset.bottom
-                              - self.table.bounds.size.height);
-        CGFloat y = MAX(0, MIN(headerY, maxY));
-        [self.table setContentOffset:CGPointMake(0, y) animated:NO];
-    });
+    if (!anchor) return;
+    // 同步设一次，再异步兜底一次（防 reloadData 的布局覆盖）
+    for (int pass = 0; pass < 2; pass++) {
+        void (^apply)(void) = ^{
+            [self.table layoutIfNeeded];
+            CGFloat newHeaderY = [self.table rectForHeaderInSection:sec].origin.y;
+            CGFloat y = newHeaderY - visibleY;   // ★ 该 header 屏幕位置不变
+            CGFloat maxY = MAX(0, self.table.contentSize.height + self.table.contentInset.bottom
+                                  - self.table.bounds.size.height);
+            y = MAX(0, MIN(y, maxY));
+            [self.table setContentOffset:CGPointMake(0, y) animated:NO];
+        };
+        if (pass == 0) apply();
+        else dispatch_async(dispatch_get_main_queue(), apply);
+    }
 }
 // 依据 collapsed / expandedClusters 生成每个 section 当前显示的行
 - (void)rebuildDisplayRows {
@@ -1427,7 +1426,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v41 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
+    XKELog(@"v42 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -1491,7 +1490,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v41 注入 ===");
+    XKELog(@"=== XKE v42 注入 ===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
