@@ -950,27 +950,35 @@ static UIView *xkeWardBox = nil;
 }
 - (void)luaProbe:(id)s {
     NSMutableString *out = [NSMutableString string];
-    [out appendFormat:@"=== 超武探测 v23 ===\nbase=0x%lx\nklass=%p\n",
+    [out appendFormat:@"=== 超武/特效探测 v24 ===\nbase=0x%lx\nklass=%p\n",
      (unsigned long)XKEBase(), XKEStringKlass()];
     NSArray *tests = @[
-      @"return type(FitOnData)",
-      @"return tostring(UIEventType and UIEventType.ChangeWeaponRepresent)",
+      // 1. FitOnData 完整方法列表（这次读内容）
       @"local s={} for k,v in pairs(FitOnData) do s[#s+1]=tostring(k) end return table.concat(s,',')",
-      @"return tostring(Lua2CS and Lua2CS.GetWeaponRepresentBuyInfo)",
-      @"return type(_G.SuperWeapon)",
-      // 完整装备 Lua 试探（带 PushEvent，橙武 1001 纯阳）
-      @"FitOnData.MainCharacterFitOnWeaponRepresent(1001); UIHelper.PushEvent(UIEventType.ChangeWeaponRepresent,0,0); return 'PUSHED'"
+      // 2. Track 相关 Lua 桥接
+      @"return tostring(Lua2CS and Lua2CS.MainCharacterFitOnWeaponTrackRepresent)",
+      @"return tostring(Lua2CS and Lua2CS.FitOnAniTrackWeaponRepresent)",
+      @"return tostring(UIEventType and UIEventType.ChangeWeaponTrackRepresent)",
+      // 3. 全局里含 Track/Super 的键
+      @"local s={} for k,v in pairs(_G) do local t=tostring(k) if string.find(t,'Track') or string.find(t,'SuperWeapon') then s[#s+1]=t end end return table.concat(s,',')",
+      // 4. FitOnData 里含 Track/Super 的键
+      @"local s={} for k,v in pairs(FitOnData) do local t=tostring(k) if string.find(t,'Track') or string.find(t,'Super') then s[#s+1]=t end end return table.concat(s,',')",
+      // 5. 练功关逻辑
+      @"return tostring(PractiseLogic)..'|'..tostring(PractiseLogic and PractiseLogic.Instance)",
+      // 6. 试探执行 Track 装备（若函数存在）
+      @"if Lua2CS and Lua2CS.MainCharacterFitOnWeaponTrackRepresent then Lua2CS.MainCharacterFitOnWeaponTrackRepresent(1); return 'TRACK_OK' else return 'NO_TRACK_FN' end"
     ];
     for (NSString *code in tests) {
         void *r = NULL;
         @try { r = XKERunLua(code); }
-        @catch (NSException *e) { [out appendFormat:@"%@ -> 异常 %@\n", code, [e reason]]; continue; }
-        [out appendFormat:@"%@\n   -> %@\n", code, XKEDescObj(r)];
+        @catch (NSException *e) { [out appendFormat:@"%@ -> 异常 %@\n\n", code, [e reason]]; continue; }
+        NSString *content = XKEReadStr(r);   // ★ 读出返回字符串内容
+        [out appendFormat:@"%@\n   -> %@\n   -> 值: %@\n\n", code, XKEDescObj(r), content ?: @"(非字符串)"];
     }
-    [out appendString:@"\n最后一段会装备 1001 并推 ChangeWeaponRepresent 事件，看角色/特效有没有变化。"];
+    [out appendString:@"最后一段若 TRACK_OK，看角色打击特效/技能按钮颜色有无变化。"];
     [UIPasteboard generalPasteboard].string = out;
     XKELog(@"%@", out);
-    xkeStatus.text = @"超武探测结果已复制→粘贴发我";
+    xkeStatus.text = @"特效探测结果已复制→粘贴发我";
 }
 - (void)cat0:(id)s { [self reloadCat:0]; }
 - (void)cat1:(id)s { [self reloadCat:1]; }
@@ -1196,7 +1204,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v23 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
+    XKELog(@"v24 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -1221,7 +1229,7 @@ static UIWindowScene *XKERealSceneLocal(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v23 注入 ===");
+    XKELog(@"=== XKE v24 注入 ===");
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         @try { XKEBuildUI(); }
