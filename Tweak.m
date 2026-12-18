@@ -1035,29 +1035,12 @@ static NSDictionary *XKESuperNames(void) {
         [cb addTarget:self action:sels[i] forControlEvents:UIControlEventTouchUpInside];
         [xkeWardBox addSubview:cb];
     }
-    UIButton *rs = [UIButton buttonWithType:UIButtonTypeSystem];
-    [rs setFrame:CGRectMake(8 + 4*74, 38, 52, 26)];
-    [rs setTitle:@"重扫" forState:UIControlStateNormal];
-    [rs setTitleColor:[UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1] forState:UIControlStateNormal];
-    [[rs titleLabel] setFont:[UIFont systemFontOfSize:11]];
-    [rs addTarget:self action:@selector(rescan:) forControlEvents:UIControlEventTouchUpInside];
-    [xkeWardBox addSubview:rs];
-
-    UILabel *tip = [[UILabel alloc] initWithFrame:CGRectMake(10, 70, pw-100, 20)];
+    // ★ 探查功能（重扫 / 超武表）已从完整版移除
+    UILabel *tip = [[UILabel alloc] initWithFrame:CGRectMake(10, 70, pw-20, 20)];
     [tip setText:@"点组名折叠 · 点击试穿，切场景会还原"];
     [tip setTextColor:[UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1]];
     [tip setFont:[UIFont systemFontOfSize:9]];
     [xkeWardBox addSubview:tip];
-    // V22：Lua 验证按钮
-    UIButton *lp = [UIButton buttonWithType:UIButtonTypeSystem];
-    [lp setFrame:CGRectMake(pw-86, 66, 78, 26)];
-    [lp setTitle:@"超武表" forState:UIControlStateNormal];
-    [lp setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
-    [lp setBackgroundColor:[UIColor colorWithRed:0.6 green:0.25 blue:0.7 alpha:1]];
-    [[lp layer] setCornerRadius:6];
-    [[lp titleLabel] setFont:[UIFont boldSystemFontOfSize:10]];
-    [lp addTarget:self action:@selector(luaProbe:) forControlEvents:UIControlEventTouchUpInside];
-    [xkeWardBox addSubview:lp];
 
     UITableView *tv = [[UITableView alloc] initWithFrame:CGRectMake(8, 94, pw-16, ph-142)
                                                      style:UITableViewStylePlain];
@@ -1137,17 +1120,21 @@ static NSDictionary *XKESuperNames(void) {
 - (void)toggleSection:(UIButton *)b {
     NSInteger sec = b.tag;
     NSNumber *k = @(sec);
-    // ★ 记住当前滚动位置，折叠/展开后保持不跳回顶部
-    CGPoint off = self.table.contentOffset;
-    CGFloat offIn = off.y;
     if ([self.collapsed containsObject:k]) [self.collapsed removeObject:k];
     else [self.collapsed addObject:k];
     [self rebuildDisplayRows];
     [self.table reloadData];   // 不用 reloadSections 动画，避免 contentOffset 被重算到顶部
-    // 展开组在当前位置上方时，内容变长需补偿；折叠时钳制到合法范围
+    [self.table layoutIfNeeded];   // 确保 contentSize 已更新再算 maxY
+    // ★ 把点中的组锚定到页面顶部：展开时它出现在顶部，收起后仍停在顶部（不会弹回 1）
+    CGFloat headerY = 0;
+    for (NSInteger s = 0; s < sec; s++) {
+        headerY += 26;   // 每个 section header
+        if (![self.collapsed containsObject:@(s)])
+            headerY += [self.displayRows[s] count] * 36;
+    }
     CGFloat maxY = MAX(0, self.table.contentSize.height - self.table.bounds.size.height);
-    off.y = MAX(0, MIN(offIn, maxY));
-    [self.table setContentOffset:off animated:NO];
+    CGFloat y = MAX(0, MIN(headerY, maxY));
+    [self.table setContentOffset:CGPointMake(0, y) animated:NO];
 }
 // 依据 collapsed / expandedClusters 生成每个 section 当前显示的行
 - (void)rebuildDisplayRows {
@@ -1478,7 +1465,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v39 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
+    XKELog(@"v40 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -1542,7 +1529,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v39 注入 ===");
+    XKELog(@"=== XKE v40 注入 ===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
