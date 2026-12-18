@@ -1090,23 +1090,29 @@ static NSDictionary *XKESuperNames(void) {
         NSString *content = XKEReadStr(r);
         [out appendFormat:@"%@\n   -> 值: %@\n\n", code, content ?: @"(非字符串)"];
     }
-    // ★ 直接调 C# 静态映射（绕过 Lua 层限制）
-    [out appendString:@"\n=== C# 静态映射 GetPortraitIDByExteriorID ===\n"];
-    int samples[] = {1, 2, 3, 6, 10, 11, 100, 100010, 0};
-    for (int i = 0; i < 9; i++) {
-        int ex = samples[i];
-        if (ex == 0) break;
-        int32_t pid = 0;
-        @try { pid = XKEPortraitIDByExterior(ex); }
-        @catch (NSException *e) { [out appendFormat:@"ex%d -> 异常 %@\n", ex, [e reason]]; continue; }
-        [out appendFormat:@"外装%d -> 头像%d\n", ex, pid];
-        if (pid > 0) {
-            void *vo = NULL;
-            @try { vo = XKEPortraitVo(pid); } @catch (NSException *e) {}
-            [out appendFormat:@"    Vo=%@\n", XKEVoDump(vo)];
-        }
+    // ★ 找 HUD 头像 UI 对象 / 本地刷新入口
+    NSString *luaExtras[] = {
+      // 1. 常见全局里的头像面板对象
+      @"local s={} for k,v in pairs(_G) do local t=tostring(k) if string.find(t,'Portrait') or string.find(t,'HeadIcon') or string.find(t,'UserInfo') or string.find(t,'MainUI') then s[#s+1]=t..'='..type(v) end end return table.concat(s,',')",
+      // 2. UIBaseUserPortrait 的方法（含 UpdatePortraitIcon）签名探测
+      @"return tostring(UIBaseUserPortrait and UIBaseUserPortrait.UpdatePortraitIcon)..'|'..tostring(UIBaseUserPortrait and UIBaseUserPortrait.UpdatePortraitAndFrameIcon)",
+      // 3. LocalUserInfo / AccountModule 全局
+      @"return tostring(LocalUserInfo)..'|'..tostring(AccountModule)..'|'..tostring(UIManager)",
+      // 4. 试推 SwitchPortrait(501) 事件，看有无报错
+      @"local ok,v=pcall(function() UIHelper.PushEvent(UIEventType.SwitchPortrait,4) return 'ok' end) return tostring(ok)..'|'..tostring(v)",
+      // 5. 试推 ExteriorWearResult(382)
+      @"local ok,v=pcall(function() UIHelper.PushEvent(UIEventType.ExteriorWearResult,1) return 'ok' end) return tostring(ok)..'|'..tostring(v)",
+      // 6. 找 UIManager 的当前面板列表（可能含 HUD）
+      @"local ok,v=pcall(function() return tostring(UIManager.GetPanel('UIMain')) end) return tostring(ok)..'|'..tostring(v)"
+    };
+    [out appendString:@"\n=== HUD 头像对象 / 本地刷新 ===\n"];
+    for (int i = 0; i < 6; i++) {
+        void *r = NULL;
+        @try { r = XKERunLua(luaExtras[i]); }
+        @catch (NSException *e) { [out appendFormat:@"异常 %@\n", [e reason]]; continue; }
+        [out appendFormat:@"%@\n   -> 值: %@\n\n", luaExtras[i], XKEReadStr(r) ?: @"(非字符串)"];
     }
-    [out appendString:@"★ 看外装ID是否映射到稳定的头像ID，及 Vo 里的图标资源名。"];
+    [out appendString:@"★ 第4/5段推了 SwitchPortrait/ExteriorWearResult，请看左上角头像是否变化。"];
     [UIPasteboard generalPasteboard].string = out;
     XKELog(@"%@", out);
     xkeStatus.text = @"头像探测结果已复制→粘贴发我";
@@ -1481,7 +1487,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v47 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
+    XKELog(@"v48 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -1545,7 +1551,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v47 注入 ===");
+    XKELog(@"=== XKE v48 注入 ===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
