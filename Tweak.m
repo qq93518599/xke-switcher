@@ -1511,7 +1511,6 @@ static void XKESetupVolumeListener(void) {
     if (sessionCls && [sessionCls respondsToSelector:@selector(sharedInstance)])
         session = [sessionCls performSelector:@selector(sharedInstance)];
     if (session) {
-        @try { [session setActive:YES error:nil]; } @catch (NSException *e) {}
         @try {
             [session addObserver:xkeVolObserver forKeyPath:@"outputVolume"
                          options:NSKeyValueObservingOptionNew | NSKeyValueObservingOptionOld
