@@ -598,6 +598,9 @@ static void XKESavePos(int slot, CGPoint c) {
 @end
 
 #pragma mark - ===== Helper（编辑框 / 新建 / 删除）=====
+@class XKEWardrobeHelper;   // 前置声明：菜单里要打开装扮面板
+static XKEWardrobeHelper *xkeWardrobeHelper = nil;
+
 @interface XKEHelper : NSObject
 - (void)closeEdit:(id)s;
 - (void)okEdit:(id)s;
@@ -748,7 +751,7 @@ static XKEHelper *xkeHelper = nil;
     CGRect sf = [xkeWindow bounds];
     NSInteger n = XKEHeroCount();
     CGFloat mw = 210, rowH = 38;
-    CGFloat ph = MIN(sf.height*0.6, n*rowH + 12);
+    CGFloat ph = MIN(sf.size.height*0.6, n*rowH + 12);
     UIView *p = [[UIView alloc] initWithFrame:sf];
     [p setBackgroundColor:[UIColor colorWithWhite:0 alpha:0.35]];
     [xkeWindow addSubview:p];
@@ -793,7 +796,7 @@ static XKEHelper *xkeHelper = nil;
     [xkeWindow addSubview:p];
     xkeMenuPanel = p; xkeMenuOpen = YES; gHit.overlayActive = YES;
     UIView *box = [[UIView alloc] initWithFrame:CGRectMake(xkeMenuBtn.center.x-mw/2,
-                    MAX(10, xkeMenuBtn.center.y-200), mw, MIN(sf.height*0.6, n*rowH+12))];
+                    MAX(10, xkeMenuBtn.center.y-200), mw, MIN(sf.size.height*0.6, n*rowH+12))];
     [box setBackgroundColor:[UIColor colorWithRed:0.09 green:0.10 blue:0.14 alpha:0.97]];
     [[box layer] setCornerRadius:10];
     [p addSubview:box];
@@ -976,7 +979,6 @@ static void XKEBuildEdit(int slot, BOOL isNew) {
 - (void)toggleSection:(UIButton *)b;
 - (void)luaProbe:(id)s;
 @end
-static XKEWardrobeHelper *xkeWardrobeHelper = nil;
 static UIView *xkeWardBox = nil;
 
 @implementation XKEWardrobeHelper
