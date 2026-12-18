@@ -1042,27 +1042,34 @@ static UIView *xkeWardBox = nil;
 }
 - (void)luaProbe:(id)s {
     NSMutableString *out = [NSMutableString string];
-    [out appendFormat:@"=== 超武表字段 v28 ===\nbase=0x%lx\n", (unsigned long)XKEBase()];
+    [out appendFormat:@"=== 超武配对探测 v29 ===\nbase=0x%lx\n", (unsigned long)XKEBase()];
+    // 公共 Lua：递归展开一条 table 的字段（嵌套 table 展开一层）
+    NSString *dump1 = @"local function d(t) local s={} for k,v in pairs(t or {}) do if type(v)=='table' then local a={} for k2,v2 in pairs(v) do a[#a+1]=tostring(k2)..'='..tostring(v2) end s[#s+1]=tostring(k)..'={'..table.concat(a,',')..'}' else s[#s+1]=tostring(k)..'='..tostring(v) end end return table.concat(s,';') end return d(";
     NSArray *tests = @[
-      // 单条超武配置字段（核对 100xxx 外观 / 200xxx 特效的对应）
-      @"local s={} for k,v in pairs(UISuperWeaponTab[200010] or {}) do s[#s+1]=tostring(k)..'='..tostring(v) end return table.concat(s,',')",
-      @"local s={} for k,v in pairs(UISuperWeaponTab[100010] or {}) do s[#s+1]=tostring(k)..'='..tostring(v) end return table.concat(s,',')",
-      @"local s={} for k,v in pairs(UISuperWeaponShopType or {}) do s[#s+1]=tostring(k)..'='..tostring(v) end return table.concat(s,',')",
-      // 商城/外观信息表
-      @"local s={} for k,v in pairs(UISuperWeaponData.tbSuperWeaponInfo or {}) do s[#s+1]=tostring(k) end return table.concat(s,',')",
-      @"local s={} for k,v in pairs(UISuperWeaponData.tbSuperExteriorInfo or {}) do s[#s+1]=tostring(k) end return table.concat(s,',')"
+      // 1. 特效 200010 的所有字段（含嵌套）
+      [dump1 stringByAppendingString:@"UISuperWeaponTab[200010])"],
+      // 2. 外观 100010 的所有字段（含嵌套）
+      [dump1 stringByAppendingString:@"UISuperWeaponTab[100010])"],
+      // 3. 外观信息表 tbSuperExteriorInfo 的前若干项
+      @"local s={} local n=0 for k,v in pairs(UISuperWeaponData.tbSuperExteriorInfo or {}) do if n<15 then s[#s+1]=tostring(k)..'='..tostring(v); n=n+1 end end return table.concat(s,',')",
+      // 4. 武器信息表 tbSuperWeaponInfo 的前若干项
+      @"local s={} local n=0 for k,v in pairs(UISuperWeaponData.tbSuperWeaponInfo or {}) do if n<15 then s[#s+1]=tostring(k)..'='..tostring(v); n=n+1 end end return table.concat(s,',')",
+      // 5. GetCfgByID(200010) 返回（可能是外观ID/名字）
+      @"local ok,v=pcall(function() return UISuperWeaponData.GetCfgByID(200010) end) if type(v)=='table' then local s={} for k,x in pairs(v) do s[#s+1]=tostring(k)..'='..tostring(x) end return tostring(ok)..'|'..table.concat(s,',') else return tostring(ok)..'|'..tostring(v) end",
+      // 6. 用 GetCfgByID(100010) 对照
+      @"local ok,v=pcall(function() return UISuperWeaponData.GetCfgByID(100010) end) if type(v)=='table' then local s={} for k,x in pairs(v) do s[#s+1]=tostring(k)..'='..tostring(x) end return tostring(ok)..'|'..table.concat(s,',') else return tostring(ok)..'|'..tostring(v) end"
     ];
     for (NSString *code in tests) {
         void *r = NULL;
         @try { r = XKERunLua(code); }
-        @catch (NSException *e) { [out appendFormat:@"%@ -> 异常 %@\n\n", code, [e reason]]; continue; }
+        @catch (NSException *e) { [out appendFormat:@"异常 %@\n\n", [e reason]]; continue; }
         NSString *content = XKEReadStr(r);
-        [out appendFormat:@"%@\n   -> 值: %@\n\n", code, content ?: @"(非字符串)"];
+        [out appendFormat:@"%@\n   -> %@\n\n", code, content ?: @"(非字符串)"];
     }
-    [out appendString:@"★ 看 200010/100010 的字段，确认超武外观 ID 是否就是 100xxx。"];
+    [out appendString:@"★ 重点看 200010 与 100010 字段里有没有互相指向的 ID / 侠客名 / 颜色名，用来正确配对和命名。"];
     [UIPasteboard generalPasteboard].string = out;
     XKELog(@"%@", out);
-    xkeStatus.text = @"超武表字段已复制→粘贴发我";
+    xkeStatus.text = @"超武配对探测已复制→粘贴发我";
 }
 - (void)cat0:(id)s { [self reloadCat:0]; }
 - (void)cat1:(id)s { [self reloadCat:1]; }
