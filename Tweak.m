@@ -34,6 +34,8 @@ static const uintptr_t RVA_GET_WEARED_EX      = 0x4251F48;
 static const uintptr_t RVA_GET_WEARED_GEN     = 0x4252024;
 static const uintptr_t RVA_RUN_LUA_STRING     = 0x3ED2DD4;   // AutoRunAction.RunLuaString(string)
 static const uintptr_t RVA_LUA_GET_INSTANCE   = 0x41B2F18;   // Lua.get_Instance()
+static const uintptr_t RVA_GET_PORTRAIT_BY_EX = 0x425F014;   // Lua2CSData.GetPortraitIDByExteriorID(int)
+static const uintptr_t RVA_GET_PORTRAIT_VO    = 0x425EC70;   // Lua2CSData.GetPortraitVo(int)
 
 #pragma mark - ===== 内存布局偏移（il2cpp.h 实测）=====
 #define DIC_FIELD_OFFSET    0x18
@@ -293,6 +295,29 @@ static void *XKERunLua(NSString *code) {
     void *str = XKEMakeIl2CppString(klass, code);
     XKEFnRunLua f = (XKEFnRunLua)(XKEBase() + RVA_RUN_LUA_STRING);
     return f(str, NULL);   // 静态方法隐藏 MethodInfo*
+}
+// ★ 直接调 C# 静态：外装ID -> 头像ID -> Vo
+typedef int32_t (*XKEFnPortraitByEx)(int32_t, const void *);
+typedef void    *(*XKEFnPortraitVo)(int32_t, const void *);
+static int32_t XKEPortraitIDByExterior(int32_t ex) {
+    XKEFnPortraitByEx f = (XKEFnPortraitByEx)(XKEBase() + RVA_GET_PORTRAIT_BY_EX);
+    return f(ex, NULL);   // 静态方法隐藏 MethodInfo*
+}
+static void *XKEPortraitVo(int32_t pid) {
+    XKEFnPortraitVo f = (XKEFnPortraitVo)(XKEBase() + RVA_GET_PORTRAIT_VO);
+    return f(pid, NULL);
+}
+// 打印 Vo 前若干字段（猜偏移，用于找图标资源名）
+static NSString *XKEVoDump(void *vo) {
+    if (!XKEValidPtr(vo)) return @"(null)";
+    NSMutableString *m = [NSMutableString string];
+    for (int off = 0x10; off <= 0x80; off += 8) {
+        void *p = *(void **)((uint8_t *)vo + off);
+        NSString *str = XKEReadStr(p);
+        int32_t iv = *(int32_t *)((uint8_t *)vo + off);
+        [m appendFormat:@"+%02X=%d/%@ ", off, iv, str ?: @"-"];
+    }
+    return m;
 }
 static NSString *XKEDescObj(void *o) {
     if (!o) return @"(null)";
@@ -1065,7 +1090,23 @@ static NSDictionary *XKESuperNames(void) {
         NSString *content = XKEReadStr(r);
         [out appendFormat:@"%@\n   -> 值: %@\n\n", code, content ?: @"(非字符串)"];
     }
-    [out appendString:@"★ 第4/5段会推 OnExteriorChanged(387) 事件：请看左上角头像是否变化、有无异常提示/网络请求。"];
+    // ★ 直接调 C# 静态映射（绕过 Lua 层限制）
+    [out appendString:@"\n=== C# 静态映射 GetPortraitIDByExteriorID ===\n"];
+    int samples[] = {1, 2, 3, 6, 10, 11, 100, 100010, 0};
+    for (int i = 0; i < 9; i++) {
+        int ex = samples[i];
+        if (ex == 0) break;
+        int32_t pid = 0;
+        @try { pid = XKEPortraitIDByExterior(ex); }
+        @catch (NSException *e) { [out appendFormat:@"ex%d -> 异常 %@\n", ex, [e reason]]; continue; }
+        [out appendFormat:@"外装%d -> 头像%d\n", ex, pid];
+        if (pid > 0) {
+            void *vo = NULL;
+            @try { vo = XKEPortraitVo(pid); } @catch (NSException *e) {}
+            [out appendFormat:@"    Vo=%@\n", XKEVoDump(vo)];
+        }
+    }
+    [out appendString:@"★ 看外装ID是否映射到稳定的头像ID，及 Vo 里的图标资源名。"];
     [UIPasteboard generalPasteboard].string = out;
     XKELog(@"%@", out);
     xkeStatus.text = @"头像探测结果已复制→粘贴发我";
@@ -1440,7 +1481,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v46 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
+    XKELog(@"v47 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -1504,7 +1545,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v46 注入 ===");
+    XKELog(@"=== XKE v47 注入 ===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
