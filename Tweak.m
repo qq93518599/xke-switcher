@@ -1321,12 +1321,12 @@ static void XKEBuildUI(void) {
     CGFloat (^fitW)(NSString *, UIFont *, CGFloat) = ^CGFloat(NSString *t, UIFont *f, CGFloat pad) {
         return [t sizeWithAttributes:@{NSFontAttributeName:f}].width + pad;
     };
-    CGFloat lh = 32;   // 按钮随字号略放大
-    CGFloat lw = fitW(@"ID对照表", fSmall, 18);
-    CGFloat ww = fitW(@"装扮", fSmall, 18);
-    CGFloat nw = fitW(@"新建", fSmall, 18);
-    CGFloat hw = fitW(@"隐藏", fSmall, 18);
-    CGFloat gap = 8;
+    CGFloat lh = 26;   // 外框缩小，文字字号不变
+    CGFloat lw = fitW(@"ID对照表", fSmall, 8);
+    CGFloat ww = fitW(@"装扮", fSmall, 8);
+    CGFloat nw = fitW(@"新建", fSmall, 8);
+    CGFloat hw = fitW(@"隐藏", fSmall, 8);
+    CGFloat gap = 6;
 
     // ★ 四个按钮作为一整组水平居中（隐藏按钮也计入）
     CGFloat totalW = hw + gap + ww + gap + lw + gap + nw;
@@ -1346,9 +1346,9 @@ static void XKEBuildUI(void) {
     [xkeListBtn setTitle:@"ID对照表" forState:UIControlStateNormal];
     [xkeListBtn setTitleColor:[UIColor colorWithRed:0.95 green:0.78 blue:0.25 alpha:1] forState:UIControlStateNormal];
     [xkeListBtn setBackgroundColor:[UIColor colorWithWhite:0.15 alpha:0.8]];
-    [[xkeListBtn layer] setCornerRadius:6];
+    [[xkeListBtn layer] setCornerRadius:5];
     [[xkeListBtn layer] setBorderColor:[UIColor colorWithRed:0.95 green:0.78 blue:0.25 alpha:1].CGColor];
-    [[xkeListBtn layer] setBorderWidth:2];   // 边框随文字比例大两号
+    [[xkeListBtn layer] setBorderWidth:1.5];
     [[xkeListBtn titleLabel] setFont:fSmall];
     [xkeListBtn addTarget:xkeHelper action:@selector(listHeroes:) forControlEvents:UIControlEventTouchUpInside];
     [xkeListBtn addGestureRecognizer:[[UIPanGestureRecognizer alloc]
@@ -1366,9 +1366,9 @@ static void XKEBuildUI(void) {
     [xkeWardBtn setTitle:@"装扮" forState:UIControlStateNormal];
     [xkeWardBtn setTitleColor:[UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1] forState:UIControlStateNormal];
     [xkeWardBtn setBackgroundColor:[UIColor colorWithWhite:0.15 alpha:0.8]];
-    [[xkeWardBtn layer] setCornerRadius:6];
+    [[xkeWardBtn layer] setCornerRadius:5];
     [[xkeWardBtn layer] setBorderColor:[UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1].CGColor];
-    [[xkeWardBtn layer] setBorderWidth:2];
+    [[xkeWardBtn layer] setBorderWidth:1.5];
     [[xkeWardBtn titleLabel] setFont:fSmall];
     [xkeWardBtn addTarget:xkeWardrobeHelper action:@selector(open:) forControlEvents:UIControlEventTouchUpInside];
     [xkeWardBtn addGestureRecognizer:[[UIPanGestureRecognizer alloc]
@@ -1385,9 +1385,9 @@ static void XKEBuildUI(void) {
     [xkeNewBtn setTitle:@"新建" forState:UIControlStateNormal];
     [xkeNewBtn setTitleColor:[UIColor colorWithRed:0.35 green:0.65 blue:1.0 alpha:1] forState:UIControlStateNormal];  // 蓝色，与绿色装扮区分
     [xkeNewBtn setBackgroundColor:[UIColor colorWithWhite:0.15 alpha:0.85]];
-    [[xkeNewBtn layer] setCornerRadius:6];
+    [[xkeNewBtn layer] setCornerRadius:5];
     [[xkeNewBtn layer] setBorderColor:[UIColor colorWithRed:0.35 green:0.65 blue:1.0 alpha:1].CGColor];
-    [[xkeNewBtn layer] setBorderWidth:2];
+    [[xkeNewBtn layer] setBorderWidth:1.5];
     [[xkeNewBtn titleLabel] setFont:fSmall];
     UILongPressGestureRecognizer *nlp = [[UILongPressGestureRecognizer alloc]
                                          initWithTarget:xkeHelper action:@selector(onNewLong:)];
@@ -1407,9 +1407,9 @@ static void XKEBuildUI(void) {
     [xkeHideBtn setTitle:@"隐藏" forState:UIControlStateNormal];
     [xkeHideBtn setTitleColor:[UIColor colorWithRed:0.95 green:0.55 blue:0.3 alpha:1] forState:UIControlStateNormal];
     [xkeHideBtn setBackgroundColor:[UIColor colorWithWhite:0.15 alpha:0.8]];
-    [[xkeHideBtn layer] setCornerRadius:6];
+    [[xkeHideBtn layer] setCornerRadius:5];
     [[xkeHideBtn layer] setBorderColor:[UIColor colorWithRed:0.95 green:0.55 blue:0.3 alpha:1].CGColor];
-    [[xkeHideBtn layer] setBorderWidth:2];
+    [[xkeHideBtn layer] setBorderWidth:1.5];
     [[xkeHideBtn titleLabel] setFont:fSmall];
     // ★ 长按才隐藏（防误触），按音量键恢复
     UILongPressGestureRecognizer *hlp = [[UILongPressGestureRecognizer alloc]
@@ -1426,7 +1426,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v42 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
+    XKELog(@"v43 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -1490,7 +1490,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v42 注入 ===");
+    XKELog(@"=== XKE v43 注入 ===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
