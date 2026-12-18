@@ -827,7 +827,9 @@ static XKEHelper *xkeHelper = nil;
 }
 - (void)menuWard:(id)s {
     [self closeMenu:nil];
-    [xkeWardrobeHelper open:nil];
+    id ward = (id)xkeWardrobeHelper;   // 只有 @class 前置声明，用 id 发消息
+    if (ward && [ward respondsToSelector:@selector(open:)])
+        [ward performSelector:@selector(open:) withObject:nil];
 }
 - (void)menuID:(id)s {
     [self closeMenu:nil];
