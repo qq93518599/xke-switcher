@@ -1071,7 +1071,15 @@ static NSDictionary *XKESuperNames(void) {
       // 12. debug.getregistry 里 UIBaseUserPortrait 实例（只读枚举键名）
       @"local ok,reg=pcall(function() return debug.getregistry() end) if not ok then return 'no debug' end local s={} local n=0 for k,v in pairs(reg) do if type(v)=='table' and (rawget(v,'UpdatePortraitIcon') or rawget(v,'nPortraitID')) then s[#s+1]=tostring(k); n=n+1 end if n>20 then break end end return 'registry:'..table.concat(s,',')",
       // 13. UIBaseUserPortrait 类表里 UserID / nPortraitID 当前值
-      @"return 'UserID='..tostring(UIBaseUserPortrait.UserID)..'|nPortraitID='..tostring(UIBaseUserPortrait.nPortraitID)"
+      @"return 'UserID='..tostring(UIBaseUserPortrait.UserID)..'|nPortraitID='..tostring(UIBaseUserPortrait.nPortraitID)",
+      // 14. ★ 注册表 3791 实例全部字段（只读）
+      @"local ok,reg=pcall(function() return debug.getregistry() end) if not ok then return 'no debug' end local o=reg[3791] local s={} for k,v in pairs(o or {}) do s[#s+1]=tostring(k)..':'..type(v)..'/'..tostring(v) end return 'reg3791:'..table.concat(s,',')",
+      // 15. 只读：3791 里 userdata 字段名
+      @"local ok,reg=pcall(function() return debug.getregistry() end) if not ok then return 'no debug' end local o=reg[3791] local s={} for k,v in pairs(o or {}) do if type(v)=='userdata' then s[#s+1]=tostring(k) end end return 'ud3791:'..table.concat(s,',')",
+      // 16. ★ 安全试调（pcall 包裹，绝不闪退）：对 3791 调 UpdatePortraitIcon
+      @"local ok,reg=pcall(function() return debug.getregistry() end) if not ok then return 'no debug' end local o=reg[3791] local ok2,e=pcall(function() o:UpdatePortraitIcon(4) return 'ok' end) return 'try3791='..tostring(ok2)..'|'..tostring(e)",
+      // 17. 安全试调：设 nPortraitID 再调
+      @"local ok,reg=pcall(function() return debug.getregistry() end) if not ok then return 'no debug' end local o=reg[3791] local ok2,e=pcall(function() o.nPortraitID=4; o:UpdatePortraitIcon(4) return 'ok' end) return 'setn3791='..tostring(ok2)..'|'..tostring(e)"
     ];
     for (NSString *code in tests) {
         NSString *content = @"(nil)";
@@ -1457,7 +1465,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v59 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
+    XKELog(@"v60 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -1521,7 +1529,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v59 注入 ===");
+    XKELog(@"=== XKE v60 注入 ===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
