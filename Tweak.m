@@ -316,12 +316,20 @@ static void XKERefreshPortrait(int32_t pid) {
        "if o.OnInitHeadIcon then pcall(function() o:OnInitHeadIcon(%d) end) end "
        "if o.UpdatePortraitIcon then pcall(function() o.UpdatePortraitIcon(o,%d) end) end "
        "end end "
-       "if UIBaseUserPortrait then "
+        "for k,o in pairs(reg) do "
+        "if type(o)=='table' then "
+        "if o.UpdateHead then pcall(function() o:UpdateHead(%d) end) end "
+        "if o.UpdateHeadIcon then pcall(function() o:UpdateHeadIcon(%d) end) pcall(function() o.UpdateHeadIcon(o,%d) end) end "
+        "if o.UpdateHeadImage then pcall(function() o:UpdateHeadImage(%d) end) end "
+        "if o.UpdateSideHead then pcall(function() o:UpdateSideHead(%d) end) end "
+        "if o.OnExteriorChanged then pcall(function() o:OnExteriorChanged(%d) end) end "
+        "end end "
+        "if UIBaseUserPortrait then "
        "pcall(function() UIBaseUserPortrait:UpdatePortraitIcon(%d) end) "
        "pcall(function() UIBaseUserPortrait:UpdatePortraitAndFrameIcon(%d,0) end) "
        "end "
        "if UICommon and UICommon.UpdateHeadIcon then pcall(function() UICommon:UpdateHeadIcon(%d) end) end "
-       "end) return tostring(ok)", pid,pid,pid,pid,pid,pid,pid,pid];
+       "end) return tostring(ok)", pid,pid,pid,pid,pid,pid,pid,pid,pid,pid,pid,pid,pid,pid];
     @try { XKERunLua(lua); }
     @catch (NSException *e) { XKELog(@"头像刷新异常: %@", [e reason]); }
 }
@@ -1474,7 +1482,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v65 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
+    XKELog(@"v66 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -1538,7 +1546,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v65 注入 ===");
+    XKELog(@"=== XKE v66 注入 ===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
