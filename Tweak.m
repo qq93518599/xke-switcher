@@ -1065,7 +1065,13 @@ static NSDictionary *XKESuperNames(void) {
       // 9. CSharpInterface 的 GetPanel 是否存在（只读）
       @"return 'CSI='..tostring(com_tencent_pandora_CSharpInterface)..'|GetPanel='..tostring(com_tencent_pandora_CSharpInterface and com_tencent_pandora_CSharpInterface.GetPanel)",
       // 10. UIMainCityTopRightBtnConfigTab 键名（可能含头像素材）
-      @"local s={} local n=0 for k,v in pairs(UIMainCityTopRightBtnConfigTab or {}) do if n<30 then s[#s+1]=tostring(k); n=n+1 end end return table.concat(s,',')"
+      @"local s={} local n=0 for k,v in pairs(UIMainCityTopRightBtnConfigTab or {}) do if n<30 then s[#s+1]=tostring(k); n=n+1 end end return table.concat(s,',')",
+      // 11. scriptInteractionCorner 全部字段（可能是另一个 UIView 控件绑定表）
+      @"local s={} for k,v in pairs(UIMainCityActionView.instance.scriptInteractionCorner or {}) do s[#s+1]=tostring(k)..':'..type(v) end return 'scriptCorner:'..table.concat(s,',')",
+      // 12. debug.getregistry 里 UIBaseUserPortrait 实例（只读枚举键名）
+      @"local ok,reg=pcall(function() return debug.getregistry() end) if not ok then return 'no debug' end local s={} local n=0 for k,v in pairs(reg) do if type(v)=='table' and (rawget(v,'UpdatePortraitIcon') or rawget(v,'nPortraitID')) then s[#s+1]=tostring(k); n=n+1 end if n>20 then break end end return 'registry:'..table.concat(s,',')",
+      // 13. UIBaseUserPortrait 类表里 UserID / nPortraitID 当前值
+      @"return 'UserID='..tostring(UIBaseUserPortrait.UserID)..'|nPortraitID='..tostring(UIBaseUserPortrait.nPortraitID)"
     ];
     for (NSString *code in tests) {
         NSString *content = @"(nil)";
@@ -1451,7 +1457,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v58 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
+    XKELog(@"v59 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -1515,7 +1521,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v58 注入 ===");
+    XKELog(@"=== XKE v59 注入 ===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
