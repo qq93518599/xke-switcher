@@ -1168,10 +1168,20 @@ static NSDictionary *XKESuperNames(void) {
       // 38. UICommon:UpdateHeadIcon 多参数形式（可能第一个是控件）
       @"local ok,v=pcall(function() UICommon:UpdateHeadIcon(4,0,0) return 'ok' end) return 'UpdateHeadIcon3='..tostring(ok)..'|'..tostring(v)",
       // 39. UIBaseUserPortrait:OnExteriorChanged 直接用
-      @"local ok,v=pcall(function() UIBaseUserPortrait:OnExteriorChanged(1) return 'ok' end) return 'OnExChg='..tostring(ok)..'|'..tostring(v)"
+      @"local ok,v=pcall(function() UIBaseUserPortrait:OnExteriorChanged(1) return 'ok' end) return 'OnExChg='..tostring(ok)..'|'..tostring(v)",
+      // 40. lbView 全部字段（★ 控件绑定表，最可能藏头像 sprite）
+      @"local s={} for k,v in pairs(UIMainCityActionView.instance.lbView or {}) do s[#s+1]=tostring(k)..'='..type(v)..'/'..tostring(v) end return 'lbView:'..table.concat(s,',')",
+      // 41. lbView 里 userdata 字段逐个试 LoadImg(4)
+      @"local s={} for k,v in pairs(UIMainCityActionView.instance.lbView or {}) do if type(v)=='userdata' then local ok,e=pcall(function() Lua2CS.LoadImg(v,4,0,false,false) end) s[#s+1]=tostring(k)..'='..tostring(ok) end end return 'lbTry:'..table.concat(s,',')",
+      // 42. 从 lbView 里找名字含 Portrait/Head/Icon 的键并试改
+      @"local s={} for k,v in pairs(UIMainCityActionView.instance.lbView or {}) do local t=tostring(k) if string.find(t,'ortrait') or string.find(t,'ead') or string.find(t,'con') then local ok,e=pcall(function() Lua2CS.LoadImg(v,4,0,false,false) end) s[#s+1]=t..'='..tostring(ok)..'/'..tostring(e) end end return 'lbHead:'..table.concat(s,',')",
+      // 43. instance.view 直接试 LoadImg
+      @"local ok,v=pcall(function() Lua2CS.LoadImg(UIMainCityActionView.instance.view,4,0,false,false) return 'ok' end) return 'viewLoadImg='..tostring(ok)..'|'..tostring(v)",
+      // 44. FindChild 找头像
+      @"local ok,v=pcall(function() return tostring(UIMainCityActionView.instance.view:FindChild('HeadIcon')) end) return 'FindChild='..tostring(ok)..'|'..tostring(v)"
     };
     [out appendString:@"\n=== HUD 头像对象 / 本地刷新 ===\n"];
-    for (int i = 0; i < 39; i++) {
+    for (int i = 0; i < 44; i++) {
         void *r = NULL;
         @try { r = XKERunLua(luaExtras[i]); }
         @catch (NSException *e) { [out appendFormat:@"异常 %@\n", [e reason]]; continue; }
@@ -1565,7 +1575,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v55 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
+    XKELog(@"v56 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -1629,7 +1639,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v55 注入 ===");
+    XKELog(@"=== XKE v56 注入 ===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
