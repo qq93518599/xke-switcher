@@ -1045,20 +1045,22 @@ static NSDictionary *XKESuperNames(void) {
     NSMutableString *out = [NSMutableString string];
     [out appendFormat:@"=== 头像联动探测 v44 ===\nbase=0x%lx\n", (unsigned long)XKEBase()];
     NSArray *tests = @[
-      // 1. 官方映射：外装ID -> 头像ID（拿几个外装样本）
-      @"return tostring(Lua2CS and Lua2CS.GetPortraitIDByExteriorID)",
-      @"local ok,v=pcall(function() return Lua2CS.GetPortraitIDByExteriorID(1) end) return 'ex1='..tostring(ok)..'|'..tostring(v)",
-      @"local ok,v=pcall(function() return Lua2CS.GetPortraitIDByExteriorID(100010) end) return 'ex100010='..tostring(ok)..'|'..tostring(v)",
-      // 2. 头像 Vo 字段
-      @"local ok,v=pcall(function() return Lua2CS.GetPortraitVo(1) end) if type(v)=='table' then local s={} for k,x in pairs(v) do s[#s+1]=tostring(k)..'='..tostring(x) end return tostring(ok)..'|'..table.concat(s,',') else return tostring(ok)..'|'..tostring(v) end",
-      // 3. 头像列表 / 当前头像
-      @"local s={} for k,v in pairs(_G) do local t=tostring(k) if string.find(t,'Portrait') or string.find(t,'HeadIcon') then s[#s+1]=t end end return table.concat(s,',')",
-      // 4. Lua2CS 里头像相关函数
-      @"local s={} for k,v in pairs(Lua2CS or {}) do local t=tostring(k) if string.find(t,'Portrait') or string.find(t,'Head') then s[#s+1]=t end end return table.concat(s,',')",
-      // 5. UIEventType 里头像刷新事件
-      @"local s={} for k,v in pairs(UIEventType or {}) do local t=tostring(k) if string.find(t,'Portrait') or string.find(t,'Head') or string.find(t,'Role') then s[#s+1]=t..'='..tostring(v) end end return table.concat(s,',')",
-      // 6. 当前用户头像信息
-      @"local ok,v=pcall(function() return tostring(PlayerData.GetUserPortrait()) end) return tostring(ok)..'|'..tostring(v)"
+      // 1. UIExteriorHeadIconType 全部值（名字暗示外装↔头像图标映射）
+      @"local s={} for k,v in pairs(UIExteriorHeadIconType or {}) do s[#s+1]=tostring(k)..'='..tostring(v) end return table.concat(s,',')",
+      // 2. UIPlayerPortraitIconType 全部值
+      @"local s={} for k,v in pairs(UIPlayerPortraitIconType or {}) do s[#s+1]=tostring(k)..'='..tostring(v) end return table.concat(s,',')",
+      // 3. PortraitTable / UIBaseUserPortrait 结构
+      @"local s={} for k,v in pairs(PortraitTable or {}) do s[#s+1]=tostring(k) end return table.concat(s,',')",
+      @"local s={} for k,v in pairs(UIBaseUserPortrait or {}) do s[#s+1]=tostring(k) end return table.concat(s,',')",
+      // 4. UIHelper 里跟头像/外装图标有关的函数
+      @"local s={} for k,v in pairs(UIHelper or {}) do local t=tostring(k) if string.find(t,'Portrait') or string.find(t,'Head') or string.find(t,'Icon') then s[#s+1]=t end end return table.concat(s,',')",
+      // 5. PlayerData 里头像相关字段/方法
+      @"local s={} for k,v in pairs(PlayerData or {}) do local t=tostring(k) if string.find(t,'Portrait') or string.find(t,'Head') or string.find(t,'Icon') then s[#s+1]=t..'='..type(v) end end return table.concat(s,',')",
+      // 6. TableManager 下的头像表入口
+      @"return tostring(TableManager and TableManager.Instance and TableManager.Instance.PortraitTable)",
+      @"local ok,v=pcall(function() return TableManager.Instance.PortraitTable.GetData(1) end) if type(v)=='table' then local s={} for k,x in pairs(v) do s[#s+1]=tostring(k)..'='..tostring(x) end return tostring(ok)..'|'..table.concat(s,',') else return tostring(ok)..'|'..tostring(v) end",
+      // 7. 外装 Vo 里有没有头像素材字段（取一个外装 Vo 打印）
+      @"local ok,v=pcall(function() return Lua2CS.GetExteriorVo(1) end) if type(v)=='table' then local s={} for k,x in pairs(v) do s[#s+1]=tostring(k)..'='..tostring(x) end return tostring(ok)..'|'..table.concat(s,',') else return tostring(ok)..'|'..tostring(v) end"
     ];
     for (NSString *code in tests) {
         void *r = NULL;
@@ -1442,7 +1444,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v44 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
+    XKELog(@"v45 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -1506,7 +1508,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v44 注入 ===");
+    XKELog(@"=== XKE v45 注入 ===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
