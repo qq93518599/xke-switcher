@@ -1,23 +1,18 @@
 //
-//  XKE v10 — 指尖江湖 iOS 切人版（RVA 直调）
+//  XKE v17 — 指尖江湖 iOS：侠客一键切换 + 本地装扮浏览器（单 dylib）
 //  ============================================================================
-//  iOS 版符号被 strip（dlsym 全 MISS），但函数体仍在二进制里。
-//  从砸壳 IPA 用 Il2CppDumper dump 出方法 RVA，运行时 = ASLR slide + RVA 直接调用。
+//  基址 = _dyld_get_image_header(0)（__TEXT vmaddr 0x100000000 + ASLR slide）
+//  IL2CPP 静态方法签名末尾有隐藏 const MethodInfo*，传 NULL。
+//  FitOn 系列只改本地渲染、不发服务器（别人看不到）；ReqWear 系列一概不调用。
 //
-//  PlayerData.ReqChangeCaptain(long playerID) RVA = 0x41D57C8  (版本 3.3.0, jx3m2)
-//  IL2CPP 静态方法签名末尾有隐藏 const MethodInfo* 参数，必须传第二个参数(NULL)。
-//
-//  v10 改动：
-//   1) 修复"取消"关不掉对话框：closeEdit 之前用从未赋值的 self.mask（nil），
-//      改成直接使用全局 editMask。
-//   2) 删除扫描功能及其 UI（扫描按钮、XKEScan、scan selector）。
-//   3) 删除"复制日志"按钮，界面只留三个侠客按钮 + 一行状态提示。
-//   4) 三个按钮缩小：58 -> 42。
-//   5) 保留自定义 XKEWindow：只有点在按钮/编辑框上才吃触摸，其余穿透给游戏。
-//   6) 点击编辑框外的遮罩也能关闭对话框。
-//
-//  用法：长按按钮填侠客 ID(int64) -> 点按钮切人。
-//  日志仍写入 Documents/xke_switcher.log（可用 Filza 查看）。
+//  v17 改动（按讨论结论）：
+//   1) 装扮面板：修「关不掉」+ 三套冗余关闭（✕ / 点遮罩 / 返回游戏条）
+//   2) 新增「还原」按钮：一键退回服务器下发的真实装扮，面板保持打开
+//   3) 侠客按钮：3 个固定 + 1 个「新建」，长按新建动态添加第 4/5/6… 个
+//   4) 数据：数量键 + 删除/上限
+//   5) 命中表：按视图对象动态注册/摘除，不写死索引
+//   6) 绿字：挂到 ID 对照表按钮下方联动，禁用交互
+//   7) 保留 v14 卡顿优化、v12 地址修复、切人/ID对照表/输入框/触摸穿透
 //
 #import <UIKit/UIKit.h>
 #import <Foundation/Foundation.h>
@@ -26,99 +21,148 @@
 
 #pragma mark - ===== RVA 常量 =====
 static const uintptr_t RVA_REQ_CHANGE_CAPTAIN = 0x41D57C8;
-static const uintptr_t RVA_CPM_INSTANCE       = 0x33759C4;   // CardPlayerManager.get_Instance()
+static const uintptr_t RVA_CPM_INSTANCE       = 0x33759C4;
+static const uintptr_t RVA_GET_EXTERIOR_VO    = 0x425D340;
+static const uintptr_t RVA_GET_GENERAL_VO     = 0x425D41C;
+static const uintptr_t RVA_GET_WEAPON_VO      = 0x425CDFC;
+static const uintptr_t RVA_FIT_EXTERIOR       = 0x41E62EC;
+static const uintptr_t RVA_FIT_GENERAL        = 0x41E6530;
+static const uintptr_t RVA_FIT_WEAPON         = 0x41E6A40;
+static const uintptr_t RVA_FITOFF_WEAPON      = 0x41DE030;
+static const uintptr_t RVA_FITOFF_PENDANT     = 0x41DDECC;
+static const uintptr_t RVA_GET_WEARED_EX      = 0x4251F48;
+static const uintptr_t RVA_GET_WEARED_GEN     = 0x4252024;
 
-// ==== 本地装扮（FitOn 系列只改本地渲染，不发服务器 -> 别人看不到）====
-static const uintptr_t RVA_GET_EXTERIOR_VO   = 0x425D340;   // GetPlayerExteriroTableVo(int)
-static const uintptr_t RVA_GET_GENERAL_VO    = 0x425D41C;   // GetPlayerGeneralExteriroTableVo(int)
-static const uintptr_t RVA_GET_WEAPON_VO     = 0x425CDFC;   // GetWeaponRepresentTableVo(int)
-static const uintptr_t RVA_FIT_EXTERIOR      = 0x41E62EC;   // MainCharacterFitOnExterior(int)
-static const uintptr_t RVA_FIT_GENERAL       = 0x41E6530;   // MainCharacterFitOnGeneralExterior(int)
-static const uintptr_t RVA_FIT_WEAPON        = 0x41E6A40;   // MainCharacterFitOnWeaponRepresent(int)
-static const uintptr_t RVA_FIT_WEAPON_TRACK  = 0x41E6C2C;   // MainCharacterFitOnWeaponTrackRepresent(int)
-static const uintptr_t RVA_FIT_PENDANT       = 0x41E6774;   // MainCharacterFitOnPendantRepresent(int,int)
-static const uintptr_t RVA_GET_EXTERIOR_LIST = 0x3BD80F8;   // GetAllExteriorList(int)
-static const uintptr_t RVA_GET_GENERAL_LIST  = 0x3BDBA00;   // GetAllGeneralExteriorList(int)
+#pragma mark - ===== 内存布局偏移（il2cpp.h 实测）=====
+#define DIC_FIELD_OFFSET    0x18
+#define DIC_VALUESLOTS      0x28
+#define DIC_COUNT           0x38
+#define ARRAY_DATA_OFFSET   0x20
+#define CP_PLAYERID         0x20
+#define CP_FIGHTINGCAPACITY 0x3C
+#define EX_VO_ID            0x18
+#define EX_VO_NAME          0x20
+#define EX_VO_FX            0xEC
+#define WP_VO_ID            0x18
+#define WP_VO_FX            0x88
 
-// il2cpp.h 精确字段偏移（arm64）
-#define DIC_FIELD_OFFSET      0x18   // CardPlayerManager._cardPlayerDic
-#define DIC_VALUESLOTS        0x28   // Dictionary.valueSlots (CardPlayer_array*)
-#define DIC_COUNT             0x38   // Dictionary.count
-#define ARRAY_DATA_OFFSET      0x20   // Il2CppArray: klass+monitor+bounds+max_length
-#define CP_PLAYERID           0x20   // CardPlayer._playerID (int64)
-#define CP_FIGHTINGCAPACITY   0x3C   // CardPlayer._fightingCapacity (int32)
-#define CP_SATIETY_OFFSET     0x00   // 见下方说明（不参与核心逻辑）
-
-static uintptr_t gBase = 0;
-static NSMutableString *xkeLogBuffer = nil;
-static void XKESetStatus(NSString *s);   // 前置声明
-static void XKERegisterHitRect(CGRect r);   // 前置声明
-static void XKEUpdateHitRect(int idx, CGRect r);   // 前置声明
-
-// ★ 关键修复：Il2CppDumper 的 RVA 是相对 __TEXT 段 vmaddr(0x100000000) 的偏移，
-//   dump 里 VA = 0x100000000 + RVA。之前用 slide + RVA 少了 0x100000000，
-//   跳到非代码地址 -> 闪退（点ID对照表闪退的真正原因，切人也从未成功过）。
-//   __TEXT 恰好在 Mach-O 头部，故 image_header(0) = 0x100000000 + slide 就是正确基址。
-static uintptr_t XKESlide(void) {
-    if (gBase) return gBase;
-    gBase = (uintptr_t)_dyld_get_image_header(0);   // 主二进制 jx3m 的 __TEXT 基址
-    return gBase;
-}
+#pragma mark - ===== 基础辅助 =====
+static uintptr_t XKEBase(void) { return (uintptr_t)_dyld_get_image_header(0); }
+// 坐标空间辅助（定义在文件末尾，先声明）
+static CGSize XKERealSizeLocal(void);
+static UIWindowScene *XKERealSceneLocal(void);
 
 static void XKELog(NSString *fmt, ...) {
     va_list ap; va_start(ap, fmt);
     NSString *s = [[NSString alloc] initWithFormat:fmt arguments:ap]; va_end(ap);
-    if (!xkeLogBuffer) xkeLogBuffer = [NSMutableString string];
-    if (xkeLogBuffer.length < 60000) [xkeLogBuffer appendFormat:@"%@\n", s];
     NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/xke_switcher.log"];
     FILE *f = fopen([p fileSystemRepresentation], "a");
     if (f) { fprintf(f, "%s\n", [s UTF8String]); fclose(f); }
     NSLog(@"[XKE] %@", s);
 }
 
-#pragma mark - ===== 切人核心 =====
-typedef void (*FnReqChangeCaptain)(int64_t, const void *);
-
-static void XKEDoSwitch(int64_t heroId) {
-    uintptr_t fnaddr = XKESlide() + RVA_REQ_CHANGE_CAPTAIN;
-    XKELog(@"切人: base=0x%lx fn=0x%lx id=%lld", (unsigned long)XKESlide(),
-           (unsigned long)fnaddr, (long long)heroId);
-    FnReqChangeCaptain fn = (FnReqChangeCaptain)fnaddr;
-    fn(heroId, NULL);   // 隐藏 MethodInfo* 参数
-    XKELog(@"ReqChangeCaptain 已调用；等 2~5 秒看屏幕战力变化");
+// IL2CPP System.String: klass(8)+monitor(8)+length(4)+UTF16(@0x14)
+static NSString *XKEReadStr(void *p) {
+    if (!p) return nil;
+    uintptr_t a = (uintptr_t)p;
+    if (a < 0x100000000ULL || (a & 0x7)) return nil;
+    int32_t len = *(int32_t *)((uint8_t *)p + 0x10);
+    if (len <= 0 || len > 128) return nil;
+    @try { return [NSString stringWithCharacters:(const unichar *)((uint8_t *)p + 0x14)
+                                          length:(NSUInteger)len]; }
+    @catch (NSException *e) { return nil; }
+}
+static BOOL XKEValidPtr(void *p) {
+    uintptr_t a = (uintptr_t)p;
+    return p && a >= 0x100000000ULL && (a & 0x7) == 0;
 }
 
-#pragma mark - ===== 侠客ID对照表 =====
-typedef void *(*FnGetInstance)(const void *);
+#pragma mark - ===== IL2CPP 调用约定 typedef =====
+typedef void  (*XKEFnSwitch)(int64_t, const void *);       // ReqChangeCaptain
+typedef void *(*XKEFnInstance)(const void *);              // get_Instance
+typedef void *(*XKEFnVoById)(int32_t, const void *);
+typedef void  (*XKEFnFitInt)(int32_t, const void *);
+typedef void  (*XKEFnVoid1)(const void *);                 // 无参静态方法
+typedef void  (*XKEFnVoidLong)(int64_t, const void *);
+typedef int32_t (*XKEFnGetWeared)(int64_t, const void *);
 
-// 遍历 CardPlayerManager._cardPlayerDic，把所有侠客 ID/战力复制到剪贴板
-static NSString *XKEListHeroes(void) {
-    uintptr_t instFn = XKESlide() + RVA_CPM_INSTANCE;
-    XKELog(@"列角色: base=0x%lx instFn=0x%lx", (unsigned long)XKESlide(), (unsigned long)instFn);
-    FnGetInstance gi = (FnGetInstance)instFn;
-    uint8_t *mgr = (uint8_t *)gi(NULL);   // 静态方法隐藏 MethodInfo* 参数
-    if (!mgr) return @"get_Instance 返回空";
-    // 基本指针合法性：避免解引用野指针导致闪退
-    uintptr_t mp = (uintptr_t)mgr;
-    if (mp < 0x100000000ULL || (mp & 0x7) != 0) {
-        return [NSString stringWithFormat:@"get_Instance 返回可疑指针 0x%lx", (unsigned long)mp];
+#pragma mark - ===== 命中矩形表（v14 卡顿优化 + 动态注册）=====
+#define XKE_HIT_MAX 24
+typedef struct { CGRect rects[XKE_HIT_MAX]; int count; BOOL overlayActive; } XKEHitTable;
+static XKEHitTable gHit;
+static UIView *gHitViews[XKE_HIT_MAX];
+static BOOL XKEHitContains(CGPoint p, CGRect r) {
+    return p.x >= r.origin.x && p.x <= r.origin.x + r.size.width &&
+           p.y >= r.origin.y && p.y <= r.origin.y + r.size.height;
+}
+static void XKEHitRebuild(NSArray *views) {
+    gHit.count = 0;
+    for (int i = 0; i < XKE_HIT_MAX; i++) gHitViews[i] = nil;
+    for (UIView *v in views) {
+        if (gHit.count >= XKE_HIT_MAX) break;
+        if (![v isKindOfClass:[UIView class]]) continue;
+        gHit.rects[gHit.count] = [v frame];
+        gHitViews[gHit.count] = v;
+        gHit.count++;
     }
+}
+static void XKEHitUpdate(UIView *v) {
+    for (int i = 0; i < gHit.count; i++) {
+        if (gHitViews[i] == v) { gHit.rects[i] = [v frame]; return; }
+    }
+}
+static BOOL XKEHitShouldAccept(CGPoint p) {
+    if (gHit.overlayActive) return YES;
+    for (int i = 0; i < gHit.count; i++) {
+        if (gHit.rects[i].size.width <= 0) continue;
+        if (XKEHitContains(p, gHit.rects[i])) return YES;
+    }
+    return NO;
+}
+
+#pragma mark - ===== 切人核心 =====
+static void XKEDoSwitch(int64_t heroId) {
+    uintptr_t fnaddr = XKEBase() + RVA_REQ_CHANGE_CAPTAIN;
+    XKELog(@"切人: base=0x%lx fn=0x%lx id=%lld", (unsigned long)XKEBase(),
+           (unsigned long)fnaddr, (long long)heroId);
+    XKEFnSwitch fn = (XKEFnSwitch)fnaddr;
+    fn(heroId, NULL);
+}
+
+// 取第一个有效 CardPlayer（用于读主角 playerID / 列角色）
+static uint8_t *XKEFirstCardPlayer(void) {
+    XKEFnInstance gi = (XKEFnInstance)(XKEBase() + RVA_CPM_INSTANCE);
+    uint8_t *mgr = (uint8_t *)gi(NULL);
+    if (!XKEValidPtr(mgr)) return NULL;
     uint8_t *dic = *(uint8_t **)(mgr + DIC_FIELD_OFFSET);
-    if (!dic) return @"_cardPlayerDic 为空（可能还没进游戏/未加载角色）";
-    uintptr_t dp = (uintptr_t)dic;
-    if (dp < 0x100000000ULL || (dp & 0x7) != 0) {
-        return @"字典指针可疑，已停止遍历（避免闪退）";
+    if (!XKEValidPtr(dic)) return NULL;
+    uint8_t *vs = *(uint8_t **)(dic + DIC_VALUESLOTS);
+    int32_t cnt = *(int32_t *)(dic + DIC_COUNT);
+    if (!XKEValidPtr(vs) || cnt <= 0 || cnt > 500) return NULL;
+    for (int32_t i = 0; i < cnt; i++) {
+        uint8_t *cp = *(uint8_t **)(vs + ARRAY_DATA_OFFSET + i * sizeof(void *));
+        if (XKEValidPtr(cp)) return cp;
     }
-    uint8_t *valueSlots = *(uint8_t **)(dic + DIC_VALUESLOTS);
-    int32_t count = *(int32_t *)(dic + DIC_COUNT);
-    if (!valueSlots || count <= 0 || count > 500) return [NSString stringWithFormat:@"字典异常 count=%d", count];
+    return NULL;
+}
 
+// 列侠客 ID/战力对照表
+static NSString *XKEListHeroes(void) {
+    XKEFnInstance gi = (XKEFnInstance)(XKEBase() + RVA_CPM_INSTANCE);
+    uint8_t *mgr = (uint8_t *)gi(NULL);
+    if (!XKEValidPtr(mgr)) return @"get_Instance 返回空";
+    uint8_t *dic = *(uint8_t **)(mgr + DIC_FIELD_OFFSET);
+    if (!XKEValidPtr(dic)) return @"_cardPlayerDic 为空（可能还没进游戏）";
+    uint8_t *vs = *(uint8_t **)(dic + DIC_VALUESLOTS);
+    int32_t cnt = *(int32_t *)(dic + DIC_COUNT);
+    if (!XKEValidPtr(vs) || cnt <= 0 || cnt > 500)
+        return [NSString stringWithFormat:@"字典异常 count=%d", cnt];
     NSMutableString *out = [NSMutableString string];
-    [out appendFormat:@"共 %d 个侠客（ID=可填的int64, 战力=屏幕显示值）\n", count];
+    [out appendFormat:@"共 %d 个侠客（ID=可填的int64, 战力=屏幕显示值）\n", cnt];
     int ok = 0;
-    for (int32_t i = 0; i < count; i++) {
-        uint8_t *cp = *(uint8_t **)(valueSlots + ARRAY_DATA_OFFSET + i * sizeof(void *));
-        if (!cp) continue;
+    for (int32_t i = 0; i < cnt; i++) {
+        uint8_t *cp = *(uint8_t **)(vs + ARRAY_DATA_OFFSET + i * sizeof(void *));
+        if (!XKEValidPtr(cp)) continue;
         int64_t pid = *(int64_t *)(cp + CP_PLAYERID);
         int32_t fc  = *(int32_t *)(cp + CP_FIGHTINGCAPACITY);
         if (pid <= 0) continue;
@@ -129,109 +173,127 @@ static NSString *XKEListHeroes(void) {
     return out;
 }
 
-#pragma mark - ===== 本地装扮：读字符串 / 枚举 / 试穿 =====
-// IL2CPP System.String: klass(8)+monitor(8)+length(4)+UTF16 chars(@0x14)
-static NSString *XKEReadIl2CppString(void *p) {
-    if (!p) return nil;
-    uintptr_t a = (uintptr_t)p;
-    if (a < 0x100000000ULL || (a & 0x7)) return nil;
-    int32_t len = *(int32_t *)((uint8_t *)p + 0x10);
-    if (len <= 0 || len > 128) return nil;
-    const unichar *ch = (const unichar *)((uint8_t *)p + 0x14);
-    @try { return [NSString stringWithCharacters:ch length:(NSUInteger)len]; }
-    @catch (NSException *e) { return nil; }
-}
-
-// IL2CPP 静态方法：返回值/参数后跟隐藏 const MethodInfo*
-typedef void *(*FnVoById)(int32_t, const void *);
-typedef void  (*FnFitInt)(int32_t, const void *);
-typedef void  (*FnFitInt2)(int32_t, int32_t, const void *);
-
+#pragma mark - ===== 装扮：枚举 / 试穿 / 还原 =====
 #define WARDROBE_SCAN_MAX 6000
-// 类别: 0=外装 1=通用外装 2=武器外观/特效 3=挂件(用武器表近似)
-// 返回 NSArray of NSDictionary{id,name,fx,cat}
 static NSArray *XKEScanWardrobe(void) {
     NSMutableArray *out = [NSMutableArray array];
-    FnVoById getEx  = (FnVoById)(XKESlide() + RVA_GET_EXTERIOR_VO);
-    FnVoById getGen = (FnVoById)(XKESlide() + RVA_GET_GENERAL_VO);
-    FnVoById getWp  = (FnVoById)(XKESlide() + RVA_GET_WEAPON_VO);
-    struct { const char *tag; FnVoById fn; int cat; int nameOff; int fxOff; } kinds[] = {
-        {"外装",   getEx,  0, 0x20, 0xEC},
-        {"通用",   getGen, 1, 0x20, 0x00},
-        {"武器",   getWp,  2, 0x00, 0x88},
+    XKEFnVoById getEx  = (XKEFnVoById)(XKEBase() + RVA_GET_EXTERIOR_VO);
+    XKEFnVoById getGen = (XKEFnVoById)(XKEBase() + RVA_GET_GENERAL_VO);
+    XKEFnVoById getWp  = (XKEFnVoById)(XKEBase() + RVA_GET_WEAPON_VO);
+    struct { const char *tag; XKEFnVoById fn; int cat; int nameOff; int fxOff; } kinds[] = {
+        {"外装", getEx,  0, EX_VO_NAME, EX_VO_FX},
+        {"通用", getGen, 1, EX_VO_NAME, 0},
+        {"武器", getWp,  2, 0, WP_VO_FX},
     };
     for (int k = 0; k < 3; k++) {
         for (int32_t id = 1; id <= WARDROBE_SCAN_MAX; id++) {
             void *vo = kinds[k].fn(id, NULL);
-            if (!vo) continue;
-            uintptr_t va = (uintptr_t)vo;
-            if (va < 0x100000000ULL || (va & 0x7)) continue;   // 野指针保护
-            int32_t vid = *(int32_t *)((uint8_t *)vo + 0x18);   // _ID/_RepresentID
-            if (vid != id) continue;                            // 确认 Vo 有效且 ID 对应
+            if (!XKEValidPtr(vo)) continue;
+            int32_t vid = *(int32_t *)((uint8_t *)vo + EX_VO_ID);
+            if (vid != id) continue;
             NSString *nm = nil;
             if (kinds[k].nameOff) {
                 void *sp = *(void **)((uint8_t *)vo + kinds[k].nameOff);
-                nm = XKEReadIl2CppString(sp);
+                nm = XKEReadStr(sp);
             }
             int32_t fx = 0;
             if (kinds[k].fxOff) fx = *(int32_t *)((uint8_t *)vo + kinds[k].fxOff);
-            if (!nm) nm = [NSString stringWithFormat:@"%@%d", [NSString stringWithUTF8String:kinds[k].tag], id];
+            if (!nm) nm = [NSString stringWithFormat:@"%@%d",
+                           [NSString stringWithUTF8String:kinds[k].tag], id];
             [out addObject:@{@"id":@(id), @"name":nm, @"fx":@(fx), @"cat":@(kinds[k].cat)}];
         }
     }
     return out;
 }
-
-// 本地试穿（不发服务器，别人看不到）
 static void XKEApplyWardrobe(int cat, int32_t itemId) {
-    switch (cat) {
-        case 0: { FnFitInt f=(FnFitInt)(XKESlide()+RVA_FIT_EXTERIOR); f(itemId, NULL); break; }
-        case 1: { FnFitInt f=(FnFitInt)(XKESlide()+RVA_FIT_GENERAL);  f(itemId, NULL); break; }
-        case 2: {
-            FnFitInt f=(FnFitInt)(XKESlide()+RVA_FIT_WEAPON); f(itemId, NULL);
-            break;   // 武器特效(_FxIndex)随武器外观 Vo 一起加载，不额外调 Track
-        }
-    }
+    if (cat == 0)      ((XKEFnFitInt)(XKEBase()+RVA_FIT_EXTERIOR))(itemId, NULL);
+    else if (cat == 1) ((XKEFnFitInt)(XKEBase()+RVA_FIT_GENERAL))(itemId, NULL);
+    else if (cat == 2) ((XKEFnFitInt)(XKEBase()+RVA_FIT_WEAPON))(itemId, NULL);
     XKELog(@"本地试穿 cat=%d id=%d", cat, itemId);
 }
+// 一键还原：读服务器下发的真实装扮 ID 切回去 + 清武器/挂件预览
+static NSString *XKERestoreWardrobe(void) {
+    uint8_t *cp = XKEFirstCardPlayer();
+    int64_t pid = cp ? *(int64_t *)(cp + CP_PLAYERID) : 0;
+    XKELog(@"还原: playerID=%lld", (long long)pid);
+    if (pid > 0) {
+        XKEFnGetWeared g1 = (XKEFnGetWeared)(XKEBase()+RVA_GET_WEARED_EX);
+        XKEFnGetWeared g2 = (XKEFnGetWeared)(XKEBase()+RVA_GET_WEARED_GEN);
+        int32_t ex = g1(pid, NULL), gen = g2(pid, NULL);
+        XKELog(@"还原: 真实外装=%d 通用=%d", ex, gen);
+        if (ex > 0)  ((XKEFnFitInt)(XKEBase()+RVA_FIT_EXTERIOR))(ex, NULL);
+        if (gen > 0) ((XKEFnFitInt)(XKEBase()+RVA_FIT_GENERAL))(gen, NULL);
+    }
+    ((XKEFnVoid1)(XKEBase()+RVA_FITOFF_WEAPON))(NULL);
+    if (pid > 0) ((XKEFnVoidLong)(XKEBase()+RVA_FITOFF_PENDANT))(pid, NULL);
+    return @"已还原为真实装扮";
+}
 
-#pragma mark - ===== UI =====
+#pragma mark - ===== 全局 UI 状态 =====
 static UIWindow *xkeWindow = nil;
-static UIView *editMask = nil;
-static UIView *editBox = nil;
+static UIView *xkePass = nil;
+static UIView *editMask = nil, *editBox = nil;
+static UIView *xkeWardrobePanel = nil;
+static NSArray *xkeWardrobeAll = nil;
+static UILabel *xkeWardrobeTitle = nil, *xkeStatus = nil;
+static NSMutableArray *xkeHeroBtns = nil;   // 所有侠客按钮（按 slot 顺序）
+static UIButton *xkeNewBtn = nil, *xkeListBtn = nil, *xkeWardBtn = nil;
+static UILabel *xkeHintLabel = nil;         // 绿字（挂在 listBtn 下方）
+static XKEHitTable *xkeHitForWindow(void) { return &gHit; }
 
-@interface XKEBtn : UIButton
+#pragma mark - ===== 自定义 Window =====
+@interface XKEWindow : UIWindow @end
+@implementation XKEWindow
+- (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event {
+    return XKEHitShouldAccept(point);   // 静态矩形比较，零递归
+}
+@end
+
+#pragma mark - ===== 按钮类 =====
+@interface XKEHeroBtn : UIButton
 @property (nonatomic, assign) int slot;
 - (void)onTap;
 - (void)onPan:(UIPanGestureRecognizer *)g;
 - (void)onLong:(UILongPressGestureRecognizer *)g;
 @end
 
-static void XKEBuildEdit(int slot, XKEBtn *btn);
-static void XKESavePos(int slot, CGPoint c) {
-    [[NSUserDefaults standardUserDefaults] setObject:
-     [NSString stringWithFormat:@"%0.0f,%0.0f", c.x, c.y]
-     forKey:[NSString stringWithFormat:@"xke7_pos_%d", slot]];
+static void XKEBuildEdit(int slot, BOOL isNew);
+static void XKEAddHeroButton(int slot);
+static int XKEHeroCount(void) {
+    int n = (int)[[NSUserDefaults standardUserDefaults] integerForKey:@"xke_count"];
+    return n < 3 ? 3 : (n > 12 ? 12 : n);
+}
+static void XKESetHeroCount(int n) {
+    [[NSUserDefaults standardUserDefaults] setInteger:n forKey:@"xke_count"];
     [[NSUserDefaults standardUserDefaults] synchronize];
-    // 同步命中矩形（slot 0/1/2 对应三个侠客按钮）
-    CGFloat sz = 42;
-    XKEUpdateHitRect(slot, CGRectMake(c.x - sz/2, c.y - sz/2, sz, sz));
 }
 static int64_t XKEGetId(int slot) {
     NSString *s = [[NSUserDefaults standardUserDefaults]
-                   stringForKey:[NSString stringWithFormat:@"xke6_id_%d", slot]];
+                   stringForKey:[NSString stringWithFormat:@"xke_id_%d", slot]];
     return s ? [s longLongValue] : 0;
 }
+static void XKESetId(int slot, NSString *v) {
+    [[NSUserDefaults standardUserDefaults] setObject:v
+        forKey:[NSString stringWithFormat:@"xke_id_%d", slot]];
+    [[NSUserDefaults standardUserDefaults] synchronize];
+}
+static void XKESavePos(int slot, CGPoint c) {
+    [[NSUserDefaults standardUserDefaults] setObject:
+     [NSString stringWithFormat:@"%0.0f,%0.0f", c.x, c.y]
+     forKey:[NSString stringWithFormat:@"xke_pos_%d", slot]];
+    [[NSUserDefaults standardUserDefaults] synchronize];
+    XKEHitUpdate([xkeHeroBtns objectAtIndex:slot]);
+}
 
-@implementation XKEBtn
+@implementation XKEHeroBtn
 - (void)onTap {
     int64_t hid = XKEGetId(self.slot);
-    if (hid == 0) { XKESetStatus(@"长按按钮填侠客ID"); return; }
-    XKESetStatus([NSString stringWithFormat:@"切到侠客%d…", self.slot + 1]);
+    if (hid == 0) { xkeStatus.text = @"长按按钮填侠客ID"; return; }
+    xkeStatus.text = [NSString stringWithFormat:@"切到侠客%d…", self.slot + 1];
     XKEDoSwitch(hid);
     NSString *old = self.currentTitle;
     [self setTitle:@"✓" forState:UIControlStateNormal];
-    __weak XKEBtn *w = self;
+    __weak XKEHeroBtn *w = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{ [w setTitle:old forState:UIControlStateNormal]; });
 }
@@ -242,133 +304,134 @@ static int64_t XKEGetId(int slot) {
     if (g.state == UIGestureRecognizerStateEnded) XKESavePos(self.slot, self.center);
 }
 - (void)onLong:(UILongPressGestureRecognizer *)g {
-    if (g.state == UIGestureRecognizerStateBegan) XKEBuildEdit(self.slot, self);
+    if (g.state == UIGestureRecognizerStateBegan) XKEBuildEdit(self.slot, NO);
 }
 @end
 
-// 「ID对照表」按钮：可拖动 + 点击复制对照表，位置持久化
-@interface XKEListBtn : UIButton
+@interface XKEDragBtn : UIButton
+@property (nonatomic, copy) NSString *posKey;
 - (void)onPan:(UIPanGestureRecognizer *)g;
 @end
-static void XKESaveListPos(CGPoint c) {
-    [[NSUserDefaults standardUserDefaults] setObject:
-     [NSString stringWithFormat:@"%0.0f,%0.0f", c.x, c.y] forKey:@"xke_list_pos"];
-    [[NSUserDefaults standardUserDefaults] synchronize];
-    XKEUpdateHitRect(5, CGRectMake(c.x - 60, c.y - 14, 120, 28));  // listBtn 尺寸(索引5)
-}
-@implementation XKEListBtn
+@implementation XKEDragBtn
 - (void)onPan:(UIPanGestureRecognizer *)g {
     CGPoint t = [g translationInView:[self superview]];
     [self setCenter:CGPointMake(self.center.x+t.x, self.center.y+t.y)];
     [g setTranslation:CGPointMake(0, 0) inView:[self superview]];
-    if (g.state == UIGestureRecognizerStateEnded) XKESaveListPos(self.center);
-}
-@end
-
-@interface XKEPass : UIView @end
-@implementation XKEPass
-// window.pointInside 已保证只有落在按钮矩形上的触摸才会走到这里，
-// 故这里直接让系统命中具体子控件，不再额外做穿透判断。
-@end
-
-static BOOL XKEInRect(CGPoint p, CGRect r);   // 前置声明
-
-// ★ 命中矩形表：pointInside 每帧每次触摸都会被调用，绝不能在这里做递归/坐标变换/遍历子视图。
-//   这里只保存 window 坐标系下各交互控件的 frame，pointInside 里只做几个矩形比较。
-#define XKE_MAX_HITRECT 12
-static CGRect xkeHitRects[XKE_MAX_HITRECT];
-static int xkeHitCount = 0;
-static BOOL xkeEditActive = NO;
-static BOOL xkePanelActive = NO;   // 装扮面板打开时整屏交给它
-static void XKERegisterHitRect(CGRect r) {
-    if (xkeHitCount < XKE_MAX_HITRECT) xkeHitRects[xkeHitCount++] = r;
-}
-static void XKEUpdateHitRect(int idx, CGRect r) {
-    if (idx >= 0 && idx < xkeHitCount) xkeHitRects[idx] = r;
-}
-
-@interface XKEWindow : UIWindow
-@end
-@implementation XKEWindow
-- (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event {
-    // 编辑浮层 / 装扮面板打开时，整屏都交给它
-    if (xkeEditActive || xkePanelActive) return YES;
-    // 否则只做静态矩形比较，零递归、零 convertPoint、零视图遍历
-    for (int i = 0; i < xkeHitCount; i++) {
-        if (XKEInRect(point, xkeHitRects[i])) return YES;
+    if (g.state == UIGestureRecognizerStateEnded) {
+        if (self.posKey) {
+            [[NSUserDefaults standardUserDefaults] setObject:
+             [NSString stringWithFormat:@"%0.0f,%0.0f", self.center.x, self.center.y]
+             forKey:self.posKey];
+            [[NSUserDefaults standardUserDefaults] synchronize];
+        }
+        XKEHitUpdate(self);
     }
-    return NO;   // 空白处穿透到游戏
 }
 @end
 
+#pragma mark - ===== Helper（编辑框 / 新建 / 删除）=====
 @interface XKEHelper : NSObject
 - (void)closeEdit:(id)s;
 - (void)okEdit:(id)s;
+- (void)delEdit:(id)s;
 - (void)maskTap:(UITapGestureRecognizer *)g;
 - (void)listHeroes:(id)s;
+- (void)onNewLong:(UILongPressGestureRecognizer *)g;
 @property (nonatomic, strong) UITextField *tf;
 @property (nonatomic, assign) int slot;
-@property (nonatomic, strong) XKEBtn *btn;
+@property (nonatomic, assign) BOOL isNew;
 @end
-
 static XKEHelper *xkeHelper = nil;
-static UILabel *xkeStatus = nil;
-static BOOL XKEInRect(CGPoint p, CGRect r) {
-    return p.x >= r.origin.x && p.x <= r.origin.x + r.size.width &&
-           p.y >= r.origin.y && p.y <= r.origin.y + r.size.height;
-}
-static void XKESetStatus(NSString *s) { if (xkeStatus) xkeStatus.text = s; }
 
 @implementation XKEHelper
-// ★ 修复：之前用从未赋值的 self.mask（nil）导致 [nil removeFromSuperview] 什么都没做，
-//   对话框关不掉。改成直接使用全局 editMask 并置空。
 - (void)closeEdit:(id)s {
     [self.tf resignFirstResponder];
     [editMask removeFromSuperview];
-    editMask = nil;
-    editBox = nil;
-    xkeEditActive = NO;
+    editMask = nil; editBox = nil;
+    gHit.overlayActive = NO;     // ★ 只移除视图，不碰游戏装扮状态
 }
 - (void)maskTap:(UITapGestureRecognizer *)g {
     CGPoint p = [g locationInView:editMask];
-    if (editBox && !XKEInRect(p, [editBox frame])) [self closeEdit:nil];
+    if (editBox && !XKEHitContains(p, [editBox frame])) [self closeEdit:nil];
 }
 - (void)okEdit:(id)s {
     NSString *v = self.tf.text ?: @"";
     if (v.length) {
-        [[NSUserDefaults standardUserDefaults] setObject:v
-            forKey:[NSString stringWithFormat:@"xke6_id_%d", self.slot]];
-        [[NSUserDefaults standardUserDefaults] synchronize];
-        [self.btn setTitle:[NSString stringWithFormat:@"%d:%@", self.slot+1, v]
-                  forState:UIControlStateNormal];
+        if (self.isNew) {
+            int n = XKEHeroCount();
+            if (n >= 12) { xkeStatus.text = @"已达上限 12 个"; [self closeEdit:nil]; return; }
+            XKESetId(n, v);
+            XKESetHeroCount(n + 1);
+            XKEAddHeroButton(n);
+            xkeStatus.text = [NSString stringWithFormat:@"已新建侠客%d", n + 1];
+        } else {
+            XKESetId(self.slot, v);
+            UIButton *b = [xkeHeroBtns objectAtIndex:self.slot];
+            [b setTitle:[NSString stringWithFormat:@"%d:%@", self.slot+1, v]
+               forState:UIControlStateNormal];
+            xkeStatus.text = [NSString stringWithFormat:@"侠客%d 已设ID", self.slot + 1];
+        }
     }
+    [self closeEdit:nil];
+}
+- (void)delEdit:(id)s {
+    int n = XKEHeroCount();
+    if (self.slot < 3 || self.slot >= n) { [self closeEdit:nil]; return; }
+    UIButton *b = [xkeHeroBtns objectAtIndex:self.slot];
+    [b removeFromSuperview];
+    [xkeHeroBtns removeObjectAtIndex:self.slot];
+    // 后面的 slot 全部前移一位，ID/位置也跟着挪
+    for (int i = self.slot; i < n - 1; i++) {
+        NSString *sid = [[NSUserDefaults standardUserDefaults]
+                         stringForKey:[NSString stringWithFormat:@"xke_id_%d", i+1]];
+        NSString *spos = [[NSUserDefaults standardUserDefaults]
+                          stringForKey:[NSString stringWithFormat:@"xke_pos_%d", i+1]];
+        if (sid) XKESetId(i, sid); else
+            [[NSUserDefaults standardUserDefaults] removeObjectForKey:
+             [NSString stringWithFormat:@"xke_id_%d", i]];
+        if (spos) {
+            [[NSUserDefaults standardUserDefaults] setObject:spos
+             forKey:[NSString stringWithFormat:@"xke_pos_%d", i]];
+        }
+        XKEHeroBtn *hb = [xkeHeroBtns objectAtIndex:i];
+        hb.slot = i;
+        int64_t hid = XKEGetId(i);
+        [hb setTitle:hid ? [NSString stringWithFormat:@"%d:%lld", i+1, (long long)hid] :
+                          [NSString stringWithFormat:@"侠客%d\n填ID", i+1]
+            forState:UIControlStateNormal];
+    }
+    XKESetHeroCount(n - 1);
+    xkeStatus.text = @"已删除该按钮";
     [self closeEdit:nil];
 }
 - (void)listHeroes:(id)s {
     NSString *r = XKEListHeroes();
     [UIPasteboard generalPasteboard].string = r;
     XKELog(@"列角色: %@", r.length > 300 ? [r substringToIndex:300] : r);
-    XKESetStatus(@"ID对照表已复制到剪贴板→粘贴查看");
+    xkeStatus.text = @"ID对照表已复制到剪贴板→粘贴查看";
+}
+- (void)onNewLong:(UILongPressGestureRecognizer *)g {
+    if (g.state == UIGestureRecognizerStateBegan) XKEBuildEdit(XKEHeroCount(), YES);
 }
 @end
 
-static void XKEBuildEdit(int slot, XKEBtn *btn) {
-    if (editMask) return;
+#pragma mark - ===== 输入 ID 对话框 =====
+static void XKEBuildEdit(int slot, BOOL isNew) {
+    if (editMask || gHit.overlayActive) return;   // 同一时刻只允许一个浮层
+    xkeHelper.slot = slot; xkeHelper.isNew = isNew;
     CGRect sf = [xkeWindow bounds];
-    // 缩小后的输入面板：放在屏幕上部（红框位置），键盘弹出时不会被下半屏键盘遮住
-    CGFloat bw = 240, bh = 118;
-    CGFloat bx = (sf.size.width - bw) / 2;
-    CGFloat by = sf.size.height * 0.10;   // 上部约 10% 处
+    CGFloat bw = 240, bh = isNew ? 118 : 150;
     editMask = [[UIView alloc] initWithFrame:sf];
-    [editMask setTag:999];
     [editMask setBackgroundColor:[UIColor colorWithWhite:0 alpha:0.45]];
     [xkeWindow addSubview:editMask];
-    xkeEditActive = YES;   // 编辑期间整屏交给浮层，pointInside 直接返回 YES
+    gHit.overlayActive = YES;
     UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc]
                                    initWithTarget:xkeHelper action:@selector(maskTap:)];
+    [tap setCancelsTouchesInView:NO];   // ★ 否则会吞掉「确定/取消/删除」按钮点击
     [editMask addGestureRecognizer:tap];
 
-    editBox = [[UIView alloc] initWithFrame:CGRectMake(bx, by, bw, bh)];
+    editBox = [[UIView alloc] initWithFrame:CGRectMake((sf.size.width-bw)/2,
+                                                        sf.size.height*0.10, bw, bh)];
     [editBox setBackgroundColor:[UIColor colorWithRed:0.1 green:0.11 blue:0.15 alpha:0.98]];
     [[editBox layer] setCornerRadius:10];
     [[editBox layer] setBorderColor:[UIColor colorWithRed:0.95 green:0.78 blue:0.25 alpha:1].CGColor];
@@ -376,7 +439,8 @@ static void XKEBuildEdit(int slot, XKEBtn *btn) {
     [editMask addSubview:editBox];
 
     UILabel *lab = [[UILabel alloc] initWithFrame:CGRectMake(6,4,bw-12,20)];
-    [lab setText:[NSString stringWithFormat:@"侠客%d ID", slot+1]];
+    [lab setText:isNew ? [NSString stringWithFormat:@"新建侠客%d 的 ID", slot+1] :
+                         [NSString stringWithFormat:@"侠客%d 的 ID", slot+1]];
     [lab setTextColor:[UIColor colorWithRed:0.95 green:0.78 blue:0.25 alpha:1]];
     [lab setFont:[UIFont boldSystemFontOfSize:12]];
     [lab setTextAlignment:NSTextAlignmentCenter];
@@ -388,12 +452,10 @@ static void XKEBuildEdit(int slot, XKEBtn *btn) {
     [xkeHelper.tf setTextAlignment:NSTextAlignmentCenter];
     [xkeHelper.tf setFont:[UIFont systemFontOfSize:13]];
     [xkeHelper.tf setKeyboardType:UIKeyboardTypeNumberPad];
-    NSString *cur = [[NSUserDefaults standardUserDefaults]
-                     stringForKey:[NSString stringWithFormat:@"xke6_id_%d", slot]];
-    [xkeHelper.tf setText:cur ?: @""];
+    [xkeHelper.tf setText:isNew ? @"" : (XKEGetId(slot) ?
+        [NSString stringWithFormat:@"%lld", (long long)XKEGetId(slot)] : @"")];
     [xkeHelper.tf setPlaceholder:@"int64 数字"];
     [editBox addSubview:xkeHelper.tf];
-    xkeHelper.slot = slot; xkeHelper.btn = btn;
 
     UIButton *ok = [UIButton buttonWithType:UIButtonTypeSystem];
     [ok setFrame:CGRectMake(bw/2+6, bh-42, bw/2-16, 32)];
@@ -412,44 +474,52 @@ static void XKEBuildEdit(int slot, XKEBtn *btn) {
     [[cl titleLabel] setFont:[UIFont boldSystemFontOfSize:13]];
     [cl addTarget:xkeHelper action:@selector(closeEdit:) forControlEvents:UIControlEventTouchUpInside];
     [editBox addSubview:cl];
+
+    // 动态新增的按钮可删除（固定 3 个不可删）
+    if (!isNew && slot >= 3) {
+        UIButton *del = [UIButton buttonWithType:UIButtonTypeSystem];
+        [del setFrame:CGRectMake(10, bh-78, bw-20, 30)];
+        [del setTitle:@"删除此按钮" forState:UIControlStateNormal];
+        [del setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+        [del setBackgroundColor:[UIColor colorWithRed:0.65 green:0.2 blue:0.2 alpha:1]];
+        [[del titleLabel] setFont:[UIFont boldSystemFontOfSize:12]];
+        [del addTarget:xkeHelper action:@selector(delEdit:) forControlEvents:UIControlEventTouchUpInside];
+        [editBox addSubview:del];
+    }
 }
 
 #pragma mark - ===== 装扮面板 =====
-static UIView *xkeWardrobePanel = nil;
-static NSArray *xkeWardrobeAll = nil;      // 扫描到的全部装扮
-static UILabel *xkeWardrobeTitle = nil;
-
 @interface XKEWardrobeHelper : NSObject <UITableViewDataSource, UITableViewDelegate>
-@property (nonatomic, strong) NSArray *items;   // 当前类别
+@property (nonatomic, strong) NSArray *items;
 @property (nonatomic, assign) int cat;
 @property (nonatomic, strong) UITableView *table;
 - (void)open:(id)s;
 - (void)close:(id)s;
+- (void)restore:(id)s;
 - (void)cat0:(id)s;
 - (void)cat1:(id)s;
 - (void)cat2:(id)s;
 - (void)rescan:(id)s;
+- (void)panelTap:(UITapGestureRecognizer *)g;
 @end
 static XKEWardrobeHelper *xkeWardrobeHelper = nil;
+static UIView *xkeWardBox = nil;
 
 @implementation XKEWardrobeHelper
 - (NSArray *)itemsForCat:(int)c {
     NSMutableArray *a = [NSMutableArray array];
-    for (NSDictionary *d in xkeWardrobeAll) {
-        if ([d[@"cat"] intValue] == c) [a addObject:d];
-    }
+    for (NSDictionary *d in xkeWardrobeAll) if ([d[@"cat"] intValue] == c) [a addObject:d];
     return a;
 }
 - (void)reloadCat:(int)c {
-    self.cat = c;
-    self.items = [self itemsForCat:c];
+    self.cat = c; self.items = [self itemsForCat:c];
     [self.table reloadData];
     NSArray *names = @[@"外装", @"通用外装", @"武器外观/特效"];
-    xkeWardrobeTitle.text = [NSString stringWithFormat:@"装扮 · %@ (%lu)", names[c], (unsigned long)self.items.count];
+    xkeWardrobeTitle.text = [NSString stringWithFormat:@"装扮 · %@ (%lu)",
+                             names[c], (unsigned long)self.items.count];
 }
 - (void)open:(id)s {
-    if (xkeWardrobePanel) return;
-    // 首次打开扫描全部装扮（本地配置表，不联网）
+    if (xkeWardrobePanel || gHit.overlayActive) return;   // 浮层互斥
     if (!xkeWardrobeAll) {
         XKELog(@"开始扫描装扮表…");
         @try { xkeWardrobeAll = XKEScanWardrobe(); }
@@ -457,35 +527,40 @@ static XKEWardrobeHelper *xkeWardrobeHelper = nil;
         XKELog(@"扫描到 %lu 个装扮", (unsigned long)xkeWardrobeAll.count);
     }
     CGRect sf = [xkeWindow bounds];
-    CGFloat pw = 380, ph = 460;
+    CGFloat pw = 380, ph = 470;
     UIView *mask = [[UIView alloc] initWithFrame:sf];
     [mask setBackgroundColor:[UIColor colorWithWhite:0 alpha:0.55]];
-    [mask setTag:998];
     [xkeWindow addSubview:mask];
     xkeWardrobePanel = mask;
+    gHit.overlayActive = YES;
+    // ★ 冗余关闭 1：点面板外遮罩任意处关闭
+    UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc]
+                                   initWithTarget:self action:@selector(panelTap:)];
+    [tap setCancelsTouchesInView:NO];   // ★ 否则会吞掉「✕关闭/还原/类别」等按钮点击
+    [mask addGestureRecognizer:tap];
 
-    UIView *box = [[UIView alloc] initWithFrame:CGRectMake((sf.size.width-pw)/2,
+    xkeWardBox = [[UIView alloc] initWithFrame:CGRectMake((sf.size.width-pw)/2,
                                                            (sf.size.height-ph)/2, pw, ph)];
-    [box setBackgroundColor:[UIColor colorWithRed:0.09 green:0.10 blue:0.14 alpha:0.98]];
-    [[box layer] setCornerRadius:12];
-    [[box layer] setBorderColor:[UIColor colorWithRed:0.95 green:0.78 blue:0.25 alpha:1].CGColor];
-    [[box layer] setBorderWidth:1.5];
-    [mask addSubview:box];
+    [xkeWardBox setBackgroundColor:[UIColor colorWithRed:0.09 green:0.10 blue:0.14 alpha:0.98]];
+    [[xkeWardBox layer] setCornerRadius:12];
+    [[xkeWardBox layer] setBorderColor:[UIColor colorWithRed:0.95 green:0.78 blue:0.25 alpha:1].CGColor];
+    [[xkeWardBox layer] setBorderWidth:1.5];
+    [mask addSubview:xkeWardBox];
 
-    xkeWardrobeTitle = [[UILabel alloc] initWithFrame:CGRectMake(10, 6, pw-100, 26)];
+    // 标题 + ★ 冗余关闭 2：右上角加大高对比「✕ 关闭」
+    xkeWardrobeTitle = [[UILabel alloc] initWithFrame:CGRectMake(10, 6, pw-120, 26)];
     [xkeWardrobeTitle setTextColor:[UIColor colorWithRed:0.95 green:0.78 blue:0.25 alpha:1]];
     [xkeWardrobeTitle setFont:[UIFont boldSystemFontOfSize:13]];
-    [box addSubview:xkeWardrobeTitle];
-
+    [xkeWardBox addSubview:xkeWardrobeTitle];
     UIButton *close = [UIButton buttonWithType:UIButtonTypeSystem];
-    [close setFrame:CGRectMake(pw-84, 6, 74, 26)];
-    [close setTitle:@"关闭" forState:UIControlStateNormal];
+    [close setFrame:CGRectMake(pw-104, 4, 94, 30)];
+    [close setTitle:@"✕ 关闭" forState:UIControlStateNormal];
     [close setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
-    [close setBackgroundColor:[UIColor colorWithRed:0.6 green:0.2 blue:0.2 alpha:1]];
+    [close setBackgroundColor:[UIColor colorWithRed:0.75 green:0.15 blue:0.15 alpha:1]];
     [[close layer] setCornerRadius:6];
-    [[close titleLabel] setFont:[UIFont boldSystemFontOfSize:12]];
+    [[close titleLabel] setFont:[UIFont boldSystemFontOfSize:13]];
     [close addTarget:self action:@selector(close:) forControlEvents:UIControlEventTouchUpInside];
-    [box addSubview:close];
+    [xkeWardBox addSubview:close];
 
     // 类别切换
     NSArray *caps = @[@"外装", @"通用", @"武器特效"];
@@ -499,7 +574,7 @@ static XKEWardrobeHelper *xkeWardrobeHelper = nil;
         [[cb layer] setCornerRadius:6];
         [[cb titleLabel] setFont:[UIFont boldSystemFontOfSize:11]];
         [cb addTarget:self action:sels[i] forControlEvents:UIControlEventTouchUpInside];
-        [box addSubview:cb];
+        [xkeWardBox addSubview:cb];
     }
     UIButton *rs = [UIButton buttonWithType:UIButtonTypeSystem];
     [rs setFrame:CGRectMake(310, 38, 60, 26)];
@@ -507,28 +582,61 @@ static XKEWardrobeHelper *xkeWardrobeHelper = nil;
     [rs setTitleColor:[UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1] forState:UIControlStateNormal];
     [[rs titleLabel] setFont:[UIFont systemFontOfSize:11]];
     [rs addTarget:self action:@selector(rescan:) forControlEvents:UIControlEventTouchUpInside];
-    [box addSubview:rs];
+    [xkeWardBox addSubview:rs];
 
-    UITableView *tv = [[UITableView alloc] initWithFrame:CGRectMake(8, 72, pw-16, ph-80)
+    // 「还原」按钮（一键退回真实装扮，面板不关）
+    UIButton *restore = [UIButton buttonWithType:UIButtonTypeSystem];
+    [restore setFrame:CGRectMake(10, 70, 110, 26)];
+    [restore setTitle:@"↩ 还原装扮" forState:UIControlStateNormal];
+    [restore setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    [restore setBackgroundColor:[UIColor colorWithRed:0.85 green:0.45 blue:0.1 alpha:1]];
+    [[restore layer] setCornerRadius:6];
+    [[restore titleLabel] setFont:[UIFont boldSystemFontOfSize:11]];
+    [restore addTarget:self action:@selector(restore:) forControlEvents:UIControlEventTouchUpInside];
+    [xkeWardBox addSubview:restore];
+
+    UILabel *tip = [[UILabel alloc] initWithFrame:CGRectMake(130, 70, 240, 26)];
+    [tip setText:@"点行试穿 · 还原不关面板"];
+    [tip setTextColor:[UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1]];
+    [tip setFont:[UIFont systemFontOfSize:10]];
+    [xkeWardBox addSubview:tip];
+
+    UITableView *tv = [[UITableView alloc] initWithFrame:CGRectMake(8, 102, pw-16, ph-148)
                                                     style:UITableViewStylePlain];
     [tv setBackgroundColor:[UIColor colorWithWhite:0.13 alpha:1]];
-    [tv setDataSource:self];
-    [tv setDelegate:self];
-    [tv setRowHeight:34];
-    [box addSubview:tv];
+    [tv setDataSource:self]; [tv setDelegate:self]; [tv setRowHeight:34];
+    [xkeWardBox addSubview:tv];
     self.table = tv;
 
-    xkePanelActive = YES;
+    // ★ 冗余关闭 3：底部「返回游戏」整条
+    UIButton *back = [UIButton buttonWithType:UIButtonTypeSystem];
+    [back setFrame:CGRectMake(8, ph-42, pw-16, 34)];
+    [back setTitle:@"返回游戏（关闭面板）" forState:UIControlStateNormal];
+    [back setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    [back setBackgroundColor:[UIColor colorWithRed:0.2 green:0.2 blue:0.25 alpha:1]];
+    [[back layer] setCornerRadius:6];
+    [[back titleLabel] setFont:[UIFont boldSystemFontOfSize:12]];
+    [back addTarget:self action:@selector(close:) forControlEvents:UIControlEventTouchUpInside];
+    [xkeWardBox addSubview:back];
+
     [self reloadCat:0];
-    XKESetStatus(@"装扮面板已打开");
+    xkeStatus.text = @"装扮面板已打开";
 }
 - (void)close:(id)s {
+    // ★ 只移除视图，不碰游戏装扮状态（否则会被误判成"试穿没生效"）
     [xkeWardrobePanel removeFromSuperview];
-    xkeWardrobePanel = nil;
-    xkeWardrobeTitle = nil;
-    self.table = nil;
-    xkePanelActive = NO;
-    XKESetStatus(@"装扮面板已关闭");
+    xkeWardrobePanel = nil; xkeWardBox = nil;
+    xkeWardrobeTitle = nil; self.table = nil;
+    gHit.overlayActive = NO;
+    xkeStatus.text = @"装扮面板已关闭";
+}
+- (void)panelTap:(UITapGestureRecognizer *)g {
+    CGPoint p = [g locationInView:xkeWardrobePanel];
+    if (xkeWardBox && !XKEHitContains(p, [xkeWardBox frame])) [self close:nil];
+}
+- (void)restore:(id)s {
+    NSString *r = XKERestoreWardrobe();
+    xkeStatus.text = r;   // 面板保持打开，方便继续试别的
 }
 - (void)cat0:(id)s { [self reloadCat:0]; }
 - (void)cat1:(id)s { [self reloadCat:1]; }
@@ -549,7 +657,7 @@ static XKEWardrobeHelper *xkeWardrobeHelper = nil;
     c.textLabel.text = [NSString stringWithFormat:@"%d  %@", [d[@"id"] intValue], d[@"name"]];
     c.textLabel.textColor = [UIColor whiteColor];
     c.textLabel.font = [UIFont systemFontOfSize:12];
-    c.detailTextLabel.text = fx ? [NSString stringWithFormat:@"特效Fx=%d", fx] : @"点此本地试穿";
+    c.detailTextLabel.text = fx ? [NSString stringWithFormat:@"特效Fx=%d · 点此本地试穿", fx] : @"点此本地试穿";
     c.detailTextLabel.textColor = [UIColor colorWithRed:0.95 green:0.78 blue:0.25 alpha:1];
     c.detailTextLabel.font = [UIFont systemFontOfSize:9];
     c.backgroundColor = [UIColor colorWithWhite:0.13 alpha:1];
@@ -562,130 +670,176 @@ static XKEWardrobeHelper *xkeWardrobeHelper = nil;
     int cat = [d[@"cat"] intValue];
     @try { XKEApplyWardrobe(cat, iid); }
     @catch (NSException *e) { XKELog(@"试穿异常: %@", [e reason]); }
-    XKESetStatus([NSString stringWithFormat:@"已本地试穿 %d（别人看不到）", iid]);
+    xkeStatus.text = [NSString stringWithFormat:@"已本地试穿 %d（别人看不到）", iid];
 }
 @end
+
+#pragma mark - ===== 构建 UI =====
+static void XKERebuildHitTable(void) {
+    NSMutableArray *views = [NSMutableArray array];
+    if (xkeHeroBtns) [views addObjectsFromArray:xkeHeroBtns];
+    if (xkeNewBtn)  [views addObject:xkeNewBtn];
+    if (xkeListBtn) [views addObject:xkeListBtn];
+    if (xkeWardBtn) [views addObject:xkeWardBtn];
+    XKEHitRebuild(views);
+}
+static void XKEAddHeroButton(int slot) {
+    CGSize ls = [xkePass bounds].size;
+    CGFloat sz = 42;
+    XKEHeroBtn *b = [XKEHeroBtn buttonWithType:UIButtonTypeCustom];
+    [b setFrame:CGRectMake(0,0,sz,sz)]; [b setSlot:slot];
+    CGPoint c = CGPointMake(ls.width - 55 - slot*52, 90 + slot*56);
+    NSString *ps = [[NSUserDefaults standardUserDefaults]
+                    stringForKey:[NSString stringWithFormat:@"xke_pos_%d", slot]];
+    if (ps) {
+        NSArray *a = [ps componentsSeparatedByString:@","];
+        if (a.count == 2) c = CGPointMake([a[0] floatValue], [a[1] floatValue]);
+    }
+    c.x = MAX(sz/2, MIN(c.x, ls.width-sz/2));
+    c.y = MAX(sz/2, MIN(c.y, ls.height-sz/2));
+    [b setCenter:c];
+    int64_t hid = XKEGetId(slot);
+    [b setTitle:hid ? [NSString stringWithFormat:@"%d:%lld", slot+1, (long long)hid] :
+                      [NSString stringWithFormat:@"侠客%d\n填ID", slot+1]
+       forState:UIControlStateNormal];
+    [b setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    [b setBackgroundColor:[UIColor colorWithRed:0.12 green:0.48 blue:0.85 alpha:0.92]];
+    [[b layer] setCornerRadius:8];
+    [[b layer] setBorderColor:[UIColor colorWithRed:0.95 green:0.78 blue:0.25 alpha:1].CGColor];
+    [[b layer] setBorderWidth:1];
+    [[b titleLabel] setFont:[UIFont boldSystemFontOfSize:8]];
+    [[b titleLabel] setNumberOfLines:2];
+    [[b titleLabel] setLineBreakMode:NSLineBreakByTruncatingTail];
+    [b addTarget:b action:@selector(onTap) forControlEvents:UIControlEventTouchUpInside];
+    [b addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:b action:@selector(onPan:)]];
+    UILongPressGestureRecognizer *lp = [[UILongPressGestureRecognizer alloc]
+                                        initWithTarget:b action:@selector(onLong:)];
+    [lp setMinimumPressDuration:0.7];
+    [b addGestureRecognizer:lp];
+    [xkePass addSubview:b];
+    while ([xkeHeroBtns count] <= slot) [xkeHeroBtns addObject:[NSNull null]];
+    [xkeHeroBtns replaceObjectAtIndex:slot withObject:b];
+    XKERebuildHitTable();
+}
 
 static void XKEBuildUI(void) {
     if (xkeWindow) return;
     if (!xkeHelper) xkeHelper = [[XKEHelper alloc] init];
-    // 用 window scene 的真实坐标空间，绝不交换宽高（否则整体旋转 90°）
-    UIWindowScene *scene = nil;
-    if (@available(iOS 13.0, *)) {
-        for (UIScene *s in [[UIApplication sharedApplication] connectedScenes])
-            if ([s isKindOfClass:[UIWindowScene class]]) { scene = (UIWindowScene *)s; break; }
-    }
-    CGRect realBounds;
-    if (@available(iOS 13.0, *)) {
-        realBounds = scene ? scene.coordinateSpace.bounds : [UIScreen mainScreen].bounds;
-    } else {
-        realBounds = [UIScreen mainScreen].bounds;
-    }
-    CGSize ls = realBounds.size;
+    if (!xkeWardrobeHelper) xkeWardrobeHelper = [[XKEWardrobeHelper alloc] init];
+    CGSize ls = XKERealSizeLocal();
+    UIWindowScene *scene = XKERealSceneLocal();
+    CGRect realBounds = CGRectMake(0, 0, ls.width, ls.height);
     if (scene) xkeWindow = [[XKEWindow alloc] initWithWindowScene:scene];
     else xkeWindow = [[XKEWindow alloc] initWithFrame:realBounds];
     [xkeWindow setFrame:realBounds];
     [xkeWindow setWindowLevel:UIWindowLevelAlert + 500];
     [xkeWindow setBackgroundColor:[UIColor clearColor]];
     [xkeWindow setUserInteractionEnabled:YES];
-    // 不设 rootViewController，避免方向 transform 把浮层旋转 90°
-    XKEPass *pass = [[XKEPass alloc] initWithFrame:realBounds];
-    [pass setBackgroundColor:[UIColor clearColor]];
-    [pass setUserInteractionEnabled:YES];
-    [xkeWindow addSubview:pass];
+    xkePass = [[UIView alloc] initWithFrame:realBounds];
+    [xkePass setBackgroundColor:[UIColor clearColor]];
+    [xkePass setUserInteractionEnabled:YES];
+    [xkeWindow addSubview:xkePass];
 
-    CGFloat sz = 42;   // ★ 缩小：58 -> 42
-    for (int i = 0; i < 5; i++) {   // ★ 5 个侠客按钮
-        XKEBtn *b = [XKEBtn buttonWithType:UIButtonTypeCustom];
-        [b setFrame:CGRectMake(0,0,sz,sz)]; [b setSlot:i];
-        CGPoint c = CGPointMake(ls.width - 55 - i*52, 90 + i*56);   // 斜排
-        NSString *ps = [[NSUserDefaults standardUserDefaults]
-                        stringForKey:[NSString stringWithFormat:@"xke7_pos_%d", i]];
-        if (ps) {
-            NSArray *a = [ps componentsSeparatedByString:@","];
-            if (a.count == 2) c = CGPointMake([a[0] floatValue], [a[1] floatValue]);
-        }
-        c.x = MAX(sz/2, MIN(c.x, ls.width-sz/2));
-        c.y = MAX(sz/2, MIN(c.y, ls.height-sz/2));
-        [b setCenter:c];
-        int64_t hid = XKEGetId(i);
-        NSString *tt = hid ? [NSString stringWithFormat:@"%d:%@", i+1,
-                               [NSString stringWithFormat:@"%lld", (long long)hid]] :
-                             [NSString stringWithFormat:@"侠客%d\n填ID", i+1];
-        [b setTitle:tt forState:UIControlStateNormal];
-        [b setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
-        [b setBackgroundColor:[UIColor colorWithRed:0.12 green:0.48 blue:0.85 alpha:0.92]];
-        [[b layer] setCornerRadius:8];
-        [[b layer] setBorderColor:[UIColor colorWithRed:0.95 green:0.78 blue:0.25 alpha:1].CGColor];
-        [[b layer] setBorderWidth:1];
-        [[b titleLabel] setFont:[UIFont boldSystemFontOfSize:8]];
-        [[b titleLabel] setNumberOfLines:2];
-        [[b titleLabel] setLineBreakMode:NSLineBreakByTruncatingTail];
-        [b addTarget:b action:@selector(onTap) forControlEvents:UIControlEventTouchUpInside];
-        [b addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:b action:@selector(onPan:)]];
-        UILongPressGestureRecognizer *lp = [[UILongPressGestureRecognizer alloc]
-                                            initWithTarget:b action:@selector(onLong:)];
-        [lp setMinimumPressDuration:0.7];
-        [b addGestureRecognizer:lp];
-        [pass addSubview:b];
-        // 注册命中矩形（slot i -> 索引 i）
-        XKERegisterHitRect([b frame]);
-    }
+    xkeHeroBtns = [NSMutableArray array];
+    int n = XKEHeroCount();
+    for (int i = 0; i < n; i++) XKEAddHeroButton(i);
 
-    // 「ID对照表」按钮：放到屏幕顶部中间（蓝框位置），可拖动，位置持久化
-    // ★ 缩小到刚好包住文字
+    // 「新建」按钮（长按动态添加）
+    xkeNewBtn = [UIButton buttonWithType:UIButtonTypeCustom];
+    [xkeNewBtn setFrame:CGRectMake(ls.width - 55 - n*52, 90 + n*56, 42, 42)];
+    [xkeNewBtn setTitle:@"＋新建" forState:UIControlStateNormal];
+    [xkeNewBtn setTitleColor:[UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1] forState:UIControlStateNormal];
+    [xkeNewBtn setBackgroundColor:[UIColor colorWithWhite:0.15 alpha:0.85]];
+    [[xkeNewBtn layer] setCornerRadius:8];
+    [[xkeNewBtn layer] setBorderColor:[UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1].CGColor];
+    [[xkeNewBtn layer] setBorderWidth:1];
+    [[xkeNewBtn titleLabel] setFont:[UIFont boldSystemFontOfSize:9]];
+    UILongPressGestureRecognizer *nlp = [[UILongPressGestureRecognizer alloc]
+                                         initWithTarget:xkeHelper action:@selector(onNewLong:)];
+    [nlp setMinimumPressDuration:0.7];
+    [xkeNewBtn addGestureRecognizer:nlp];
+    [xkePass addSubview:xkeNewBtn];
+
+    // 「ID对照表」按钮（可拖动）+ 绿字挂到它下方联动
     CGFloat lw = 120, lh = 28;
-    CGPoint lc = CGPointMake(ls.width * 0.50, ls.height * 0.033);
-    NSString *lp = [[NSUserDefaults standardUserDefaults] stringForKey:@"xke_list_pos"];
-    if (lp) {
-        NSArray *a = [lp componentsSeparatedByString:@","];
+    CGPoint lc = CGPointMake(ls.width*0.50, ls.height*0.033);
+    NSString *lps = [[NSUserDefaults standardUserDefaults] stringForKey:@"xke_list_pos"];
+    if (lps) {
+        NSArray *a = [lps componentsSeparatedByString:@","];
         if (a.count == 2) lc = CGPointMake([a[0] floatValue], [a[1] floatValue]);
     }
-    lc.x = MAX(lw/2, MIN(lc.x, ls.width - lw/2));
-    lc.y = MAX(lh/2, MIN(lc.y, ls.height - lh/2));
-    XKEListBtn *listBtn = [XKEListBtn buttonWithType:UIButtonTypeCustom];
-    [listBtn setFrame:CGRectMake(0, 0, lw, lh)];
-    [listBtn setCenter:lc];
-    [listBtn setTitle:@"ID对照表" forState:UIControlStateNormal];
-    [listBtn setTitleColor:[UIColor colorWithRed:0.95 green:0.78 blue:0.25 alpha:1] forState:UIControlStateNormal];
-    [listBtn setBackgroundColor:[UIColor colorWithWhite:0.15 alpha:0.8]];
-    [[listBtn layer] setCornerRadius:6];
-    [[listBtn titleLabel] setFont:[UIFont boldSystemFontOfSize:10]];
-    [listBtn addTarget:xkeHelper action:@selector(listHeroes:) forControlEvents:UIControlEventTouchUpInside];
-    [listBtn addGestureRecognizer:[[UIPanGestureRecognizer alloc]
-                                   initWithTarget:listBtn action:@selector(onPan:)]];
-    [pass addSubview:listBtn];
-    XKERegisterHitRect([listBtn frame]);   // 索引 5（5 个侠客按钮占 0~4）
+    lc.x = MAX(lw/2, MIN(lc.x, ls.width-lw/2));
+    lc.y = MAX(lh/2, MIN(lc.y, ls.height-lh/2));
+    xkeListBtn = [XKEDragBtn buttonWithType:UIButtonTypeCustom];
+    [xkeListBtn setFrame:CGRectMake(0,0,lw,lh)];
+    [xkeListBtn setCenter:lc];
+    [(XKEDragBtn *)xkeListBtn setPosKey:@"xke_list_pos"];
+    [xkeListBtn setTitle:@"ID对照表" forState:UIControlStateNormal];
+    [xkeListBtn setTitleColor:[UIColor colorWithRed:0.95 green:0.78 blue:0.25 alpha:1] forState:UIControlStateNormal];
+    [xkeListBtn setBackgroundColor:[UIColor colorWithWhite:0.15 alpha:0.8]];
+    [[xkeListBtn layer] setCornerRadius:6];
+    [[xkeListBtn titleLabel] setFont:[UIFont boldSystemFontOfSize:10]];
+    [xkeListBtn addTarget:xkeHelper action:@selector(listHeroes:) forControlEvents:UIControlEventTouchUpInside];
+    [xkeListBtn addGestureRecognizer:[[UIPanGestureRecognizer alloc]
+                                      initWithTarget:xkeListBtn action:@selector(onPan:)]];
+    // ★ 绿字作为按钮子视图，永远贴着按钮下方；禁用交互，不参与命中表
+    xkeHintLabel = [[UILabel alloc] initWithFrame:CGRectMake(-20, lh, lw+40, 18)];
+    [xkeHintLabel setText:@"长按填ID / 点按切换"];
+    [xkeHintLabel setTextColor:[UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1]];
+    [xkeHintLabel setFont:[UIFont systemFontOfSize:9]];
+    [xkeHintLabel setTextAlignment:NSTextAlignmentCenter];
+    [xkeHintLabel setUserInteractionEnabled:NO];
+    [xkeListBtn addSubview:xkeHintLabel];
+    [xkePass addSubview:xkeListBtn];
 
-    // 「装扮」按钮：打开本地装扮浏览器（只改本机显示，别人看不到）
-    if (!xkeWardrobeHelper) xkeWardrobeHelper = [[XKEWardrobeHelper alloc] init];
-    UIButton *wardBtn = [UIButton buttonWithType:UIButtonTypeCustom];
-    [wardBtn setFrame:CGRectMake(lc.x - 90 - lw/2, lc.y - lh/2, 84, lh)];
-    [wardBtn setTitle:@"装扮" forState:UIControlStateNormal];
-    [wardBtn setTitleColor:[UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1] forState:UIControlStateNormal];
-    [wardBtn setBackgroundColor:[UIColor colorWithWhite:0.15 alpha:0.8]];
-    [[wardBtn layer] setCornerRadius:6];
-    [[wardBtn titleLabel] setFont:[UIFont boldSystemFontOfSize:11]];
-    [wardBtn addTarget:xkeWardrobeHelper action:@selector(open:) forControlEvents:UIControlEventTouchUpInside];
-    [pass addSubview:wardBtn];
-    XKERegisterHitRect([wardBtn frame]);   // 索引 6
+    // 「装扮」按钮
+    xkeWardBtn = [UIButton buttonWithType:UIButtonTypeCustom];
+    [xkeWardBtn setFrame:CGRectMake(lc.x - 90 - lw/2, lc.y - lh/2, 84, lh)];
+    [xkeWardBtn setTitle:@"装扮" forState:UIControlStateNormal];
+    [xkeWardBtn setTitleColor:[UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1] forState:UIControlStateNormal];
+    [xkeWardBtn setBackgroundColor:[UIColor colorWithWhite:0.15 alpha:0.8]];
+    [[xkeWardBtn layer] setCornerRadius:6];
+    [[xkeWardBtn titleLabel] setFont:[UIFont boldSystemFontOfSize:11]];
+    [xkeWardBtn addTarget:xkeWardrobeHelper action:@selector(open:) forControlEvents:UIControlEventTouchUpInside];
+    [xkePass addSubview:xkeWardBtn];
 
-    // 一行小状态提示：★ 移到聊天频道栏上方（屏幕 ~0.81H 处），不再压在聊天栏下面
-    xkeStatus = [[UILabel alloc] initWithFrame:CGRectMake(10, ls.height - 220, ls.width-20, 20)];
-    [xkeStatus setText:@"长按填ID / 点按切换"];
+    // 状态提示（显示动态操作结果，不与绿字重复）
+    xkeStatus = [[UILabel alloc] initWithFrame:CGRectMake(10, ls.height*0.14, ls.width-20, 20)];
+    [xkeStatus setText:@""];
     [xkeStatus setTextColor:[UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1]];
     [xkeStatus setFont:[UIFont systemFontOfSize:9]];
     [xkeStatus setTextAlignment:NSTextAlignmentCenter];
     [xkeStatus setUserInteractionEnabled:NO];
-    [pass addSubview:xkeStatus];
+    [xkePass addSubview:xkeStatus];
 
+    XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v16 UI 创建, base=0x%lx", (unsigned long)XKESlide());
+    XKELog(@"v17 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
+}
+
+#pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
+static CGSize XKERealSizeLocal(void) {
+    UIWindowScene *scene = nil;
+    if (@available(iOS 13.0, *)) {
+        for (UIScene *s in [[UIApplication sharedApplication] connectedScenes])
+            if ([s isKindOfClass:[UIWindowScene class]]) { scene = (UIWindowScene *)s; break; }
+    }
+    if (@available(iOS 13.0, *)) {
+        return scene ? scene.coordinateSpace.bounds.size : [UIScreen mainScreen].bounds.size;
+    }
+    return [UIScreen mainScreen].bounds.size;
+}
+static UIWindowScene *XKERealSceneLocal(void) {
+    if (@available(iOS 13.0, *)) {
+        for (UIScene *s in [[UIApplication sharedApplication] connectedScenes])
+            if ([s isKindOfClass:[UIWindowScene class]]) return (UIWindowScene *)s;
+    }
+    return nil;
 }
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v16 注入 ===");
+    XKELog(@"=== XKE v17 注入（单文件）===");
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         @try { XKEBuildUI(); }
