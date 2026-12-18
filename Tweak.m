@@ -1046,18 +1046,15 @@ static UIView *xkeWardBox = nil;
     // 公共 Lua：递归展开一条 table 的字段（嵌套 table 展开一层）
     NSString *dump1 = @"local function d(t) local s={} for k,v in pairs(t or {}) do if type(v)=='table' then local a={} for k2,v2 in pairs(v) do a[#a+1]=tostring(k2)..'='..tostring(v2) end s[#s+1]=tostring(k)..'={'..table.concat(a,',')..'}' else s[#s+1]=tostring(k)..'='..tostring(v) end end return table.concat(s,';') end return d(";
     NSArray *tests = @[
-      // 1. 特效 200010 的所有字段（含嵌套）
-      [dump1 stringByAppendingString:@"UISuperWeaponTab[200010])"],
-      // 2. 外观 100010 的所有字段（含嵌套）
-      [dump1 stringByAppendingString:@"UISuperWeaponTab[100010])"],
-      // 3. 外观信息表 tbSuperExteriorInfo 的前若干项
-      @"local s={} local n=0 for k,v in pairs(UISuperWeaponData.tbSuperExteriorInfo or {}) do if n<15 then s[#s+1]=tostring(k)..'='..tostring(v); n=n+1 end end return table.concat(s,',')",
-      // 4. 武器信息表 tbSuperWeaponInfo 的前若干项
-      @"local s={} local n=0 for k,v in pairs(UISuperWeaponData.tbSuperWeaponInfo or {}) do if n<15 then s[#s+1]=tostring(k)..'='..tostring(v); n=n+1 end end return table.concat(s,',')",
-      // 5. GetCfgByID(200010) 返回（可能是外观ID/名字）
-      @"local ok,v=pcall(function() return UISuperWeaponData.GetCfgByID(200010) end) if type(v)=='table' then local s={} for k,x in pairs(v) do s[#s+1]=tostring(k)..'='..tostring(x) end return tostring(ok)..'|'..table.concat(s,',') else return tostring(ok)..'|'..tostring(v) end",
-      // 6. 用 GetCfgByID(100010) 对照
-      @"local ok,v=pcall(function() return UISuperWeaponData.GetCfgByID(100010) end) if type(v)=='table' then local s={} for k,x in pairs(v) do s[#s+1]=tostring(k)..'='..tostring(x) end return tostring(ok)..'|'..table.concat(s,',') else return tostring(ok)..'|'..tostring(v) end"
+      // 1. 展开 tbSuperWeaponInfo 子表（前 8 项，每项全部字段）
+      @"local function d(t) local s={} for k,v in pairs(t or {}) do s[#s+1]=tostring(k)..'='..tostring(v) end return table.concat(s,'/') end local s={} local n=0 for k,v in pairs(UISuperWeaponData.tbSuperWeaponInfo or {}) do if n<8 then s[#s+1]=tostring(k)..':{'..d(v)..'}'; n=n+1 end end return table.concat(s,';')",
+      // 2. 展开 tbSuperExteriorInfo 子表（前 8 项）
+      @"local function d(t) local s={} for k,v in pairs(t or {}) do s[#s+1]=tostring(k)..'='..tostring(v) end return table.concat(s,'/') end local s={} local n=0 for k,v in pairs(UISuperWeaponData.tbSuperExteriorInfo or {}) do if n<8 then s[#s+1]=tostring(k)..':{'..d(v)..'}'; n=n+1 end end return table.concat(s,';')",
+      // 3. 直接看第 1 项两条表
+      @"local function d(t) local s={} for k,v in pairs(t or {}) do s[#s+1]=tostring(k)..'='..tostring(v) end return table.concat(s,'/') end return 'W:'..d(UISuperWeaponData.tbSuperWeaponInfo and UISuperWeaponData.tbSuperWeaponInfo[1] or {})..'|E:'..d(UISuperWeaponData.tbSuperExteriorInfo and UISuperWeaponData.tbSuperExteriorInfo[1] or {})",
+      // 4-5. 价格 / 可选购买数据
+      @"local ok,v=pcall(function() return UISuperWeaponData.GetPriceByID(200010) end) return tostring(ok)..'|'..tostring(v)",
+      @"local ok,v=pcall(function() return UISuperWeaponData.GetOptionalBuyDataByID(200010) end) if type(v)=='table' then local s={} for k,x in pairs(v) do s[#s+1]=tostring(k)..'='..tostring(x) end return tostring(ok)..'|'..table.concat(s,',') else return tostring(ok)..'|'..tostring(v) end"
     ];
     for (NSString *code in tests) {
         void *r = NULL;
