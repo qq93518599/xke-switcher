@@ -606,7 +606,7 @@ static void XKESavePos(int slot, CGPoint c) {
 - (void)maskTap:(UITapGestureRecognizer *)g;
 - (void)listHeroes:(id)s;
 - (void)onNewLong:(UILongPressGestureRecognizer *)g;
-- (void)hideAll:(id)s;
+- (void)onHideLong:(UILongPressGestureRecognizer *)g;
 @property (nonatomic, strong) UITextField *tf;
 @property (nonatomic, strong) UITextField *nameTf;
 @property (nonatomic, assign) int slot;
@@ -685,8 +685,8 @@ static XKEHelper *xkeHelper = nil;
 - (void)onNewLong:(UILongPressGestureRecognizer *)g {
     if (g.state == UIGestureRecognizerStateBegan) XKEBuildEdit(XKEHeroCount(), YES);
 }
-- (void)hideAll:(id)s {
-    XKESetAllHidden(YES);   // 按音量键恢复
+- (void)onHideLong:(UILongPressGestureRecognizer *)g {
+    if (g.state == UIGestureRecognizerStateBegan) XKESetAllHidden(YES);   // 按音量键恢复
 }
 @end
 
@@ -1111,10 +1111,16 @@ static NSDictionary *XKESuperNames(void) {
 - (void)toggleSection:(UIButton *)b {
     NSInteger sec = b.tag;
     NSNumber *k = @(sec);
+    // ★ 记住当前滚动位置，折叠/展开后保持不跳回顶部
+    CGPoint off = self.table.contentOffset;
+    CGFloat offIn = off.y;
     if ([self.collapsed containsObject:k]) [self.collapsed removeObject:k];
     else [self.collapsed addObject:k];
-    [self.table reloadSections:[NSIndexSet indexSetWithIndex:sec]
-              withRowAnimation:UITableViewRowAnimationAutomatic];
+    [self.table reloadData];   // 不用 reloadSections 动画，避免 contentOffset 被重算到顶部
+    // 展开组在当前位置上方时，内容变长需补偿；折叠时钳制到合法范围
+    CGFloat maxY = MAX(0, self.table.contentSize.height - self.table.bounds.size.height);
+    off.y = MAX(0, MIN(offIn, maxY));
+    [self.table setContentOffset:off animated:NO];
 }
 
 #pragma mark - UITableView 分组数据源
@@ -1357,7 +1363,11 @@ static void XKEBuildUI(void) {
     [xkeHideBtn setBackgroundColor:[UIColor colorWithWhite:0.15 alpha:0.8]];
     [[xkeHideBtn layer] setCornerRadius:6];
     [[xkeHideBtn titleLabel] setFont:fSmall];
-    [xkeHideBtn addTarget:xkeHelper action:@selector(hideAll:) forControlEvents:UIControlEventTouchUpInside];
+    // ★ 长按才隐藏（防误触），按音量键恢复
+    UILongPressGestureRecognizer *hlp = [[UILongPressGestureRecognizer alloc]
+                                          initWithTarget:xkeHelper action:@selector(onHideLong:)];
+    [hlp setMinimumPressDuration:0.7];
+    [xkeHideBtn addGestureRecognizer:hlp];
     [xkeHideBtn addGestureRecognizer:[[UIPanGestureRecognizer alloc]
                                       initWithTarget:xkeHideBtn action:@selector(onPan:)]];
     [xkePass addSubview:xkeHideBtn];
@@ -1368,7 +1378,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v34 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
+    XKELog(@"v35 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -1407,7 +1417,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v34 注入 ===");
+    XKELog(@"=== XKE v35 注入 ===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
