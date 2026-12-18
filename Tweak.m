@@ -1079,7 +1079,9 @@ static NSDictionary *XKESuperNames(void) {
       // 16. ★ 安全试调（pcall 包裹，绝不闪退）：对 3791 调 UpdatePortraitIcon
       @"local ok,reg=pcall(function() return debug.getregistry() end) if not ok then return 'no debug' end local o=reg[3791] local ok2,e=pcall(function() o:UpdatePortraitIcon(4) return 'ok' end) return 'try3791='..tostring(ok2)..'|'..tostring(e)",
       // 17. 安全试调：设 nPortraitID 再调
-      @"local ok,reg=pcall(function() return debug.getregistry() end) if not ok then return 'no debug' end local o=reg[3791] local ok2,e=pcall(function() o.nPortraitID=4; o:UpdatePortraitIcon(4) return 'ok' end) return 'setn3791='..tostring(ok2)..'|'..tostring(e)"
+      @"local ok,reg=pcall(function() return debug.getregistry() end) if not ok then return 'no debug' end local o=reg[3791] local ok2,e=pcall(function() o.nPortraitID=4; o:UpdatePortraitIcon(4) return 'ok' end) return 'setn3791='..tostring(ok2)..'|'..tostring(e)",
+      // 18. ★ 动态扫描注册表：找带头像刷新方法或头像控件的 table，列出键名与字段
+      @"local ok,reg=pcall(function() return debug.getregistry() end) if not ok then return 'no debug' end local s={} local n=0 for k,v in pairs(reg) do if type(v)=='table' then local hit=false for k2,v2 in pairs(v) do local t=tostring(k2) if t=='UpdatePortraitIcon' or t=='nPortraitID' or t=='OnInitHeadIcon' or string.find(t,'ortraitIcon') or string.find(t,'eadIcon') then hit=true break end end if hit then s[#s+1]=tostring(k)..'{'..(function() local a={} local m=0 for k2,v2 in pairs(v) do if m<25 then a[#a+1]=tostring(k2)..':'..type(v2); m=m+1 end end return table.concat(a,',') end)()..'}' n=n+1 end end if n>15 then break end end return 'regScan:'..table.concat(s,' ; ')"
     ];
     for (NSString *code in tests) {
         NSString *content = @"(nil)";
@@ -1465,7 +1467,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v60 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
+    XKELog(@"v61 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -1529,7 +1531,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v60 注入 ===");
+    XKELog(@"=== XKE v61 注入 ===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
