@@ -919,8 +919,8 @@ static NSDictionary *XKESuperNames(void) {
             return [x compare:y];
         }];
     } else if (c == 3) {
-        // ★ 超武四组顺序：超武外观 / 复刻外观 / 超武特效 / 复刻特效
-        NSArray *order = @[@"超武外观", @"复刻外观", @"超武特效", @"复刻特效"];
+        // ★ 超武四组顺序：超武外观(50) / 超武特效(50) / 复刻外观(38) / 复刻特效(38)
+        NSArray *order = @[@"超武外观", @"超武特效", @"复刻外观", @"复刻特效"];
         keys = [keys sortedArrayUsingComparator:^NSComparisonResult(NSString *x, NSString *y) {
             NSUInteger ix = [order indexOfObject:x], iy = [order indexOfObject:y];
             if (ix == NSNotFound) ix = 99;
@@ -1170,6 +1170,14 @@ static NSDictionary *XKESuperNames(void) {
                 }
                 for (NSString *k in order) {
                     NSArray *a = clusters[k];
+                    if (a.count <= 1) {
+                        // ★ 只有一套：直接作为可点行，不需要二次展开
+                        NSMutableDictionary *m = [a.firstObject mutableCopy];
+                        m[@"type"] = @"item";
+                        m[@"variant"] = @(0);
+                        [out addObject:m];
+                        continue;
+                    }
                     NSString *key = [NSString stringWithFormat:@"%d|%@", (int)sec, k];
                     BOOL open = [self.expandedClusters containsObject:key];
                     [out addObject:@{@"type":@"cluster", @"name":k,
@@ -1224,9 +1232,12 @@ static NSDictionary *XKESuperNames(void) {
         BOOL open = [d[@"open"] boolValue];
         c.textLabel.text = [NSString stringWithFormat:@"%@ %@ (%d套)",
                             open ? @"▾" : @"▸", d[@"name"], [d[@"count"] intValue]];
-        c.textLabel.font = [UIFont boldSystemFontOfSize:13];
+        c.textLabel.textColor = [UIColor whiteColor];       // 与其它行一致：白+黄
+        c.textLabel.font = [UIFont systemFontOfSize:12];
         c.detailTextLabel.text = open ? @"点此收起" : @"点此展开细选";
-        c.backgroundColor = [UIColor colorWithWhite:0.18 alpha:1];
+        c.detailTextLabel.textColor = [UIColor colorWithRed:0.95 green:0.78 blue:0.25 alpha:1];
+        c.detailTextLabel.font = [UIFont systemFontOfSize:9];
+        c.backgroundColor = [UIColor colorWithWhite:0.13 alpha:1];
         return c;
     }
     c.textLabel.text = [NSString stringWithFormat:@"%d  %@", [d[@"id"] intValue], d[@"name"]];
@@ -1356,23 +1367,23 @@ static void XKEBuildUI(void) {
     if (n < 0) n = 0; if (n > 12) n = 12;
     for (int i = 0; i < n; i++) XKEAddHeroButton(i);
 
-    // 按文字宽度算按钮宽度，贴合文字一圈
-    UIFont *fSmall = [UIFont boldSystemFontOfSize:10];
-    UIFont *fMid   = [UIFont boldSystemFontOfSize:11];
+    // 按文字宽度算按钮宽度，贴合文字一圈（★ 字号大四号 10→14）
+    UIFont *fSmall = [UIFont boldSystemFontOfSize:14];
+    UIFont *fMid   = [UIFont boldSystemFontOfSize:14];
     CGFloat (^fitW)(NSString *, UIFont *, CGFloat) = ^CGFloat(NSString *t, UIFont *f, CGFloat pad) {
         return [t sizeWithAttributes:@{NSFontAttributeName:f}].width + pad;
     };
-    CGFloat lh = 26;
-    CGFloat lw = fitW(@"ID对照表", fSmall, 14);
-    CGFloat ww = fitW(@"装扮", fSmall, 14);
-    CGFloat nw = fitW(@"新建", fSmall, 12);
+    CGFloat lh = 32;   // 按钮随字号略放大
+    CGFloat lw = fitW(@"ID对照表", fSmall, 18);
+    CGFloat ww = fitW(@"装扮", fSmall, 18);
+    CGFloat nw = fitW(@"新建", fSmall, 18);
+    CGFloat hw = fitW(@"隐藏", fSmall, 18);
     CGFloat gap = 8;
 
-    // 「ID对照表」按钮（可拖动）+ 绿字挂到它下方联动
-    // ★ 三个按钮作为一整组水平居中
-    CGFloat totalW = ww + gap + lw + gap + nw;
+    // ★ 四个按钮作为一整组水平居中（隐藏按钮也计入）
+    CGFloat totalW = hw + gap + ww + gap + lw + gap + nw;
     CGFloat leftX = (ls.width - totalW) / 2;
-    CGPoint lc = CGPointMake(leftX + ww + gap + lw/2, ls.height*0.033);
+    CGPoint lc = CGPointMake(leftX + hw + gap + ww + gap + lw/2, ls.height*0.033);
     NSString *lps = [[NSUserDefaults standardUserDefaults] stringForKey:@"xke_list_pos2"];
     if (lps) {
         NSArray *a = [lps componentsSeparatedByString:@","];
@@ -1388,18 +1399,13 @@ static void XKEBuildUI(void) {
     [xkeListBtn setTitleColor:[UIColor colorWithRed:0.95 green:0.78 blue:0.25 alpha:1] forState:UIControlStateNormal];
     [xkeListBtn setBackgroundColor:[UIColor colorWithWhite:0.15 alpha:0.8]];
     [[xkeListBtn layer] setCornerRadius:6];
+    [[xkeListBtn layer] setBorderColor:[UIColor colorWithRed:0.95 green:0.78 blue:0.25 alpha:1].CGColor];
+    [[xkeListBtn layer] setBorderWidth:2];   // 边框随文字比例大两号
     [[xkeListBtn titleLabel] setFont:fSmall];
     [xkeListBtn addTarget:xkeHelper action:@selector(listHeroes:) forControlEvents:UIControlEventTouchUpInside];
     [xkeListBtn addGestureRecognizer:[[UIPanGestureRecognizer alloc]
                                       initWithTarget:xkeListBtn action:@selector(onPan:)]];
-    // 绿字作为按钮子视图，永远贴着按钮下方；禁用交互，不参与命中表
-    xkeHintLabel = [[UILabel alloc] initWithFrame:CGRectMake(-14, lh, lw+28, 16)];
-    [xkeHintLabel setText:@"长按填ID / 点按切换"];
-    [xkeHintLabel setTextColor:[UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1]];
-    [xkeHintLabel setFont:[UIFont systemFontOfSize:8]];
-    [xkeHintLabel setTextAlignment:NSTextAlignmentCenter];
-    [xkeHintLabel setUserInteractionEnabled:NO];
-    [xkeListBtn addSubview:xkeHintLabel];
+    // ★ 绿字描述已按需求删除
     [xkePass addSubview:xkeListBtn];
 
     // 「装扮」按钮（ID 对照表左边，贴文字）
@@ -1413,6 +1419,8 @@ static void XKEBuildUI(void) {
     [xkeWardBtn setTitleColor:[UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1] forState:UIControlStateNormal];
     [xkeWardBtn setBackgroundColor:[UIColor colorWithWhite:0.15 alpha:0.8]];
     [[xkeWardBtn layer] setCornerRadius:6];
+    [[xkeWardBtn layer] setBorderColor:[UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1].CGColor];
+    [[xkeWardBtn layer] setBorderWidth:2];
     [[xkeWardBtn titleLabel] setFont:fSmall];
     [xkeWardBtn addTarget:xkeWardrobeHelper action:@selector(open:) forControlEvents:UIControlEventTouchUpInside];
     [xkeWardBtn addGestureRecognizer:[[UIPanGestureRecognizer alloc]
@@ -1427,9 +1435,11 @@ static void XKEBuildUI(void) {
     [xkeNewBtn setFrame:CGRectMake(newX, lc.y - lh/2, nw, lh)];
     [(XKEDragBtn *)xkeNewBtn setPosKey:@"xke_new_pos2"];
     [xkeNewBtn setTitle:@"新建" forState:UIControlStateNormal];
-    [xkeNewBtn setTitleColor:[UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1] forState:UIControlStateNormal];
+    [xkeNewBtn setTitleColor:[UIColor colorWithRed:0.35 green:0.65 blue:1.0 alpha:1] forState:UIControlStateNormal];  // 蓝色，与绿色装扮区分
     [xkeNewBtn setBackgroundColor:[UIColor colorWithWhite:0.15 alpha:0.85]];
     [[xkeNewBtn layer] setCornerRadius:6];
+    [[xkeNewBtn layer] setBorderColor:[UIColor colorWithRed:0.35 green:0.65 blue:1.0 alpha:1].CGColor];
+    [[xkeNewBtn layer] setBorderWidth:2];
     [[xkeNewBtn titleLabel] setFont:fSmall];
     UILongPressGestureRecognizer *nlp = [[UILongPressGestureRecognizer alloc]
                                          initWithTarget:xkeHelper action:@selector(onNewLong:)];
@@ -1439,8 +1449,7 @@ static void XKEBuildUI(void) {
                                      initWithTarget:xkeNewBtn action:@selector(onPan:)]];
     [xkePass addSubview:xkeNewBtn];
 
-    // ★「隐藏」按钮：装扮按钮左边；点一下隐藏全部按键（含自己），按音量键恢复
-    CGFloat hw = fitW(@"隐藏", fSmall, 12);
+    // ★「隐藏」按钮：装扮按钮左边；长按隐藏全部按键（含自己），按音量键恢复
     xkeHideBtn = [XKEDragBtn buttonWithType:UIButtonTypeCustom];
     CGFloat hideX = wardX - gap - hw;
     NSString *hps = [[NSUserDefaults standardUserDefaults] stringForKey:@"xke_hide_pos"];
@@ -1451,6 +1460,8 @@ static void XKEBuildUI(void) {
     [xkeHideBtn setTitleColor:[UIColor colorWithRed:0.95 green:0.55 blue:0.3 alpha:1] forState:UIControlStateNormal];
     [xkeHideBtn setBackgroundColor:[UIColor colorWithWhite:0.15 alpha:0.8]];
     [[xkeHideBtn layer] setCornerRadius:6];
+    [[xkeHideBtn layer] setBorderColor:[UIColor colorWithRed:0.95 green:0.55 blue:0.3 alpha:1].CGColor];
+    [[xkeHideBtn layer] setBorderWidth:2];
     [[xkeHideBtn titleLabel] setFont:fSmall];
     // ★ 长按才隐藏（防误触），按音量键恢复
     UILongPressGestureRecognizer *hlp = [[UILongPressGestureRecognizer alloc]
@@ -1467,7 +1478,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v36 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
+    XKELog(@"v39 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -1531,7 +1542,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v38 注入 ===");
+    XKELog(@"=== XKE v39 注入 ===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
