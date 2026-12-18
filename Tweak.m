@@ -825,6 +825,8 @@ static void XKEBuildEdit(int slot, BOOL isNew) {
 @property (nonatomic, assign) int cat;
 @property (nonatomic, strong) UITableView *table;
 @property (nonatomic, strong) XKEIndexSlider *slider;
+@property (nonatomic, strong) NSMutableSet *expandedClusters;   // 已展开的款名簇
+@property (nonatomic, strong) NSArray *displayRows;             // 每 section 当前显示的行
 - (void)open:(id)s;
 - (void)close:(id)s;
 - (void)cat0:(id)s;
@@ -889,7 +891,7 @@ static NSDictionary *XKESuperNames(void) {
     }
     NSArray *keys = [dict allKeys];
     if (c == 1) {
-        NSArray *order = @[@"月", @"日", @"萝"];  // 用户指定顺序
+        NSArray *order = @[@"日", @"月", @"萝"];  // 用户指定顺序：日/月/萝
         keys = [keys sortedArrayUsingComparator:^NSComparisonResult(NSString *x, NSString *y) {
             NSUInteger ix = [order indexOfObject:x], iy = [order indexOfObject:y];
             if (ix == NSNotFound) ix = 99;
@@ -922,23 +924,28 @@ static NSDictionary *XKESuperNames(void) {
         }];
         [rows addObject:arr];
     }
-    // ★ 同款多变体标「第N套」（成衣类）
+    // ★ 成衣(c==1) 两级：款名簇行 + 展开后的「第N套」子行
     NSMutableArray *decorated = [NSMutableArray array];
     for (NSArray *groupRows in rows) {
         NSMutableDictionary *counter = [NSMutableDictionary dictionary];
         NSMutableArray *g = [NSMutableArray array];
         for (NSDictionary *d in groupRows) {
-            NSString *k = [NSString stringWithFormat:@"%@|%@", d[@"name"], d[@"sub"]];
-            int cnt = [counter[k] intValue] + 1;
-            counter[k] = @(cnt);
             NSMutableDictionary *m = [d mutableCopy];
-            m[@"variant"] = @(cnt);
+            int cnt = 0;
+            if (c == 1) {
+                NSString *k = d[@"name"] ?: @"?";
+                cnt = [counter[k] intValue] + 1;
+                counter[k] = @(cnt);
+                m[@"variant"] = @(cnt);
+            }
             [g addObject:m];
         }
         [decorated addObject:g];
     }
     self.groups = keys;
     self.rowsByGroup = decorated;
+    self.expandedClusters = [NSMutableSet set];
+    [self rebuildDisplayRows];
     // ★ 默认全部收起
     self.collapsed = [NSMutableSet set];
     for (NSUInteger i = 0; i < keys.count; i++) [self.collapsed addObject:@(i)];
@@ -1116,20 +1123,61 @@ static NSDictionary *XKESuperNames(void) {
     CGFloat offIn = off.y;
     if ([self.collapsed containsObject:k]) [self.collapsed removeObject:k];
     else [self.collapsed addObject:k];
+    [self rebuildDisplayRows];
     [self.table reloadData];   // 不用 reloadSections 动画，避免 contentOffset 被重算到顶部
     // 展开组在当前位置上方时，内容变长需补偿；折叠时钳制到合法范围
     CGFloat maxY = MAX(0, self.table.contentSize.height - self.table.bounds.size.height);
     off.y = MAX(0, MIN(offIn, maxY));
     [self.table setContentOffset:off animated:NO];
 }
-
+// 依据 collapsed / expandedClusters 生成每个 section 当前显示的行
+- (void)rebuildDisplayRows {
+    NSMutableArray *disp = [NSMutableArray array];
+    for (NSInteger sec = 0; sec < (NSInteger)self.rowsByGroup.count; sec++) {
+        NSMutableArray *out = [NSMutableArray array];
+        if (![self.collapsed containsObject:@(sec)]) {
+            NSArray *groupRows = self.rowsByGroup[sec];
+            if (self.cat != 1) {
+                [out addObjectsFromArray:groupRows];
+            } else {
+                // 按款名聚簇：先收集每个款名的行，保持首次出现顺序
+                NSMutableArray *order = [NSMutableArray array];
+                NSMutableDictionary *clusters = [NSMutableDictionary dictionary];
+                for (NSDictionary *d in groupRows) {
+                    NSString *k = d[@"name"] ?: @"?";
+                    NSMutableArray *a = clusters[k];
+                    if (!a) { a = [NSMutableArray array]; clusters[k] = a; [order addObject:k]; }
+                    [a addObject:d];
+                }
+                for (NSString *k in order) {
+                    NSArray *a = clusters[k];
+                    NSString *key = [NSString stringWithFormat:@"%d|%@", (int)sec, k];
+                    BOOL open = [self.expandedClusters containsObject:key];
+                    [out addObject:@{@"type":@"cluster", @"name":k,
+                                     @"count":@(a.count), @"sec":@(sec), @"key":key, @"open":@(open)}];
+                    if (open) {
+                        int n = 1;
+                        for (NSDictionary *d in a) {
+                            NSMutableDictionary *m = [d mutableCopy];
+                            m[@"type"] = @"item";
+                            m[@"variant"] = @(n++);
+                            [out addObject:m];
+                        }
+                    }
+                }
+            }
+        }
+        [disp addObject:out];
+    }
+    self.displayRows = disp;
+}
 #pragma mark - UITableView 分组数据源
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tv {
     return (NSInteger)self.groups.count;
 }
 - (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)sec {
     if ([self.collapsed containsObject:@(sec)]) return 0;
-    return (NSInteger)[self.rowsByGroup[sec] count];
+    return (NSInteger)[self.displayRows[sec] count];
 }
 - (CGFloat)tableView:(UITableView *)tv heightForHeaderInSection:(NSInteger)sec { return 26; }
 - (UIView *)tableView:(UITableView *)tv viewForHeaderInSection:(NSInteger)sec {
@@ -1152,13 +1200,22 @@ static NSDictionary *XKESuperNames(void) {
 - (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)ip {
     UITableViewCell *c = [tv dequeueReusableCellWithIdentifier:@"xkecell"];
     if (!c) c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"xkecell"];
-    NSDictionary *d = self.rowsByGroup[ip.section][ip.row];
+    NSDictionary *d = self.displayRows[ip.section][ip.row];
+    if ([d[@"type"] isEqualToString:@"cluster"]) {
+        BOOL open = [d[@"open"] boolValue];
+        c.textLabel.text = [NSString stringWithFormat:@"%@ %@ (%d套)",
+                            open ? @"▾" : @"▸", d[@"name"], [d[@"count"] intValue]];
+        c.textLabel.font = [UIFont boldSystemFontOfSize:13];
+        c.detailTextLabel.text = open ? @"点此收起" : @"点此展开细选";
+        c.backgroundColor = [UIColor colorWithWhite:0.18 alpha:1];
+        return c;
+    }
     c.textLabel.text = [NSString stringWithFormat:@"%d  %@", [d[@"id"] intValue], d[@"name"]];
     c.textLabel.textColor = [UIColor whiteColor];
     c.textLabel.font = [UIFont systemFontOfSize:12];
     NSString *sub = d[@"sub"] ?: @"点击试穿";
     if (self.cat == 1 && [d[@"variant"] intValue] > 0)
-        sub = [sub stringByAppendingFormat:@"  第%d套", [d[@"variant"] intValue]];
+        sub = [NSString stringWithFormat:@"%@ 第%d套", d[@"name"], [d[@"variant"] intValue]];
     c.detailTextLabel.text = sub;
     c.detailTextLabel.textColor = [UIColor colorWithRed:0.95 green:0.78 blue:0.25 alpha:1];
     c.detailTextLabel.font = [UIFont systemFontOfSize:9];
@@ -1167,7 +1224,16 @@ static NSDictionary *XKESuperNames(void) {
 }
 - (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip {
     [tv deselectRowAtIndexPath:ip animated:YES];
-    NSDictionary *d = self.rowsByGroup[ip.section][ip.row];
+    NSDictionary *d = self.displayRows[ip.section][ip.row];
+    if ([d[@"type"] isEqualToString:@"cluster"]) {
+        NSString *key = d[@"key"];
+        if ([self.expandedClusters containsObject:key]) [self.expandedClusters removeObject:key];
+        else [self.expandedClusters addObject:key];
+        [self rebuildDisplayRows];
+        [self.table reloadSections:[NSIndexSet indexSetWithIndex:ip.section]
+                  withRowAnimation:UITableViewRowAnimationNone];
+        return;
+    }
     int32_t iid = (int32_t)[d[@"id"] intValue];
     int cat = [d[@"cat"] intValue];
     if (cat == 3) {
@@ -1378,7 +1444,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v35 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
+    XKELog(@"v36 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -1417,7 +1483,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v35 注入 ===");
+    XKELog(@"=== XKE v36 注入 ===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
