@@ -1140,10 +1140,20 @@ static NSDictionary *XKESuperNames(void) {
       // 24. 找 _G 里所有 userdata/table 全局含 name 且像 UI 对象的
       @"local s={} for k,v in pairs(_G) do if type(v)=='userdata' then s[#s+1]=tostring(k) end end return 'userdata:'..table.concat(s,',')",
       // 25. UIRoot / UICamera 等 NGUI 根
-      @"return 'UIRoot='..tostring(UIRoot)..'|UICamera='..tostring(UICamera)..'|NGUITools='..tostring(NGUITools)"
+      @"return 'UIRoot='..tostring(UIRoot)..'|UICamera='..tostring(UICamera)..'|NGUITools='..tostring(NGUITools)",
+      // 26. g_MainPlayer 结构
+      @"local ok,v=pcall(function() return tostring(g_MainPlayer)..'|'..tostring(g_MainPlayer.GetType and g_MainPlayer:GetType()) end) return 'g_MainPlayer='..tostring(ok)..'|'..tostring(v)",
+      // 27. Lua2CS.LoadImg 签名/存在
+      @"return 'LoadImg='..tostring(Lua2CS and Lua2CS.LoadImg)",
+      // 28. 找所有 table 全局中含 UIBasicSprite 类型字段（头像控件常挂在面板表里）
+      @"local s={} for k,v in pairs(_G) do if type(v)=='table' then for k2,v2 in pairs(v) do if type(v2)=='userdata' and string.find(tostring(k2),'ortrait') or (type(v2)=='userdata' and string.find(tostring(k2),'ead')) then s[#s+1]=tostring(k)..'.'..tostring(k2) end end end end return table.concat(s,',')",
+      // 29. 常见 HUD 面板全局名
+      @"local s={} for k,v in pairs(_G) do local t=tostring(k) if string.find(t,'MainPanel') or string.find(t,'HeadPanel') or string.find(t,'UserInfo') or string.find(t,'UIMain') or string.find(t,'HUD') then s[#s+1]=t..'='..type(v) end end return table.concat(s,',')",
+      // 30. 试调 Lua2CS.LoadImg 传 nil 看参数报错（确认签名）
+      @"local ok,v=pcall(function() Lua2CS.LoadImg(nil,4,0,false,false) return 'ok' end) return 'LoadImgNil='..tostring(ok)..'|'..tostring(v)"
     };
     [out appendString:@"\n=== HUD 头像对象 / 本地刷新 ===\n"];
-    for (int i = 0; i < 25; i++) {
+    for (int i = 0; i < 30; i++) {
         void *r = NULL;
         @try { r = XKERunLua(luaExtras[i]); }
         @catch (NSException *e) { [out appendFormat:@"异常 %@\n", [e reason]]; continue; }
@@ -1537,7 +1547,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v52 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
+    XKELog(@"v53 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -1601,7 +1611,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v52 注入 ===");
+    XKELog(@"=== XKE v53 注入 ===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
