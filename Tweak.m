@@ -853,10 +853,9 @@ static NSDictionary *XKESuperNames(void) {
         int tid = (iid >= 200000) ? iid : (iid + 100000);
         BOOL isFx = (iid >= 200000);
         NSString *grp = isFx ? @"超武特效" : @"超武外观";
-        // ★ 每行显示「ID + 序号」，名字有了就显示在副标题
+        // ★ 每行只显示「ID + 序号」，不再混写外观+特效
         NSString *nm = nameMap[@(iid)] ?: [NSString stringWithFormat:@"%d · 序号%d", iid, seq];
-        NSString *sub = nameMap[@(iid)] ? [NSString stringWithFormat:@"ID%d 序号%d · 外观%d+特效%d", iid, seq, oid, tid]
-                                        : [NSString stringWithFormat:@"外观%d + 特效%d", oid, tid];
+        NSString *sub = [NSString stringWithFormat:@"ID%d · 序号%d", iid, seq];
         [items addObject:@{@"id":@(iid), @"name":nm,
                            @"group":grp, @"sub":sub, @"cat":@3, @"sort":@(iid),
                            @"oid":@(oid), @"tid":@(tid)}];
@@ -878,6 +877,16 @@ static NSDictionary *XKESuperNames(void) {
     NSArray *keys = [dict allKeys];
     if (c == 1) {
         NSArray *order = @[@"月", @"日", @"萝"];  // 用户指定顺序
+        keys = [keys sortedArrayUsingComparator:^NSComparisonResult(NSString *x, NSString *y) {
+            NSUInteger ix = [order indexOfObject:x], iy = [order indexOfObject:y];
+            if (ix == NSNotFound) ix = 99;
+            if (iy == NSNotFound) iy = 99;
+            if (ix != iy) return ix < iy ? NSOrderedAscending : NSOrderedDescending;
+            return [x compare:y];
+        }];
+    } else if (c == 3) {
+        // ★ 超武：外观组在前、特效组在后
+        NSArray *order = @[@"超武外观", @"超武特效"];
         keys = [keys sortedArrayUsingComparator:^NSComparisonResult(NSString *x, NSString *y) {
             NSUInteger ix = [order indexOfObject:x], iy = [order indexOfObject:y];
             if (ix == NSNotFound) ix = 99;
@@ -1143,14 +1152,15 @@ static NSDictionary *XKESuperNames(void) {
     int32_t iid = (int32_t)[d[@"id"] intValue];
     int cat = [d[@"cat"] intValue];
     if (cat == 3) {
-        int oid = [d[@"oid"] intValue];
-        int tid = [d[@"tid"] intValue];
-        NSString *lua = [NSString stringWithFormat:
-          @"FitOnData.MainCharacterFitOnWeaponRepresent(%d); UIHelper.PushEvent(UIEventType.ChangeWeaponRepresent,0,0); "
-           "if UISuperWeaponTab[%d] then FitOnData.MainCharacterFitOnWeaponTrackRepresent(%d); "
-           "UIHelper.PushEvent(UIEventType.ChangeWeaponTrackRepresent,0,0) end; return 'BOTH'", oid, tid, tid];
+        // ★ 各管各的：外观行只装外观，特效行只装特效
+        BOOL isFx = (iid >= 200000);
+        NSString *lua = isFx
+          ? [NSString stringWithFormat:
+              @"FitOnData.MainCharacterFitOnWeaponTrackRepresent(%d); UIHelper.PushEvent(UIEventType.ChangeWeaponTrackRepresent,0,0); return 'FX'", iid]
+          : [NSString stringWithFormat:
+              @"FitOnData.MainCharacterFitOnWeaponRepresent(%d); UIHelper.PushEvent(UIEventType.ChangeWeaponRepresent,0,0); return 'EX'", iid];
         @try { XKERunLua(lua); } @catch (NSException *e) { XKELog(@"超武装备异常: %@", [e reason]); }
-        xkeStatus.text = [NSString stringWithFormat:@"超武 %d：外观%d+特效%d", iid, oid, tid];
+        xkeStatus.text = [NSString stringWithFormat:@"已装备%@ %d", isFx ? @"特效" : @"外观", iid];
     } else {
         @try { XKEApplyWardrobe(cat, iid); }
         @catch (NSException *e) { XKELog(@"试穿异常: %@", [e reason]); }
@@ -1315,7 +1325,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v32 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
+    XKELog(@"v33 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -1340,7 +1350,7 @@ static UIWindowScene *XKERealSceneLocal(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v32 注入 ===");
+    XKELog(@"=== XKE v33 注入 ===");
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         @try { XKEBuildUI(); }
