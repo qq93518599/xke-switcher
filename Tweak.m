@@ -211,22 +211,95 @@ static void XKEApplyWardrobe(int cat, int32_t itemId) {
     else if (cat == 2) ((XKEFnFitInt)(XKEBase()+RVA_FIT_WEAPON))(itemId, NULL);
     XKELog(@"本地试穿 cat=%d id=%d", cat, itemId);
 }
-// 一键还原：读服务器下发的真实装扮 ID 切回去 + 清武器/挂件预览
-static NSString *XKERestoreWardrobe(void) {
-    uint8_t *cp = XKEFirstCardPlayer();
-    int64_t pid = cp ? *(int64_t *)(cp + CP_PLAYERID) : 0;
-    XKELog(@"还原: playerID=%lld", (long long)pid);
-    if (pid > 0) {
-        XKEFnGetWeared g1 = (XKEFnGetWeared)(XKEBase()+RVA_GET_WEARED_EX);
-        XKEFnGetWeared g2 = (XKEFnGetWeared)(XKEBase()+RVA_GET_WEARED_GEN);
-        int32_t ex = g1(pid, NULL), gen = g2(pid, NULL);
-        XKELog(@"还原: 真实外装=%d 通用=%d", ex, gen);
-        if (ex > 0)  ((XKEFnFitInt)(XKEBase()+RVA_FIT_EXTERIOR))(ex, NULL);
-        if (gen > 0) ((XKEFnFitInt)(XKEBase()+RVA_FIT_GENERAL))(gen, NULL);
+#pragma mark - ===== 装扮探测（v18：dump Vo 原始字段，用于确定中文名/月日分组）=====
+static NSString *XKEHexDump(void *vo, int bytes) {
+    NSMutableString *h = [NSMutableString string];
+    for (int k = 0; k < bytes; k += 8) {
+        uint64_t v = *(uint64_t *)((uint8_t *)vo + k);
+        [h appendFormat:@"%016llx ", (unsigned long long)v];
     }
-    ((XKEFnVoid1)(XKEBase()+RVA_FITOFF_WEAPON))(NULL);
-    if (pid > 0) ((XKEFnVoidLong)(XKEBase()+RVA_FITOFF_PENDANT))(pid, NULL);
-    return @"已还原为真实装扮";
+    return h;
+}
+static NSString *XKEProbeWardrobe(void) {
+    NSMutableString *out = [NSMutableString string];
+    [out appendFormat:@"=== 装扮探测 v18 ===\nbase=0x%lx\n", (unsigned long)XKEBase()];
+    XKEFnVoById getEx  = (XKEFnVoById)(XKEBase() + RVA_GET_EXTERIOR_VO);
+    XKEFnVoById getGen = (XKEFnVoById)(XKEBase() + RVA_GET_GENERAL_VO);
+    XKEFnVoById getWp  = (XKEFnVoById)(XKEBase() + RVA_GET_WEAPON_VO);
+
+    // --- 通用外装（重点：中文名 / 月日线索）---
+    int genTotal = 0, genNameOK = 0;
+    NSMutableArray *genLines = [NSMutableArray array];
+    for (int32_t id = 1; id <= WARDROBE_SCAN_MAX; id++) {
+        void *vo = getGen(id, NULL);
+        if (!XKEValidPtr(vo)) continue;
+        if (*(int32_t *)((uint8_t *)vo + 0x18) != id) continue;
+        genTotal++;
+        NSString *nm = XKEReadStr(*(void **)((uint8_t *)vo + 0x20));
+        if (nm) genNameOK++;
+        if ([genLines count] < 20) {
+            NSString *mp = XKEReadStr(*(void **)((uint8_t *)vo + 0x28));
+            NSString *mn = XKEReadStr(*(void **)((uint8_t *)vo + 0x30));
+            int32_t idx  = *(int32_t *)((uint8_t *)vo + 0x48);
+            int32_t suit = *(int32_t *)((uint8_t *)vo + 0x88);
+            int32_t fc   = *(int32_t *)((uint8_t *)vo + 0x70);
+            void *fl     = *(void **)((uint8_t *)vo + 0x38);
+            [genLines addObject:[NSString stringWithFormat:
+              @"ID=%d Name=%@ ModelPath=%@ ModelName=%@ Index=%d Suit=%d FC=%d ForceList=0x%lx\n  raw=%@",
+              id, nm ?: @"(nil)", mp ?: @"(nil)", mn ?: @"(nil)", idx, suit, fc,
+              (unsigned long)fl, XKEHexDump(vo, 0x40)]];
+        }
+    }
+    [out appendFormat:@"\n--- 通用外装: 有效=%d 名字成功=%d ---\n", genTotal, genNameOK];
+    for (NSString *l in genLines) [out appendFormat:@"%@\n", l];
+
+    // --- 武器外观/特效（重点：能不能从字符串字段拿到中文名）---
+    int wpTotal = 0;
+    NSMutableArray *wpLines = [NSMutableArray array];
+    for (int32_t id = 1; id <= WARDROBE_SCAN_MAX; id++) {
+        void *vo = getWp(id, NULL);
+        if (!XKEValidPtr(vo)) continue;
+        if (*(int32_t *)((uint8_t *)vo + 0x18) != id) continue;
+        wpTotal++;
+        if ([wpLines count] < 20) {
+            NSString *rh = XKEReadStr(*(void **)((uint8_t *)vo + 0x28));
+            NSString *lh = XKEReadStr(*(void **)((uint8_t *)vo + 0x30));
+            NSString *orn = XKEReadStr(*(void **)((uint8_t *)vo + 0x40));
+            NSString *pet = XKEReadStr(*(void **)((uint8_t *)vo + 0x50));
+            int32_t ani = *(int32_t *)((uint8_t *)vo + 0x84);
+            int32_t fx  = *(int32_t *)((uint8_t *)vo + 0x88);
+            int32_t suit= *(int32_t *)((uint8_t *)vo + 0x98);
+            [wpLines addObject:[NSString stringWithFormat:
+              @"ID=%d Fx=%d Suit=%d Ani=%d weRH=%@ weLH=%@ Ornament=%@ Pet=%@\n  raw=%@",
+              id, fx, suit, ani, rh ?: @"(nil)", lh ?: @"(nil)",
+              orn ?: @"(nil)", pet ?: @"(nil)", XKEHexDump(vo, 0x40)]];
+        }
+    }
+    [out appendFormat:@"\n--- 武器外观/特效: 有效=%d ---\n", wpTotal];
+    for (NSString *l in wpLines) [out appendFormat:@"%@\n", l];
+
+    // --- 外装（对照：证明 XKEReadStr 本身没问题）---
+    int exTotal = 0, exNameOK = 0;
+    NSMutableArray *exLines = [NSMutableArray array];
+    for (int32_t id = 1; id <= WARDROBE_SCAN_MAX; id++) {
+        void *vo = getEx(id, NULL);
+        if (!XKEValidPtr(vo)) continue;
+        if (*(int32_t *)((uint8_t *)vo + 0x18) != id) continue;
+        exTotal++;
+        NSString *nm = XKEReadStr(*(void **)((uint8_t *)vo + 0x20));
+        if (nm) exNameOK++;
+        if ([exLines count] < 5) {
+            [exLines addObject:[NSString stringWithFormat:
+              @"ID=%d Name=%@ ForceID=%d Index=%d Fx=%d Suit=%d",
+              id, nm ?: @"(nil)", *(int32_t *)((uint8_t *)vo + 0x28),
+              *(int32_t *)((uint8_t *)vo + 0x2C),
+              *(int32_t *)((uint8_t *)vo + 0xEC),
+              *(int32_t *)((uint8_t *)vo + 0xF0)]];
+        }
+    }
+    [out appendFormat:@"\n--- 外装(对照): 有效=%d 名字成功=%d ---\n", exTotal, exNameOK];
+    for (NSString *l in exLines) [out appendFormat:@"%@\n", l];
+    return out;
 }
 
 #pragma mark - ===== 全局 UI 状态 =====
@@ -289,13 +362,7 @@ static void XKESavePos(int slot, CGPoint c) {
 - (void)onTap {
     int64_t hid = XKEGetId(self.slot);
     if (hid == 0) { xkeStatus.text = @"长按按钮填侠客ID"; return; }
-    xkeStatus.text = [NSString stringWithFormat:@"切到侠客%d…", self.slot + 1];
-    XKEDoSwitch(hid);
-    NSString *old = self.currentTitle;
-    [self setTitle:@"✓" forState:UIControlStateNormal];
-    __weak XKEHeroBtn *w = self;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2*NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), ^{ [w setTitle:old forState:UIControlStateNormal]; });
+    XKEDoSwitch(hid);   // ★ 不再显示「✓」与状态文字，按钮上的自定义侠客名就是标识
 }
 - (void)onPan:(UIPanGestureRecognizer *)g {
     CGPoint t = [g translationInView:[self superview]];
@@ -495,7 +562,7 @@ static void XKEBuildEdit(int slot, BOOL isNew) {
 @property (nonatomic, strong) UITableView *table;
 - (void)open:(id)s;
 - (void)close:(id)s;
-- (void)restore:(id)s;
+- (void)probe:(id)s;
 - (void)cat0:(id)s;
 - (void)cat1:(id)s;
 - (void)cat2:(id)s;
@@ -584,19 +651,19 @@ static UIView *xkeWardBox = nil;
     [rs addTarget:self action:@selector(rescan:) forControlEvents:UIControlEventTouchUpInside];
     [xkeWardBox addSubview:rs];
 
-    // 「还原」按钮（一键退回真实装扮，面板不关）
-    UIButton *restore = [UIButton buttonWithType:UIButtonTypeSystem];
-    [restore setFrame:CGRectMake(10, 70, 110, 26)];
-    [restore setTitle:@"↩ 还原装扮" forState:UIControlStateNormal];
-    [restore setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
-    [restore setBackgroundColor:[UIColor colorWithRed:0.85 green:0.45 blue:0.1 alpha:1]];
-    [[restore layer] setCornerRadius:6];
-    [[restore titleLabel] setFont:[UIFont boldSystemFontOfSize:11]];
-    [restore addTarget:self action:@selector(restore:) forControlEvents:UIControlEventTouchUpInside];
-    [xkeWardBox addSubview:restore];
+    // 「探测名字」按钮（v18：dump Vo 原始字段到剪贴板，用于定中文名/月日分组）
+    UIButton *probe = [UIButton buttonWithType:UIButtonTypeSystem];
+    [probe setFrame:CGRectMake(10, 70, 110, 26)];
+    [probe setTitle:@"探测名字" forState:UIControlStateNormal];
+    [probe setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    [probe setBackgroundColor:[UIColor colorWithRed:0.85 green:0.45 blue:0.1 alpha:1]];
+    [[probe layer] setCornerRadius:6];
+    [[probe titleLabel] setFont:[UIFont boldSystemFontOfSize:11]];
+    [probe addTarget:self action:@selector(probe:) forControlEvents:UIControlEventTouchUpInside];
+    [xkeWardBox addSubview:probe];
 
     UILabel *tip = [[UILabel alloc] initWithFrame:CGRectMake(130, 70, 240, 26)];
-    [tip setText:@"点行试穿 · 还原不关面板"];
+    [tip setText:@"点行试穿 · 探测后粘贴发我"];
     [tip setTextColor:[UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1]];
     [tip setFont:[UIFont systemFontOfSize:10]];
     [xkeWardBox addSubview:tip];
@@ -634,9 +701,13 @@ static UIView *xkeWardBox = nil;
     CGPoint p = [g locationInView:xkeWardrobePanel];
     if (xkeWardBox && !XKEHitContains(p, [xkeWardBox frame])) [self close:nil];
 }
-- (void)restore:(id)s {
-    NSString *r = XKERestoreWardrobe();
-    xkeStatus.text = r;   // 面板保持打开，方便继续试别的
+- (void)probe:(id)s {
+    NSString *r = nil;
+    @try { r = XKEProbeWardrobe(); }
+    @catch (NSException *e) { r = [NSString stringWithFormat:@"探测异常: %@", [e reason]]; }
+    [UIPasteboard generalPasteboard].string = r;
+    XKELog(@"探测完成 %lu 字", (unsigned long)r.length);
+    xkeStatus.text = @"探测结果已复制→粘贴发我";
 }
 - (void)cat0:(id)s { [self reloadCat:0]; }
 - (void)cat1:(id)s { [self reloadCat:1]; }
@@ -814,7 +885,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v17 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
+    XKELog(@"v18 探测版 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -839,7 +910,7 @@ static UIWindowScene *XKERealSceneLocal(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v17 注入（单文件）===");
+    XKELog(@"=== XKE v18 探测版注入 ===");
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         @try { XKEBuildUI(); }
