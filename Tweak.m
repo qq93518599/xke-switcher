@@ -1045,22 +1045,18 @@ static NSDictionary *XKESuperNames(void) {
     NSMutableString *out = [NSMutableString string];
     [out appendFormat:@"=== 头像联动探测 v44 ===\nbase=0x%lx\n", (unsigned long)XKEBase()];
     NSArray *tests = @[
-      // 1. UIExteriorHeadIconType 全部值（名字暗示外装↔头像图标映射）
-      @"local s={} for k,v in pairs(UIExteriorHeadIconType or {}) do s[#s+1]=tostring(k)..'='..tostring(v) end return table.concat(s,',')",
-      // 2. UIPlayerPortraitIconType 全部值
-      @"local s={} for k,v in pairs(UIPlayerPortraitIconType or {}) do s[#s+1]=tostring(k)..'='..tostring(v) end return table.concat(s,',')",
-      // 3. PortraitTable / UIBaseUserPortrait 结构
-      @"local s={} for k,v in pairs(PortraitTable or {}) do s[#s+1]=tostring(k) end return table.concat(s,',')",
-      @"local s={} for k,v in pairs(UIBaseUserPortrait or {}) do s[#s+1]=tostring(k) end return table.concat(s,',')",
-      // 4. UIHelper 里跟头像/外装图标有关的函数
-      @"local s={} for k,v in pairs(UIHelper or {}) do local t=tostring(k) if string.find(t,'Portrait') or string.find(t,'Head') or string.find(t,'Icon') then s[#s+1]=t end end return table.concat(s,',')",
-      // 5. PlayerData 里头像相关字段/方法
-      @"local s={} for k,v in pairs(PlayerData or {}) do local t=tostring(k) if string.find(t,'Portrait') or string.find(t,'Head') or string.find(t,'Icon') then s[#s+1]=t..'='..type(v) end end return table.concat(s,',')",
-      // 6. TableManager 下的头像表入口
-      @"return tostring(TableManager and TableManager.Instance and TableManager.Instance.PortraitTable)",
-      @"local ok,v=pcall(function() return TableManager.Instance.PortraitTable.GetData(1) end) if type(v)=='table' then local s={} for k,x in pairs(v) do s[#s+1]=tostring(k)..'='..tostring(x) end return tostring(ok)..'|'..table.concat(s,',') else return tostring(ok)..'|'..tostring(v) end",
-      // 7. 外装 Vo 里有没有头像素材字段（取一个外装 Vo 打印）
-      @"local ok,v=pcall(function() return Lua2CS.GetExteriorVo(1) end) if type(v)=='table' then local s={} for k,x in pairs(v) do s[#s+1]=tostring(k)..'='..tostring(x) end return tostring(ok)..'|'..table.concat(s,',') else return tostring(ok)..'|'..tostring(v) end"
+      // 1. 确认事件与 PushEvent 可用
+      @"return 'OnExteriorChanged='..tostring(UIEventType and UIEventType.OnExteriorChanged)..'|PushEvent='..tostring(UIHelper and UIHelper.PushEvent)",
+      // 2. 找 UIBaseUserPortrait 实例（看能否拿到当前 HUD 头像对象）
+      @"local s={} for k,v in pairs(_G) do if tostring(v)=='UIBaseUserPortrait' then s[#s+1]=tostring(k) end end return table.concat(s,',')",
+      // 3. PushEvent 定义/来源（反查可调用的本地刷新）
+      @"return tostring(UIHelper and UIHelper.PushEvent)",
+      // 4. 试推事件：外装ID=1，看是否报错
+      @"local ok,v=pcall(function() UIHelper.PushEvent(UIEventType.OnExteriorChanged,1) return 'pushed' end) return tostring(ok)..'|'..tostring(v)",
+      // 5. 带 3 参数版本
+      @"local ok,v=pcall(function() UIHelper.PushEvent(UIEventType.OnExteriorChanged,1,0,0) return 'pushed3' end) return tostring(ok)..'|'..tostring(v)",
+      // 6. 相关事件全列
+      @"return '387='..tostring(UIEventType.OnExteriorChanged)..' 388='..tostring(UIEventType.OnGeneralExteriorChanged)..' 389='..tostring(UIEventType.OnWeaponExteriorChanged)..' 382='..tostring(UIEventType.ExteriorWearResult)"
     ];
     for (NSString *code in tests) {
         void *r = NULL;
@@ -1069,7 +1065,7 @@ static NSDictionary *XKESuperNames(void) {
         NSString *content = XKEReadStr(r);
         [out appendFormat:@"%@\n   -> 值: %@\n\n", code, content ?: @"(非字符串)"];
     }
-    [out appendString:@"★ 重点看 GetPortraitIDByExteriorID 返回值，以及有没有本地刷新头像的事件/函数。"];
+    [out appendString:@"★ 第4/5段会推 OnExteriorChanged(387) 事件：请看左上角头像是否变化、有无异常提示/网络请求。"];
     [UIPasteboard generalPasteboard].string = out;
     XKELog(@"%@", out);
     xkeStatus.text = @"头像探测结果已复制→粘贴发我";
@@ -1444,7 +1440,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v45 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
+    XKELog(@"v46 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -1508,7 +1504,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v45 注入 ===");
+    XKELog(@"=== XKE v46 注入 ===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
