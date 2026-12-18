@@ -513,11 +513,14 @@ static XKEHitTable *xkeHitForWindow(void) { return &gHit; }
 
 static void XKEBuildEdit(int slot, BOOL isNew);
 static void XKEAddHeroButton(int slot);
+// ★ 允许 0 个（全部删完）；以 xkeHeroBtns 实际数量为准，避免与磁盘计数不一致
 static int XKEHeroCount(void) {
+    if (xkeHeroBtns) return (int)[xkeHeroBtns count];
     int n = (int)[[NSUserDefaults standardUserDefaults] integerForKey:@"xke_count"];
-    return n < 3 ? 3 : (n > 12 ? 12 : n);
+    return n < 0 ? 0 : (n > 12 ? 12 : n);
 }
 static void XKESetHeroCount(int n) {
+    if (n < 0) n = 0;
     [[NSUserDefaults standardUserDefaults] setInteger:n forKey:@"xke_count"];
     [[NSUserDefaults standardUserDefaults] synchronize];
 }
@@ -647,33 +650,49 @@ static XKEHelper *xkeHelper = nil;
     [self closeEdit:nil];
 }
 - (void)delEdit:(id)s {
-    int n = XKEHeroCount();
-    if (self.slot < 0 || self.slot >= n || n <= 1) { [self closeEdit:nil]; return; }
-    UIButton *b = [xkeHeroBtns objectAtIndex:self.slot];
-    [b removeFromSuperview];
-    [xkeHeroBtns removeObjectAtIndex:self.slot];
-    // 后面的 slot 全部前移一位，ID/位置也跟着挪
-    for (int i = self.slot; i < n - 1; i++) {
-        NSString *sid = [[NSUserDefaults standardUserDefaults]
-                         stringForKey:[NSString stringWithFormat:@"xke_id_%d", i+1]];
-        NSString *spos = [[NSUserDefaults standardUserDefaults]
-                          stringForKey:[NSString stringWithFormat:@"xke_pos_%d", i+1]];
-        if (sid) XKESetId(i, sid); else
-            [[NSUserDefaults standardUserDefaults] removeObjectForKey:
-             [NSString stringWithFormat:@"xke_id_%d", i]];
-        NSString *snm = [[NSUserDefaults standardUserDefaults]
-                         stringForKey:[NSString stringWithFormat:@"xke_name_%d", i+1]];
-        XKESetName(i, snm);
-        if (spos) {
-            [[NSUserDefaults standardUserDefaults] setObject:spos
-             forKey:[NSString stringWithFormat:@"xke_pos_%d", i]];
+    @try {
+        // ★ 一律以数组实际数量为准，允许删到 0 个
+        NSInteger cnt = [xkeHeroBtns count];
+        if (self.slot < 0 || self.slot >= cnt) { [self closeEdit:nil]; return; }
+        UIButton *b = [xkeHeroBtns objectAtIndex:self.slot];
+        if ([b isKindOfClass:[UIView class]]) [b removeFromSuperview];
+        [xkeHeroBtns removeObjectAtIndex:self.slot];
+
+        // 后面的 slot 全部前移一位，ID/名称/位置也跟着挪
+        NSInteger newCnt = [xkeHeroBtns count];
+        for (NSInteger i = self.slot; i < newCnt; i++) {
+            NSInteger src = i + 1;
+            NSString *sid = [[NSUserDefaults standardUserDefaults]
+                             stringForKey:[NSString stringWithFormat:@"xke_id_%ld", (long)src]];
+            NSString *snm = [[NSUserDefaults standardUserDefaults]
+                             stringForKey:[NSString stringWithFormat:@"xke_name_%ld", (long)src]];
+            NSString *spos = [[NSUserDefaults standardUserDefaults]
+                              stringForKey:[NSString stringWithFormat:@"xke_pos_%ld", (long)src]];
+            if (sid) XKESetId((int)i, sid); else
+                [[NSUserDefaults standardUserDefaults] removeObjectForKey:
+                 [NSString stringWithFormat:@"xke_id_%ld", (long)i]];
+            XKESetName((int)i, snm);
+            if (spos) [[NSUserDefaults standardUserDefaults] setObject:spos
+                      forKey:[NSString stringWithFormat:@"xke_pos_%ld", (long)i]];
+            else [[NSUserDefaults standardUserDefaults] removeObjectForKey:
+                  [NSString stringWithFormat:@"xke_pos_%ld", (long)i]];
+            id hb = [xkeHeroBtns objectAtIndex:i];
+            if ([hb isKindOfClass:[XKEHeroBtn class]]) {
+                [(XKEHeroBtn *)hb setSlot:(int)i];
+                [hb setTitle:XKEHeroTitle((int)i) forState:UIControlStateNormal];
+            }
         }
-        XKEHeroBtn *hb = [xkeHeroBtns objectAtIndex:i];
-        hb.slot = i;
-        [hb setTitle:XKEHeroTitle(i) forState:UIControlStateNormal];
+        // 清掉最后一个残留 key，避免下次新建读到旧数据
+        NSInteger last = newCnt;
+        for (NSString *pre in @[@"xke_id_", @"xke_name_", @"xke_pos_"])
+            [[NSUserDefaults standardUserDefaults] removeObjectForKey:
+             [NSString stringWithFormat:@"%@%ld", pre, (long)last]];
+        [[NSUserDefaults standardUserDefaults] synchronize];
+        XKESetHeroCount((int)newCnt);
+        XKERebuildHitTable();
+        xkeStatus.text = @"已删除该按钮";
     }
-    XKESetHeroCount(n - 1);
-    xkeStatus.text = @"已删除该按钮";
+    @catch (NSException *e) { XKELog(@"删除按钮异常: %@", [e reason]); }
     [self closeEdit:nil];
 }
 - (void)listHeroes:(id)s {
@@ -1330,7 +1349,11 @@ static void XKEBuildUI(void) {
     [xkeWindow addSubview:xkePass];
 
     xkeHeroBtns = [NSMutableArray array];
-    int n = XKEHeroCount();
+    // 首次安装(无 xke_count) 默认 3 个；之后以磁盘值为准，可为 0
+    int n;
+    if ([[NSUserDefaults standardUserDefaults] objectForKey:@"xke_count"] == nil) n = 3;
+    else n = (int)[[NSUserDefaults standardUserDefaults] integerForKey:@"xke_count"];
+    if (n < 0) n = 0; if (n > 12) n = 12;
     for (int i = 0; i < n; i++) XKEAddHeroButton(i);
 
     // 按文字宽度算按钮宽度，贴合文字一圈
