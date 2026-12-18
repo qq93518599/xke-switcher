@@ -51,6 +51,12 @@ static uintptr_t XKEBase(void) { return (uintptr_t)_dyld_get_image_header(0); }
 // 坐标空间辅助（定义在文件末尾，先声明）
 static CGSize XKERealSizeLocal(void);
 static UIWindowScene *XKERealSceneLocal(void);
+// 命名/显示辅助（定义在探测段，先声明）
+static NSString *XKEForceName(int f);
+static NSString *XKEWeaponType(NSString *res);
+static NSString *XKEGeneralName(NSString *py);
+static NSString *XKEBodyType(NSString *modelName);
+static NSString *XKEStr(void *vo, int off);
 
 static void XKELog(NSString *fmt, ...) {
     va_list ap; va_start(ap, fmt);
@@ -174,33 +180,74 @@ static NSString *XKEListHeroes(void) {
 }
 
 #pragma mark - ===== 装扮：枚举 / 试穿 / 还原 =====
+// 依据探测数据为每条装扮生成显示名、分组键、组内排序键
+static NSDictionary *XKEDecorateItem(int cat, int32_t id, void *vo) {
+    NSString *name = nil, *group = nil, *sub = nil;
+    int sortKey = id;
+    if (cat == 0) {           // 外装：中文名 + 侠客 + 款号
+        name = XKEReadStr(*(void **)((uint8_t *)vo + 0x20)) ?: [NSString stringWithFormat:@"外装%d", id];
+        int fid = *(int32_t *)((uint8_t *)vo + 0x28);
+        int idx = *(int32_t *)((uint8_t *)vo + 0x2C);
+        int fx  = *(int32_t *)((uint8_t *)vo + 0xEC);
+        int suit= *(int32_t *)((uint8_t *)vo + 0xF0);
+        group = [NSString stringWithFormat:@"%d %@", fid, XKEForceName(fid)];
+        sub = [NSString stringWithFormat:@"款%d", idx];
+        if (fx) sub = [sub stringByAppendingFormat:@" Fx%d", fx];
+        if (suit) sub = [sub stringByAppendingFormat:@" Suit%d", suit];
+        sortKey = idx * 1000 + id;
+    } else if (cat == 1) {    // 通用：月/日/萝 + 中文款名 + 款号 + 变体
+        NSString *py = XKEReadStr(*(void **)((uint8_t *)vo + 0x20)) ?: @"-";
+        NSString *mn = XKEReadStr(*(void **)((uint8_t *)vo + 0x30)) ?: @"-";
+        NSString *bt = XKEBodyType(mn);
+        int idx = *(int32_t *)((uint8_t *)vo + 0x48);
+        group = bt;
+        name = XKEGeneralName(py);
+        sub = [NSString stringWithFormat:@"款%d", idx];
+        sortKey = idx * 1000 + id;
+    } else {                  // 武器：侠客中文名 + 武器类型 + 款号 + 价格
+        void *arr = *(void **)((uint8_t *)vo + 0x20);
+        int fid = 0;
+        if (XKEValidPtr(arr)) {
+            uint64_t len = *(uint64_t *)((uint8_t *)arr + 0x18);
+            if (len > 0) fid = *(int32_t *)((uint8_t *)arr + 0x20);
+        }
+        NSString *res = XKEStr(vo, 0x28);
+        if ([res isEqualToString:@"-"]) res = XKEStr(vo, 0x30);
+        if ([res isEqualToString:@"-"]) res = XKEStr(vo, 0x40);
+        if ([res isEqualToString:@"-"]) res = XKEStr(vo, 0x50);
+        NSString *wt = XKEWeaponType(res) ?: @"武器";
+        int price = *(int32_t *)((uint8_t *)vo + 0x58);
+        NSString *tier = price >= 888 ? @"888" : (price >= 288 ? @"288" : @"基础");
+        NSString *num = @"";
+        NSArray *parts = [res componentsSeparatedByString:@"_"];
+        NSString *tail = parts.lastObject;
+        NSRegularExpression *re = [NSRegularExpression regularExpressionWithPattern:@"([0-9]{1,2})" options:0 error:nil];
+        NSTextCheckingResult *mr = [re firstMatchInString:tail options:0 range:NSMakeRange(0, tail.length)];
+        if (mr) num = [tail substringWithRange:mr.range];
+        group = fid ? [NSString stringWithFormat:@"%d %@", fid, XKEForceName(fid)] : @"其他";
+        name = [NSString stringWithFormat:@"%@·%@", XKEForceName(fid), wt];
+        sub = [NSString stringWithFormat:@"款%@ %@", num.length ? num : @"1", tier];
+        sortKey = id;
+    }
+    return @{@"id":@(id), @"name":name, @"group":group, @"sub":sub,
+             @"cat":@(cat), @"sort":@(sortKey)};
+}
+
 #define WARDROBE_SCAN_MAX 6000
 static NSArray *XKEScanWardrobe(void) {
     NSMutableArray *out = [NSMutableArray array];
     XKEFnVoById getEx  = (XKEFnVoById)(XKEBase() + RVA_GET_EXTERIOR_VO);
     XKEFnVoById getGen = (XKEFnVoById)(XKEBase() + RVA_GET_GENERAL_VO);
     XKEFnVoById getWp  = (XKEFnVoById)(XKEBase() + RVA_GET_WEAPON_VO);
-    struct { const char *tag; XKEFnVoById fn; int cat; int nameOff; int fxOff; } kinds[] = {
-        {"外装", getEx,  0, EX_VO_NAME, EX_VO_FX},
-        {"通用", getGen, 1, EX_VO_NAME, 0},
-        {"武器", getWp,  2, 0, WP_VO_FX},
+    struct { XKEFnVoById fn; int cat; } kinds[] = {
+        {getEx, 0}, {getGen, 1}, {getWp, 2},
     };
     for (int k = 0; k < 3; k++) {
         for (int32_t id = 1; id <= WARDROBE_SCAN_MAX; id++) {
             void *vo = kinds[k].fn(id, NULL);
             if (!XKEValidPtr(vo)) continue;
-            int32_t vid = *(int32_t *)((uint8_t *)vo + EX_VO_ID);
-            if (vid != id) continue;
-            NSString *nm = nil;
-            if (kinds[k].nameOff) {
-                void *sp = *(void **)((uint8_t *)vo + kinds[k].nameOff);
-                nm = XKEReadStr(sp);
-            }
-            int32_t fx = 0;
-            if (kinds[k].fxOff) fx = *(int32_t *)((uint8_t *)vo + kinds[k].fxOff);
-            if (!nm) nm = [NSString stringWithFormat:@"%@%d",
-                           [NSString stringWithUTF8String:kinds[k].tag], id];
-            [out addObject:@{@"id":@(id), @"name":nm, @"fx":@(fx), @"cat":@(kinds[k].cat)}];
+            if (*(int32_t *)((uint8_t *)vo + EX_VO_ID) != id) continue;
+            [out addObject:XKEDecorateItem(kinds[k].cat, id, vo)];
         }
     }
     return out;
@@ -233,7 +280,7 @@ static NSString *XKEForceName(int f) {
       @32:@"叶炜",@33:@"叶英",@34:@"沈剑心",@35:@"源明雅",@36:@"谢云流",
       @37:@"王遗风",@38:@"谢渊",@39:@"赵涵雅",@40:@"叶琦菲",@41:@"公孙姊妹",
       @42:@"卫栖梧",@43:@"拓拔思南",@44:@"五毒弟子",@45:@"曲云",@46:@"孙飞亮",
-      @47:@"阿幼朵",@999:@"通用"};
+      @47:@"阿幼朵",@48:@"卡卢比",@49:@"小邪子",@50:@"方乾",@999:@"通用"};
     NSString *n = m[@(f)];
     return n ?: [NSString stringWithFormat:@"F%d", f];
 }
@@ -253,10 +300,41 @@ static NSString *XKEStr(void *vo, int off) {
     return XKEReadStr(*(void **)((uint8_t *)vo + off)) ?: @"-";
 }
 static NSString *XKEBodyType(NSString *modelName) {
-    if ([modelName hasPrefix:@"F3_"]) return @"萝";
-    if ([modelName hasPrefix:@"F_"])  return @"月";
-    if ([modelName hasPrefix:@"M_"])  return @"男";
+    if ([modelName hasPrefix:@"Body_F3_"]) return @"萝";
+    if ([modelName hasPrefix:@"Body_F_"])  return @"月";
+    if ([modelName hasPrefix:@"Body_M_"])  return @"日";
     return @"?";
+}
+// 武器类型拼音 -> 中文（从 RH/LH/Orn/Pet 资源名里提取）
+static NSString *XKEWeaponType(NSString *res) {
+    static NSDictionary *m = nil;
+    if (!m) m = @{
+      @"Jian":@"剑", @"JianQiao":@"剑鞘", @"Qiang":@"枪", @"ShanZi":@"扇",
+      @"Bi":@"笔", @"ChanZhang":@"禅杖", @"QuanTao":@"拳套", @"ShuQin":@"琴",
+      @"San":@"伞", @"Dao":@"刀", @"WanDao":@"弯刀", @"Diao":@"雕",
+      @"FoZhu":@"佛珠", @"Deng":@"灯", @"FaZhang":@"法杖", @"WanOu":@"玩偶",
+      @"FuChen":@"拂尘", @"Gong":@"弓", @"ZhenNang":@"针囊", @"DiZi":@"笛",
+      @"Shu":@"书", @"Fu":@"符", @"horse":@"坐骑", @"Pet":@"宠物"};
+    if (!res || [res isEqualToString:@"-"]) return nil;
+    // 取 _ 后的最后一段并去掉末尾数字/后缀
+    NSArray *parts = [res componentsSeparatedByString:@"_"];
+    NSString *tail = parts.lastObject;
+    NSString *key = [[tail componentsSeparatedByCharactersInSet:
+        [NSCharacterSet decimalDigitCharacterSet]] firstObject];
+    for (NSString *k in @[@"JianQiao",@"ChanZhang",@"QuanTao",@"ShuQin",@"ShanZi",@"WanDao",@"WanOu",@"FuChen",@"FaZhang",@"ZhenNang",@"FoZhu",@"Jian",@"Qiang",@"Bi",@"San",@"Dao",@"Diao",@"Deng",@"Gong",@"DiZi",@"Shu",@"Fu"]) {
+        if ([tail hasPrefix:k]) return m[k];
+    }
+    return m[key] ?: nil;
+}
+// 通用外装拼音款名 -> 中文（高置信 8 个；其余保留拼音）
+static NSString *XKEGeneralName(NSString *py) {
+    static NSDictionary *m = nil;
+    if (!m) m = @{
+      @"ZhanYeBai":@"夜斩白", @"LuoMuTao":@"罗姆", @"CangHaiJian":@"沧海间",
+      @"CaiYunGui":@"彩云归", @"MoYunQingSui":@"墨韵", @"ZhiXian":@"纸仙鹤",
+      @"TangFeng":@"唐宫", @"QingLuo":@"蔓萝"};
+    NSString *n = m[py];
+    return n ?: py;
 }
 
 static NSArray *xkeProbeSegs = nil;
@@ -400,6 +478,27 @@ static void XKESetId(int slot, NSString *v) {
         forKey:[NSString stringWithFormat:@"xke_id_%d", slot]];
     [[NSUserDefaults standardUserDefaults] synchronize];
 }
+static NSString *XKEGetName(int slot) {
+    return [[NSUserDefaults standardUserDefaults]
+            stringForKey:[NSString stringWithFormat:@"xke_name_%d", slot]];
+}
+static void XKESetName(int slot, NSString *v) {
+    NSString *k = [NSString stringWithFormat:@"xke_name_%d", slot];
+    if (v.length) [[NSUserDefaults standardUserDefaults] setObject:v forKey:k];
+    else [[NSUserDefaults standardUserDefaults] removeObjectForKey:k];
+    [[NSUserDefaults standardUserDefaults] synchronize];
+}
+// 按钮标题：自定义名优先，否则 ID 末 6 位或「侠客N」
+static NSString *XKEHeroTitle(int slot) {
+    NSString *nm = XKEGetName(slot);
+    if (nm.length) return nm.length > 4 ? [nm substringToIndex:4] : nm;
+    int64_t hid = XKEGetId(slot);
+    if (hid) {
+        NSString *s = [NSString stringWithFormat:@"%lld", (long long)hid];
+        return s.length > 6 ? [s substringFromIndex:s.length-6] : s;
+    }
+    return [NSString stringWithFormat:@"侠客%d", slot+1];
+}
 static void XKESavePos(int slot, CGPoint c) {
     [[NSUserDefaults standardUserDefaults] setObject:
      [NSString stringWithFormat:@"%0.0f,%0.0f", c.x, c.y]
@@ -455,6 +554,7 @@ static void XKESavePos(int slot, CGPoint c) {
 - (void)listHeroes:(id)s;
 - (void)onNewLong:(UILongPressGestureRecognizer *)g;
 @property (nonatomic, strong) UITextField *tf;
+@property (nonatomic, strong) UITextField *nameTf;
 @property (nonatomic, assign) int slot;
 @property (nonatomic, assign) BOOL isNew;
 @end
@@ -463,6 +563,7 @@ static XKEHelper *xkeHelper = nil;
 @implementation XKEHelper
 - (void)closeEdit:(id)s {
     [self.tf resignFirstResponder];
+    [self.nameTf resignFirstResponder];
     [editMask removeFromSuperview];
     editMask = nil; editBox = nil;
     gHit.overlayActive = NO;     // ★ 只移除视图，不碰游戏装扮状态
@@ -473,20 +574,20 @@ static XKEHelper *xkeHelper = nil;
 }
 - (void)okEdit:(id)s {
     NSString *v = self.tf.text ?: @"";
+    NSString *nm = self.nameTf.text ?: @"";
     if (v.length) {
         if (self.isNew) {
             int n = XKEHeroCount();
             if (n >= 12) { xkeStatus.text = @"已达上限 12 个"; [self closeEdit:nil]; return; }
             XKESetId(n, v);
+            XKESetName(n, nm);
             XKESetHeroCount(n + 1);
             XKEAddHeroButton(n);
-            xkeStatus.text = [NSString stringWithFormat:@"已新建侠客%d", n + 1];
         } else {
             XKESetId(self.slot, v);
+            XKESetName(self.slot, nm);
             UIButton *b = [xkeHeroBtns objectAtIndex:self.slot];
-            [b setTitle:[NSString stringWithFormat:@"%d:%@", self.slot+1, v]
-               forState:UIControlStateNormal];
-            xkeStatus.text = [NSString stringWithFormat:@"侠客%d 已设ID", self.slot + 1];
+            [b setTitle:XKEHeroTitle(self.slot) forState:UIControlStateNormal];
         }
     }
     [self closeEdit:nil];
@@ -506,16 +607,16 @@ static XKEHelper *xkeHelper = nil;
         if (sid) XKESetId(i, sid); else
             [[NSUserDefaults standardUserDefaults] removeObjectForKey:
              [NSString stringWithFormat:@"xke_id_%d", i]];
+        NSString *snm = [[NSUserDefaults standardUserDefaults]
+                         stringForKey:[NSString stringWithFormat:@"xke_name_%d", i+1]];
+        XKESetName(i, snm);
         if (spos) {
             [[NSUserDefaults standardUserDefaults] setObject:spos
              forKey:[NSString stringWithFormat:@"xke_pos_%d", i]];
         }
         XKEHeroBtn *hb = [xkeHeroBtns objectAtIndex:i];
         hb.slot = i;
-        int64_t hid = XKEGetId(i);
-        [hb setTitle:hid ? [NSString stringWithFormat:@"%d:%lld", i+1, (long long)hid] :
-                          [NSString stringWithFormat:@"侠客%d\n填ID", i+1]
-            forState:UIControlStateNormal];
+        [hb setTitle:XKEHeroTitle(i) forState:UIControlStateNormal];
     }
     XKESetHeroCount(n - 1);
     xkeStatus.text = @"已删除该按钮";
@@ -537,14 +638,16 @@ static void XKEBuildEdit(int slot, BOOL isNew) {
     if (editMask || gHit.overlayActive) return;   // 同一时刻只允许一个浮层
     xkeHelper.slot = slot; xkeHelper.isNew = isNew;
     CGRect sf = [xkeWindow bounds];
-    CGFloat bw = 240, bh = isNew ? 118 : 150;
+    CGFloat bw = 240;
+    BOOL hasDel = (!isNew && slot >= 3);
+    CGFloat bh = hasDel ? 184 : 152;
     editMask = [[UIView alloc] initWithFrame:sf];
     [editMask setBackgroundColor:[UIColor colorWithWhite:0 alpha:0.45]];
     [xkeWindow addSubview:editMask];
     gHit.overlayActive = YES;
     UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc]
                                    initWithTarget:xkeHelper action:@selector(maskTap:)];
-    [tap setCancelsTouchesInView:NO];   // ★ 否则会吞掉「确定/取消/删除」按钮点击
+    [tap setCancelsTouchesInView:NO];
     [editMask addGestureRecognizer:tap];
 
     editBox = [[UIView alloc] initWithFrame:CGRectMake((sf.size.width-bw)/2,
@@ -556,8 +659,8 @@ static void XKEBuildEdit(int slot, BOOL isNew) {
     [editMask addSubview:editBox];
 
     UILabel *lab = [[UILabel alloc] initWithFrame:CGRectMake(6,4,bw-12,20)];
-    [lab setText:isNew ? [NSString stringWithFormat:@"新建侠客%d 的 ID", slot+1] :
-                         [NSString stringWithFormat:@"侠客%d 的 ID", slot+1]];
+    [lab setText:isNew ? [NSString stringWithFormat:@"新建侠客%d · ID与名称", slot+1] :
+                         [NSString stringWithFormat:@"侠客%d · ID与名称", slot+1]];
     [lab setTextColor:[UIColor colorWithRed:0.95 green:0.78 blue:0.25 alpha:1]];
     [lab setFont:[UIFont boldSystemFontOfSize:12]];
     [lab setTextAlignment:NSTextAlignmentCenter];
@@ -571,8 +674,18 @@ static void XKEBuildEdit(int slot, BOOL isNew) {
     [xkeHelper.tf setKeyboardType:UIKeyboardTypeNumberPad];
     [xkeHelper.tf setText:isNew ? @"" : (XKEGetId(slot) ?
         [NSString stringWithFormat:@"%lld", (long long)XKEGetId(slot)] : @"")];
-    [xkeHelper.tf setPlaceholder:@"int64 数字"];
+    [xkeHelper.tf setPlaceholder:@"侠客 ID（int64 数字）"];
     [editBox addSubview:xkeHelper.tf];
+
+    // ★ 自定义名称输入（与 ID 一起保存，按钮上显示）
+    xkeHelper.nameTf = [[UITextField alloc] initWithFrame:CGRectMake(12,64,bw-24,32)];
+    [xkeHelper.nameTf setBorderStyle:UITextBorderStyleRoundedRect];
+    [xkeHelper.nameTf setBackgroundColor:[UIColor whiteColor]];
+    [xkeHelper.nameTf setTextAlignment:NSTextAlignmentCenter];
+    [xkeHelper.nameTf setFont:[UIFont systemFontOfSize:13]];
+    [xkeHelper.nameTf setText:isNew ? @"" : (XKEGetName(slot) ?: @"")];
+    [xkeHelper.nameTf setPlaceholder:@"自定义名称（4字内）"];
+    [editBox addSubview:xkeHelper.nameTf];
 
     UIButton *ok = [UIButton buttonWithType:UIButtonTypeSystem];
     [ok setFrame:CGRectMake(bw/2+6, bh-42, bw/2-16, 32)];
@@ -592,10 +705,9 @@ static void XKEBuildEdit(int slot, BOOL isNew) {
     [cl addTarget:xkeHelper action:@selector(closeEdit:) forControlEvents:UIControlEventTouchUpInside];
     [editBox addSubview:cl];
 
-    // 动态新增的按钮可删除（固定 3 个不可删）
-    if (!isNew && slot >= 3) {
+    if (hasDel) {
         UIButton *del = [UIButton buttonWithType:UIButtonTypeSystem];
-        [del setFrame:CGRectMake(10, bh-78, bw-20, 30)];
+        [del setFrame:CGRectMake(10, 100, bw-20, 30)];
         [del setTitle:@"删除此按钮" forState:UIControlStateNormal];
         [del setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
         [del setBackgroundColor:[UIColor colorWithRed:0.65 green:0.2 blue:0.2 alpha:1]];
@@ -607,37 +719,67 @@ static void XKEBuildEdit(int slot, BOOL isNew) {
 
 #pragma mark - ===== 装扮面板 =====
 @interface XKEWardrobeHelper : NSObject <UITableViewDataSource, UITableViewDelegate>
-@property (nonatomic, strong) NSArray *items;
+@property (nonatomic, strong) NSArray *groups;       // 组名（侠客 或 月/日/萝）
+@property (nonatomic, strong) NSArray *rowsByGroup;  // NSArray of NSArray
+@property (nonatomic, strong) NSMutableSet *collapsed;
 @property (nonatomic, assign) int cat;
 @property (nonatomic, strong) UITableView *table;
 - (void)open:(id)s;
 - (void)close:(id)s;
-- (void)seg0:(id)s;
-- (void)seg1:(id)s;
-- (void)seg2:(id)s;
-- (void)seg3:(id)s;
-- (void)copySeg:(int)i;
 - (void)cat0:(id)s;
 - (void)cat1:(id)s;
 - (void)cat2:(id)s;
 - (void)rescan:(id)s;
 - (void)panelTap:(UITapGestureRecognizer *)g;
+- (void)toggleSection:(UIButton *)b;
 @end
 static XKEWardrobeHelper *xkeWardrobeHelper = nil;
 static UIView *xkeWardBox = nil;
 
 @implementation XKEWardrobeHelper
-- (NSArray *)itemsForCat:(int)c {
-    NSMutableArray *a = [NSMutableArray array];
-    for (NSDictionary *d in xkeWardrobeAll) if ([d[@"cat"] intValue] == c) [a addObject:d];
-    return a;
-}
+// 按 group 分组：外装/武器按侠客ID顺序，通用按 月/日/萝 固定顺序；组内按 sort(款式序号)
 - (void)reloadCat:(int)c {
-    self.cat = c; self.items = [self itemsForCat:c];
+    self.cat = c;
+    NSMutableDictionary *dict = [NSMutableDictionary dictionary];
+    for (NSDictionary *d in xkeWardrobeAll) {
+        if ([d[@"cat"] intValue] != c) continue;
+        NSString *g = d[@"group"] ?: @"其他";
+        NSMutableArray *arr = dict[g];
+        if (!arr) { arr = [NSMutableArray array]; dict[g] = arr; }
+        [arr addObject:d];
+    }
+    NSArray *keys = [dict allKeys];
+    if (c == 1) {
+        NSArray *order = @[@"月", @"日", @"萝"];
+        keys = [keys sortedArrayUsingComparator:^NSComparisonResult(NSString *x, NSString *y) {
+            NSUInteger ix = [order indexOfObject:x], iy = [order indexOfObject:y];
+            if (ix == NSNotFound) ix = 99;
+            if (iy == NSNotFound) iy = 99;
+            if (ix != iy) return ix < iy ? NSOrderedAscending : NSOrderedDescending;
+            return [x compare:y];
+        }];
+    } else {
+        keys = [keys sortedArrayUsingComparator:^NSComparisonResult(NSString *x, NSString *y) {
+            int ix = [x intValue], iy = [y intValue];
+            if (ix != iy) return ix < iy ? NSOrderedAscending : NSOrderedDescending;
+            return [x compare:y];
+        }];
+    }
+    NSMutableArray *rows = [NSMutableArray array];
+    for (NSString *k in keys) {
+        NSArray *arr = [dict[k] sortedArrayUsingComparator:^NSComparisonResult(NSDictionary *x, NSDictionary *y) {
+            int sx = [x[@"sort"] intValue], sy = [y[@"sort"] intValue];
+            return sx < sy ? NSOrderedAscending : (sx > sy ? NSOrderedDescending : NSOrderedSame);
+        }];
+        [rows addObject:arr];
+    }
+    self.groups = keys;
+    self.rowsByGroup = rows;
+    self.collapsed = [NSMutableSet set];
     [self.table reloadData];
-    NSArray *names = @[@"外装", @"通用外装", @"武器外观/特效"];
-    xkeWardrobeTitle.text = [NSString stringWithFormat:@"装扮 · %@ (%lu)",
-                             names[c], (unsigned long)self.items.count];
+    NSArray *names = @[@"外装", @"通用外装", @"武器外观"];
+    xkeWardrobeTitle.text = [NSString stringWithFormat:@"装扮 · %@ (%lu组)",
+                             names[c], (unsigned long)keys.count];
 }
 - (void)open:(id)s {
     if (xkeWardrobePanel || gHit.overlayActive) return;   // 浮层互斥
@@ -654,10 +796,10 @@ static UIView *xkeWardBox = nil;
     [xkeWindow addSubview:mask];
     xkeWardrobePanel = mask;
     gHit.overlayActive = YES;
-    // ★ 冗余关闭 1：点面板外遮罩任意处关闭
+    // 冗余关闭 1：点面板外遮罩
     UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc]
                                    initWithTarget:self action:@selector(panelTap:)];
-    [tap setCancelsTouchesInView:NO];   // ★ 否则会吞掉「✕关闭/还原/类别」等按钮点击
+    [tap setCancelsTouchesInView:NO];
     [mask addGestureRecognizer:tap];
 
     xkeWardBox = [[UIView alloc] initWithFrame:CGRectMake((sf.size.width-pw)/2,
@@ -668,7 +810,7 @@ static UIView *xkeWardBox = nil;
     [[xkeWardBox layer] setBorderWidth:1.5];
     [mask addSubview:xkeWardBox];
 
-    // 标题 + ★ 冗余关闭 2：右上角加大高对比「✕ 关闭」
+    // 标题 + 冗余关闭 2：右上角「✕ 关闭」
     xkeWardrobeTitle = [[UILabel alloc] initWithFrame:CGRectMake(10, 6, pw-120, 26)];
     [xkeWardrobeTitle setTextColor:[UIColor colorWithRed:0.95 green:0.78 blue:0.25 alpha:1]];
     [xkeWardrobeTitle setFont:[UIFont boldSystemFontOfSize:13]];
@@ -684,7 +826,7 @@ static UIView *xkeWardBox = nil;
     [xkeWardBox addSubview:close];
 
     // 类别切换
-    NSArray *caps = @[@"外装", @"通用", @"武器特效"];
+    NSArray *caps = @[@"外装", @"通用", @"武器"];
     SEL sels[3] = {@selector(cat0:), @selector(cat1:), @selector(cat2:)};
     for (int i = 0; i < 3; i++) {
         UIButton *cb = [UIButton buttonWithType:UIButtonTypeSystem];
@@ -705,29 +847,22 @@ static UIView *xkeWardBox = nil;
     [rs addTarget:self action:@selector(rescan:) forControlEvents:UIControlEventTouchUpInside];
     [xkeWardBox addSubview:rs];
 
-    // v19：4 个分段复制按钮（数据量大，分段粘贴不丢）
-    NSArray *caps2 = @[@"武器", @"特效", @"通用", @"外装"];
-    SEL sels2[4] = {@selector(seg0:), @selector(seg1:), @selector(seg2:), @selector(seg3:)};
-    for (int i = 0; i < 4; i++) {
-        UIButton *sb = [UIButton buttonWithType:UIButtonTypeSystem];
-        [sb setFrame:CGRectMake(8 + i*94, 70, 88, 26)];
-        [sb setTitle:caps2[i] forState:UIControlStateNormal];
-        [sb setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
-        [sb setBackgroundColor:[UIColor colorWithRed:0.85 green:0.45 blue:0.1 alpha:1]];
-        [[sb layer] setCornerRadius:6];
-        [[sb titleLabel] setFont:[UIFont boldSystemFontOfSize:11]];
-        [sb addTarget:self action:sels2[i] forControlEvents:UIControlEventTouchUpInside];
-        [xkeWardBox addSubview:sb];
-    }
+    UILabel *tip = [[UILabel alloc] initWithFrame:CGRectMake(10, 70, pw-20, 20)];
+    [tip setText:@"点组名折叠 · 右侧索引跳转 · 点行本地试穿"];
+    [tip setTextColor:[UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1]];
+    [tip setFont:[UIFont systemFontOfSize:10]];
+    [xkeWardBox addSubview:tip];
 
-    UITableView *tv = [[UITableView alloc] initWithFrame:CGRectMake(8, 102, pw-16, ph-148)
-                                                    style:UITableViewStylePlain];
+    UITableView *tv = [[UITableView alloc] initWithFrame:CGRectMake(8, 94, pw-16, ph-142)
+                                                     style:UITableViewStylePlain];
     [tv setBackgroundColor:[UIColor colorWithWhite:0.13 alpha:1]];
-    [tv setDataSource:self]; [tv setDelegate:self]; [tv setRowHeight:34];
+    [tv setDataSource:self]; [tv setDelegate:self]; [tv setRowHeight:36];
+    [tv setSectionIndexColor:[UIColor colorWithRed:0.95 green:0.78 blue:0.25 alpha:1]];
+    [tv setSectionIndexBackgroundColor:[UIColor colorWithWhite:0.1 alpha:0.7]];
     [xkeWardBox addSubview:tv];
     self.table = tv;
 
-    // ★ 冗余关闭 3：底部「返回游戏」整条
+    // 冗余关闭 3：底部「返回游戏」整条
     UIButton *back = [UIButton buttonWithType:UIButtonTypeSystem];
     [back setFrame:CGRectMake(8, ph-42, pw-16, 34)];
     [back setTitle:@"返回游戏（关闭面板）" forState:UIControlStateNormal];
@@ -742,7 +877,7 @@ static UIView *xkeWardBox = nil;
     xkeStatus.text = @"装扮面板已打开";
 }
 - (void)close:(id)s {
-    // ★ 只移除视图，不碰游戏装扮状态（否则会被误判成"试穿没生效"）
+    // 只移除视图，不碰游戏装扮状态
     [xkeWardrobePanel removeFromSuperview];
     xkeWardrobePanel = nil; xkeWardBox = nil;
     xkeWardrobeTitle = nil; self.table = nil;
@@ -753,22 +888,6 @@ static UIView *xkeWardBox = nil;
     CGPoint p = [g locationInView:xkeWardrobePanel];
     if (xkeWardBox && !XKEHitContains(p, [xkeWardBox frame])) [self close:nil];
 }
-- (void)copySeg:(int)i {
-    if (!xkeProbeSegs) {
-        @try { XKEProbeWardrobe2(); }
-        @catch (NSException *e) { XKELog(@"探测异常: %@", [e reason]); }
-    }
-    if (!xkeProbeSegs || i >= (int)xkeProbeSegs.count) { xkeStatus.text = @"探测失败"; return; }
-    NSString *r = xkeProbeSegs[i];
-    [UIPasteboard generalPasteboard].string = r;
-    XKELog(@"复制段%d %lu 字", i, (unsigned long)r.length);
-    xkeStatus.text = [NSString stringWithFormat:@"第%d段已复制(%lu字)→粘贴发我",
-                      i+1, (unsigned long)r.length];
-}
-- (void)seg0:(id)s { [self copySeg:0]; }
-- (void)seg1:(id)s { [self copySeg:1]; }
-- (void)seg2:(id)s { [self copySeg:2]; }
-- (void)seg3:(id)s { [self copySeg:3]; }
 - (void)cat0:(id)s { [self reloadCat:0]; }
 - (void)cat1:(id)s { [self reloadCat:1]; }
 - (void)cat2:(id)s { [self reloadCat:2]; }
@@ -777,18 +896,62 @@ static UIView *xkeWardBox = nil;
     @catch (NSException *e) { XKELog(@"重扫异常: %@", [e reason]); }
     [self reloadCat:self.cat];
 }
+- (void)toggleSection:(UIButton *)b {
+    NSInteger sec = b.tag;
+    NSNumber *k = @(sec);
+    if ([self.collapsed containsObject:k]) [self.collapsed removeObject:k];
+    else [self.collapsed addObject:k];
+    [self.table reloadSections:[NSIndexSet indexSetWithIndex:sec]
+              withRowAnimation:UITableViewRowAnimationAutomatic];
+}
+
+#pragma mark - UITableView 分组数据源
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tv {
+    return (NSInteger)self.groups.count;
+}
 - (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)sec {
-    return (NSInteger)self.items.count;
+    if ([self.collapsed containsObject:@(sec)]) return 0;
+    return (NSInteger)[self.rowsByGroup[sec] count];
+}
+- (CGFloat)tableView:(UITableView *)tv heightForHeaderInSection:(NSInteger)sec { return 26; }
+- (UIView *)tableView:(UITableView *)tv viewForHeaderInSection:(NSInteger)sec {
+    UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
+    [b setFrame:CGRectMake(0, 0, tv.bounds.size.width, 26)];
+    [b setTag:sec];
+    NSString *g = self.groups[sec];
+    NSUInteger n = [self.rowsByGroup[sec] count];
+    BOOL col = [self.collapsed containsObject:@(sec)];
+    [b setTitle:[NSString stringWithFormat:@"%@ %@ (%lu)", col ? @"▸" : @"▾", g, (unsigned long)n]
+       forState:UIControlStateNormal];
+    [b setTitleColor:[UIColor colorWithRed:0.95 green:0.78 blue:0.25 alpha:1] forState:UIControlStateNormal];
+    [b setBackgroundColor:[UIColor colorWithWhite:0.18 alpha:1]];
+    [[b titleLabel] setFont:[UIFont boldSystemFontOfSize:11]];
+    [b setContentHorizontalAlignment:UIControlContentHorizontalAlignmentLeft];
+    [b setTitleEdgeInsets:UIEdgeInsetsMake(0, 8, 0, 0)];
+    [b addTarget:self action:@selector(toggleSection:) forControlEvents:UIControlEventTouchUpInside];
+    return b;
+}
+// 右侧索引：侠客名首字（通用类直接 月/日/萝）
+- (NSArray *)sectionIndexTitlesForTableView:(UITableView *)tv {
+    if (self.cat == 1) return self.groups;
+    NSMutableArray *a = [NSMutableArray array];
+    for (NSString *g in self.groups) {
+        NSString *label = [g componentsSeparatedByString:@" "].lastObject ?: g;
+        [a addObject:label.length ? [label substringToIndex:1] : @"?"];
+    }
+    return a;
+}
+- (NSInteger)tableView:(UITableView *)tv sectionForSectionIndexTitle:(NSString *)title atIndex:(NSInteger)index {
+    return index < (NSInteger)self.groups.count ? index : 0;
 }
 - (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)ip {
     UITableViewCell *c = [tv dequeueReusableCellWithIdentifier:@"xkecell"];
     if (!c) c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"xkecell"];
-    NSDictionary *d = self.items[(NSUInteger)ip.row];
-    int fx = [d[@"fx"] intValue];
+    NSDictionary *d = self.rowsByGroup[ip.section][ip.row];
     c.textLabel.text = [NSString stringWithFormat:@"%d  %@", [d[@"id"] intValue], d[@"name"]];
     c.textLabel.textColor = [UIColor whiteColor];
     c.textLabel.font = [UIFont systemFontOfSize:12];
-    c.detailTextLabel.text = fx ? [NSString stringWithFormat:@"特效Fx=%d · 点此本地试穿", fx] : @"点此本地试穿";
+    c.detailTextLabel.text = d[@"sub"] ?: @"点此本地试穿";
     c.detailTextLabel.textColor = [UIColor colorWithRed:0.95 green:0.78 blue:0.25 alpha:1];
     c.detailTextLabel.font = [UIFont systemFontOfSize:9];
     c.backgroundColor = [UIColor colorWithWhite:0.13 alpha:1];
@@ -796,7 +959,7 @@ static UIView *xkeWardBox = nil;
 }
 - (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip {
     [tv deselectRowAtIndexPath:ip animated:YES];
-    NSDictionary *d = self.items[(NSUInteger)ip.row];
+    NSDictionary *d = self.rowsByGroup[ip.section][ip.row];
     int32_t iid = (int32_t)[d[@"id"] intValue];
     int cat = [d[@"cat"] intValue];
     @try { XKEApplyWardrobe(cat, iid); }
@@ -829,10 +992,7 @@ static void XKEAddHeroButton(int slot) {
     c.x = MAX(sz/2, MIN(c.x, ls.width-sz/2));
     c.y = MAX(sz/2, MIN(c.y, ls.height-sz/2));
     [b setCenter:c];
-    int64_t hid = XKEGetId(slot);
-    [b setTitle:hid ? [NSString stringWithFormat:@"%d:%lld", slot+1, (long long)hid] :
-                      [NSString stringWithFormat:@"侠客%d\n填ID", slot+1]
-       forState:UIControlStateNormal];
+    [b setTitle:XKEHeroTitle(slot) forState:UIControlStateNormal];
     [b setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
     [b setBackgroundColor:[UIColor colorWithRed:0.12 green:0.48 blue:0.85 alpha:0.92]];
     [[b layer] setCornerRadius:8];
@@ -875,24 +1035,19 @@ static void XKEBuildUI(void) {
     int n = XKEHeroCount();
     for (int i = 0; i < n; i++) XKEAddHeroButton(i);
 
-    // 「新建」按钮（长按动态添加）
-    xkeNewBtn = [UIButton buttonWithType:UIButtonTypeCustom];
-    [xkeNewBtn setFrame:CGRectMake(ls.width - 55 - n*52, 90 + n*56, 42, 42)];
-    [xkeNewBtn setTitle:@"＋新建" forState:UIControlStateNormal];
-    [xkeNewBtn setTitleColor:[UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1] forState:UIControlStateNormal];
-    [xkeNewBtn setBackgroundColor:[UIColor colorWithWhite:0.15 alpha:0.85]];
-    [[xkeNewBtn layer] setCornerRadius:8];
-    [[xkeNewBtn layer] setBorderColor:[UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1].CGColor];
-    [[xkeNewBtn layer] setBorderWidth:1];
-    [[xkeNewBtn titleLabel] setFont:[UIFont boldSystemFontOfSize:9]];
-    UILongPressGestureRecognizer *nlp = [[UILongPressGestureRecognizer alloc]
-                                         initWithTarget:xkeHelper action:@selector(onNewLong:)];
-    [nlp setMinimumPressDuration:0.7];
-    [xkeNewBtn addGestureRecognizer:nlp];
-    [xkePass addSubview:xkeNewBtn];
+    // 按文字宽度算按钮宽度，贴合文字一圈
+    UIFont *fSmall = [UIFont boldSystemFontOfSize:10];
+    UIFont *fMid   = [UIFont boldSystemFontOfSize:11];
+    CGFloat (^fitW)(NSString *, UIFont *, CGFloat) = ^CGFloat(NSString *t, UIFont *f, CGFloat pad) {
+        return [t sizeWithAttributes:@{NSFontAttributeName:f}].width + pad;
+    };
+    CGFloat lh = 26;
+    CGFloat lw = fitW(@"ID对照表", fSmall, 14);
+    CGFloat ww = fitW(@"装扮", fMid, 14);
+    CGFloat nw = fitW(@"+ 新建", fSmall, 12);
+    CGFloat gap = 8;
 
     // 「ID对照表」按钮（可拖动）+ 绿字挂到它下方联动
-    CGFloat lw = 120, lh = 28;
     CGPoint lc = CGPointMake(ls.width*0.50, ls.height*0.033);
     NSString *lps = [[NSUserDefaults standardUserDefaults] stringForKey:@"xke_list_pos"];
     if (lps) {
@@ -909,43 +1064,54 @@ static void XKEBuildUI(void) {
     [xkeListBtn setTitleColor:[UIColor colorWithRed:0.95 green:0.78 blue:0.25 alpha:1] forState:UIControlStateNormal];
     [xkeListBtn setBackgroundColor:[UIColor colorWithWhite:0.15 alpha:0.8]];
     [[xkeListBtn layer] setCornerRadius:6];
-    [[xkeListBtn titleLabel] setFont:[UIFont boldSystemFontOfSize:10]];
+    [[xkeListBtn titleLabel] setFont:fSmall];
     [xkeListBtn addTarget:xkeHelper action:@selector(listHeroes:) forControlEvents:UIControlEventTouchUpInside];
     [xkeListBtn addGestureRecognizer:[[UIPanGestureRecognizer alloc]
                                       initWithTarget:xkeListBtn action:@selector(onPan:)]];
-    // ★ 绿字作为按钮子视图，永远贴着按钮下方；禁用交互，不参与命中表
-    xkeHintLabel = [[UILabel alloc] initWithFrame:CGRectMake(-20, lh, lw+40, 18)];
+    // 绿字作为按钮子视图，永远贴着按钮下方；禁用交互，不参与命中表
+    xkeHintLabel = [[UILabel alloc] initWithFrame:CGRectMake(-14, lh, lw+28, 16)];
     [xkeHintLabel setText:@"长按填ID / 点按切换"];
     [xkeHintLabel setTextColor:[UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1]];
-    [xkeHintLabel setFont:[UIFont systemFontOfSize:9]];
+    [xkeHintLabel setFont:[UIFont systemFontOfSize:8]];
     [xkeHintLabel setTextAlignment:NSTextAlignmentCenter];
     [xkeHintLabel setUserInteractionEnabled:NO];
     [xkeListBtn addSubview:xkeHintLabel];
     [xkePass addSubview:xkeListBtn];
 
-    // 「装扮」按钮
+    // 「装扮」按钮（ID 对照表左边，贴文字）
     xkeWardBtn = [UIButton buttonWithType:UIButtonTypeCustom];
-    [xkeWardBtn setFrame:CGRectMake(lc.x - 90 - lw/2, lc.y - lh/2, 84, lh)];
+    [xkeWardBtn setFrame:CGRectMake(lc.x - lw/2 - gap - ww, lc.y - lh/2, ww, lh)];
     [xkeWardBtn setTitle:@"装扮" forState:UIControlStateNormal];
     [xkeWardBtn setTitleColor:[UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1] forState:UIControlStateNormal];
     [xkeWardBtn setBackgroundColor:[UIColor colorWithWhite:0.15 alpha:0.8]];
     [[xkeWardBtn layer] setCornerRadius:6];
-    [[xkeWardBtn titleLabel] setFont:[UIFont boldSystemFontOfSize:11]];
+    [[xkeWardBtn titleLabel] setFont:fMid];
     [xkeWardBtn addTarget:xkeWardrobeHelper action:@selector(open:) forControlEvents:UIControlEventTouchUpInside];
     [xkePass addSubview:xkeWardBtn];
 
-    // 状态提示（显示动态操作结果，不与绿字重复）
-    xkeStatus = [[UILabel alloc] initWithFrame:CGRectMake(10, ls.height*0.14, ls.width-20, 20)];
-    [xkeStatus setText:@""];
-    [xkeStatus setTextColor:[UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1]];
-    [xkeStatus setFont:[UIFont systemFontOfSize:9]];
-    [xkeStatus setTextAlignment:NSTextAlignmentCenter];
-    [xkeStatus setUserInteractionEnabled:NO];
-    [xkePass addSubview:xkeStatus];
+    // 「新建」按钮：★ 放到 ID 对照表右边，不可移动（长按动态添加）
+    xkeNewBtn = [UIButton buttonWithType:UIButtonTypeCustom];
+    [xkeNewBtn setFrame:CGRectMake(lc.x + lw/2 + gap, lc.y - lh/2, nw, lh)];
+    [xkeNewBtn setTitle:@"+ 新建" forState:UIControlStateNormal];
+    [xkeNewBtn setTitleColor:[UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1] forState:UIControlStateNormal];
+    [xkeNewBtn setBackgroundColor:[UIColor colorWithWhite:0.15 alpha:0.85]];
+    [[xkeNewBtn layer] setCornerRadius:6];
+    [[xkeNewBtn layer] setBorderColor:[UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1].CGColor];
+    [[xkeNewBtn layer] setBorderWidth:1];
+    [[xkeNewBtn titleLabel] setFont:fSmall];
+    UILongPressGestureRecognizer *nlp = [[UILongPressGestureRecognizer alloc]
+                                         initWithTarget:xkeHelper action:@selector(onNewLong:)];
+    [nlp setMinimumPressDuration:0.7];
+    [xkeNewBtn addGestureRecognizer:nlp];
+    [xkePass addSubview:xkeNewBtn];
+
+    // 状态提示对象保留（各处赋值安全），但★ 不再显示绿色状态字
+    xkeStatus = [[UILabel alloc] initWithFrame:CGRectMake(0,0,1,1)];
+    [xkeStatus setHidden:YES];
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v19 探测版 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
+    XKELog(@"v20 最终版 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -970,7 +1136,7 @@ static UIWindowScene *XKERealSceneLocal(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v19 探测版注入 ===");
+    XKELog(@"=== XKE v20 最终版注入 ===");
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         @try { XKEBuildUI(); }
