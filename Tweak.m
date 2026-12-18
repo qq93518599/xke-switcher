@@ -1,4 +1,4 @@
-﻿//
+//
 //  XKE v17 — 指尖江湖 iOS：侠客一键切换 + 本地装扮浏览器（单 dylib）
 //  ============================================================================
 //  基址 = _dyld_get_image_header(0)（__TEXT vmaddr 0x100000000 + ASLR slide）
@@ -309,7 +309,7 @@ static void XKERefreshPortrait(int32_t pid) {
       @"local ok=pcall(function() "
        "local reg=debug.getregistry() "
        "for k,o in pairs(reg) do "
-       "if type(o)=='table' and rawget(o,'nPortraitID') and rawget(o,'UserID') then "
+       "if type(o)=='table' and ((rawget(o,'nPortraitID') and rawget(o,'UserID')) or (o.nPortraitID~=nil and o.UserID~=nil)) then "
        "o.nPortraitID=%d "
        "if o.UpdatePortraitIcon then pcall(function() o:UpdatePortraitIcon(%d) end) end "
        "if o.UpdatePortraitAndFrameIcon then pcall(function() o:UpdatePortraitAndFrameIcon(%d, rawget(o,'nPortraitFrameID') or 0) end) end "
@@ -1019,21 +1019,12 @@ static NSDictionary *XKESuperNames(void) {
         [cb addTarget:self action:sels[i] forControlEvents:UIControlEventTouchUpInside];
         [xkeWardBox addSubview:cb];
     }
-    // ★ 临时只读探测按钮（战斗图用，用完即删）
-    UILabel *tip = [[UILabel alloc] initWithFrame:CGRectMake(10, 70, pw-100, 20)];
+    // ★ 探查功能已移除
+    UILabel *tip = [[UILabel alloc] initWithFrame:CGRectMake(10, 70, pw-20, 20)];
     [tip setText:@"点组名折叠 · 点击试穿，切场景会还原"];
     [tip setTextColor:[UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1]];
     [tip setFont:[UIFont systemFontOfSize:9]];
     [xkeWardBox addSubview:tip];
-    UIButton *lp = [UIButton buttonWithType:UIButtonTypeSystem];
-    [lp setFrame:CGRectMake(pw-86, 66, 78, 26)];
-    [lp setTitle:@"头像探测" forState:UIControlStateNormal];
-    [lp setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
-    [lp setBackgroundColor:[UIColor colorWithRed:0.6 green:0.25 blue:0.7 alpha:1]];
-    [[lp layer] setCornerRadius:6];
-    [[lp titleLabel] setFont:[UIFont boldSystemFontOfSize:10]];
-    [lp addTarget:self action:@selector(luaProbe:) forControlEvents:UIControlEventTouchUpInside];
-    [xkeWardBox addSubview:lp];
 
     UITableView *tv = [[UITableView alloc] initWithFrame:CGRectMake(8, 94, pw-16, ph-142)
                                                      style:UITableViewStylePlain];
@@ -1483,7 +1474,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v64 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
+    XKELog(@"v65 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -1547,7 +1538,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v64 注入 ===");
+    XKELog(@"=== XKE v65 注入 ===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
