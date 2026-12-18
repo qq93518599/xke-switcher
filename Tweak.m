@@ -795,55 +795,12 @@ static void XKEBuildEdit(int slot, BOOL isNew) {
 }
 
 #pragma mark - ===== 装扮面板 =====
-// ★ 右侧可拖动滑块：按 y 比例跳到对应 section（替代文字索引）
-@interface XKEIndexSlider : UIView
-@property (nonatomic, weak) UITableView *table;
-@property (nonatomic, assign) NSInteger sections;
-@property (nonatomic, strong) UIView *knob;
-- (void)onPan:(UIPanGestureRecognizer *)g;
-- (void)updateKnob:(CGFloat)f;
-@end
-@implementation XKEIndexSlider
-- (instancetype)initWithFrame:(CGRect)f {
-    if (self = [super initWithFrame:f]) {
-        [self setBackgroundColor:[UIColor colorWithWhite:0.25 alpha:0.85]];
-        [[self layer] setCornerRadius:5];
-        _knob = [[UIView alloc] initWithFrame:CGRectMake(1, 2, f.size.width-2, 20)];
-        [_knob setBackgroundColor:[UIColor colorWithRed:0.95 green:0.78 blue:0.25 alpha:1]];
-        [[_knob layer] setCornerRadius:4];
-        [self addSubview:_knob];
-        _sections = 1;
-    }
-    return self;
-}
-- (void)updateKnob:(CGFloat)f {
-    CGFloat kh = MAX(16, self.bounds.size.height / MAX(1, (CGFloat)self.sections));
-    CGFloat y = 2 + f * MAX(0, self.bounds.size.height - kh - 4);
-    [self.knob setFrame:CGRectMake(1, y, self.bounds.size.width-2, kh)];
-}
-- (void)onPan:(UIPanGestureRecognizer *)g {
-    if (!self.table || self.sections <= 0) return;
-    CGPoint p = [g locationInView:self];
-    CGFloat f = MAX(0, MIN(1, p.y / MAX(1, self.bounds.size.height)));
-    [self updateKnob:f];
-    NSInteger sec = (NSInteger)(f * (self.sections - 1) + 0.5);
-    sec = MAX(0, MIN(sec, self.sections - 1));
-    if ([self.table numberOfRowsInSection:sec] > 0) {
-        [self.table scrollToRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:sec]
-                           atScrollPosition:UITableViewScrollPositionTop animated:NO];
-    } else {
-        [self.table setContentOffset:CGPointMake(0, self.table.contentSize.height * f) animated:NO];
-    }
-}
-@end
-
 @interface XKEWardrobeHelper : NSObject <UITableViewDataSource, UITableViewDelegate>
 @property (nonatomic, strong) NSArray *groups;       // 组名（侠客 或 月/日/萝）
 @property (nonatomic, strong) NSArray *rowsByGroup;  // NSArray of NSArray
 @property (nonatomic, strong) NSMutableSet *collapsed;
 @property (nonatomic, assign) int cat;
 @property (nonatomic, strong) UITableView *table;
-@property (nonatomic, strong) XKEIndexSlider *slider;
 @property (nonatomic, strong) NSMutableSet *expandedClusters;   // 已展开的款名簇
 @property (nonatomic, strong) NSArray *displayRows;             // 每 section 当前显示的行
 - (void)open:(id)s;
@@ -964,15 +921,11 @@ static NSDictionary *XKESuperNames(void) {
     self.groups = keys;
     self.rowsByGroup = decorated;
     self.expandedClusters = [NSMutableSet set];
-    [self rebuildDisplayRows];
-    // ★ 默认全部收起
+    // ★ 默认全部收起（先初始化再生成 displayRows，保证同步）
     self.collapsed = [NSMutableSet set];
     for (NSUInteger i = 0; i < keys.count; i++) [self.collapsed addObject:@(i)];
+    [self rebuildDisplayRows];
     [self.table reloadData];
-    // ★ 成衣(3组)隐藏滑块，其余显示可拖动滑块
-    self.slider.hidden = (c == 1 || (NSInteger)keys.count < 4);
-    self.slider.sections = (NSInteger)keys.count;
-    [self.slider setNeedsDisplay];
     NSArray *names = @[@"外装", @"成衣", @"武器", @"超武"];
     xkeWardrobeTitle.text = [NSString stringWithFormat:@"装扮 · %@ (%lu组)",
                              names[c], (unsigned long)keys.count];
@@ -1046,17 +999,12 @@ static NSDictionary *XKESuperNames(void) {
                                                      style:UITableViewStylePlain];
     [tv setBackgroundColor:[UIColor colorWithWhite:0.13 alpha:1]];
     [tv setDataSource:self]; [tv setDelegate:self]; [tv setRowHeight:36];
+    // ★ 底部留白：保证任意组都能滚到页面顶部（手风琴锚定用）
+    [tv setContentInset:UIEdgeInsetsMake(0, 0, tv.bounds.size.height + 400, 0)];
     [tv setSectionIndexColor:[UIColor colorWithRed:0.95 green:0.78 blue:0.25 alpha:1]];
     [tv setSectionIndexBackgroundColor:[UIColor colorWithWhite:0.1 alpha:0.7]];
     [xkeWardBox addSubview:tv];
     self.table = tv;
-    // 右侧滑块
-    XKEIndexSlider *sl = [[XKEIndexSlider alloc] initWithFrame:CGRectMake(pw - 8 - 10, 94, 10, ph - 142)];
-    [sl setBackgroundColor:[UIColor clearColor]];
-    [sl setTable:tv];
-    [sl addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:sl action:@selector(onPan:)]];
-    [xkeWardBox addSubview:sl];
-    self.slider = sl;
 
     // 冗余关闭 3：底部「返回游戏」整条
     UIButton *back = [UIButton buttonWithType:UIButtonTypeSystem];
@@ -1076,7 +1024,7 @@ static NSDictionary *XKESuperNames(void) {
     // 只移除视图，不碰游戏装扮状态
     [xkeWardrobePanel removeFromSuperview];
     xkeWardrobePanel = nil; xkeWardBox = nil;
-    xkeWardrobeTitle = nil; self.table = nil; self.slider = nil;
+    xkeWardrobeTitle = nil; self.table = nil;
     gHit.overlayActive = NO;
     xkeStatus.text = @"装扮面板已关闭";
 }
@@ -1120,21 +1068,35 @@ static NSDictionary *XKESuperNames(void) {
 - (void)toggleSection:(UIButton *)b {
     NSInteger sec = b.tag;
     NSNumber *k = @(sec);
-    if ([self.collapsed containsObject:k]) [self.collapsed removeObject:k];
-    else [self.collapsed addObject:k];
-    [self rebuildDisplayRows];
-    [self.table reloadData];   // 不用 reloadSections 动画，避免 contentOffset 被重算到顶部
-    [self.table layoutIfNeeded];   // 确保 contentSize 已更新再算 maxY
-    // ★ 把点中的组锚定到页面顶部：展开时它出现在顶部，收起后仍停在顶部（不会弹回 1）
-    CGFloat headerY = 0;
-    for (NSInteger s = 0; s < sec; s++) {
-        headerY += 26;   // 每个 section header
-        if (![self.collapsed containsObject:@(s)])
-            headerY += [self.displayRows[s] count] * 36;
+    BOOL accordion = (self.cat == 0 || self.cat == 2);   // 只对外装/武器启用
+    if (accordion) {
+        // ★ 手风琴：点中的组展开，其它组一律收起
+        BOOL wasOpen = ![self.collapsed containsObject:k];
+        [self.collapsed removeAllObjects];
+        for (NSInteger i = 0; i < (NSInteger)self.groups.count; i++)
+            if (i != sec) [self.collapsed addObject:@(i)];
+        if (wasOpen) [self.collapsed addObject:k];   // 再点一次收起，仍定住该组
+    } else {
+        if ([self.collapsed containsObject:k]) [self.collapsed removeObject:k];
+        else [self.collapsed addObject:k];
     }
-    CGFloat maxY = MAX(0, self.table.contentSize.height - self.table.bounds.size.height);
-    CGFloat y = MAX(0, MIN(headerY, maxY));
-    [self.table setContentOffset:CGPointMake(0, y) animated:NO];
+    [self rebuildDisplayRows];
+    [self.table reloadData];
+    if (!accordion) return;
+    // ★ 把点中的组锚定到页面顶部；异步到下一个 runloop，避免被 reloadData 的布局覆盖
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [self.table layoutIfNeeded];
+        CGFloat headerY = 0;
+        for (NSInteger i = 0; i < sec; i++) {
+            headerY += 26;   // section header
+            if (![self.collapsed containsObject:@(i)])
+                headerY += [self.displayRows[i] count] * 36;
+        }
+        CGFloat maxY = MAX(0, self.table.contentSize.height + self.table.contentInset.bottom
+                              - self.table.bounds.size.height);
+        CGFloat y = MAX(0, MIN(headerY, maxY));
+        [self.table setContentOffset:CGPointMake(0, y) animated:NO];
+    });
 }
 // 依据 collapsed / expandedClusters 生成每个 section 当前显示的行
 - (void)rebuildDisplayRows {
@@ -1465,7 +1427,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v40 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
+    XKELog(@"v41 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -1529,7 +1491,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v40 注入 ===");
+    XKELog(@"=== XKE v41 注入 ===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
