@@ -1057,10 +1057,19 @@ static NSDictionary *XKESuperNames(void) {
       // 5. lbView 里 userdata 字段的名字（只读）
       @"local s={} for k,v in pairs(UIMainCityActionView.instance.lbView or {}) do if type(v)=='userdata' then s[#s+1]=tostring(k) end end return table.concat(s,',')",
       // 6. UIBasicSprite 类型信息（只读）
-      @"return 'UIBasicSprite='..tostring(UIBasicSprite)..'|UISprite='..tostring(UISprite)"
+      @"return 'UIBasicSprite='..tostring(UIBasicSprite)..'|UISprite='..tostring(UISprite)",
+      // 7. 所有 *View 全局里带 instance.view 的面板名（找 HUD 头像面板）
+      @"local s={} for k,v in pairs(_G) do if type(v)=='table' and v.instance and type(v.instance)=='table' and v.instance.view then s[#s+1]=tostring(k)..'='..tostring(v.instance.view) end end return table.concat(s,',')",
+      // 8. 所有全局 table 里含 lbView/sprite 的键
+      @"local s={} for k,v in pairs(_G) do if type(v)=='table' then for k2,v2 in pairs(v) do local t=tostring(k2) if string.find(t,'prite') or string.find(t,'ortraitIcon') or string.find(t,'eadIcon') then s[#s+1]=tostring(k)..'.'..t end end end end return table.concat(s,',')",
+      // 9. CSharpInterface 的 GetPanel 是否存在（只读）
+      @"return 'CSI='..tostring(com_tencent_pandora_CSharpInterface)..'|GetPanel='..tostring(com_tencent_pandora_CSharpInterface and com_tencent_pandora_CSharpInterface.GetPanel)",
+      // 10. UIMainCityTopRightBtnConfigTab 键名（可能含头像素材）
+      @"local s={} local n=0 for k,v in pairs(UIMainCityTopRightBtnConfigTab or {}) do if n<30 then s[#s+1]=tostring(k); n=n+1 end end return table.concat(s,',')"
     ];
     for (NSString *code in tests) {
         NSString *content = @"(nil)";
+        if (!code) continue;
         @try {
             void *r = XKERunLua(code);
             content = XKEReadStr(r) ?: @"(非字符串)";
@@ -1442,7 +1451,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v57 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
+    XKELog(@"v58 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -1506,7 +1515,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v57 注入 ===");
+    XKELog(@"=== XKE v58 注入 ===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
