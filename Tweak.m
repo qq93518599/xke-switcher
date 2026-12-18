@@ -1170,7 +1170,7 @@ static void XKERebuildHitTable(void) {
 }
 static void XKEAddHeroButton(int slot) {
     CGSize ls = [xkePass bounds].size;
-    CGFloat sz = 46;
+    CGFloat sz = 42;
     XKEHeroBtn *b = [XKEHeroBtn buttonWithType:UIButtonTypeCustom];
     [b setFrame:CGRectMake(0,0,sz,sz)]; [b setSlot:slot];
     CGPoint c = CGPointMake(ls.width - 55 - slot*52, 90 + slot*56);
