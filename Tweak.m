@@ -1,4 +1,4 @@
-//
+﻿//
 //  XKE v17 — 指尖江湖 iOS：侠客一键切换 + 本地装扮浏览器（单 dylib）
 //  ============================================================================
 //  基址 = _dyld_get_image_header(0)（__TEXT vmaddr 0x100000000 + ASLR slide）
@@ -34,8 +34,6 @@ static const uintptr_t RVA_GET_WEARED_EX      = 0x4251F48;
 static const uintptr_t RVA_GET_WEARED_GEN     = 0x4252024;
 static const uintptr_t RVA_RUN_LUA_STRING     = 0x3ED2DD4;   // AutoRunAction.RunLuaString(string)
 static const uintptr_t RVA_LUA_GET_INSTANCE   = 0x41B2F18;   // Lua.get_Instance()
-static const uintptr_t RVA_GET_PORTRAIT_BY_EX = 0x425F014;   // Lua2CSData.GetPortraitIDByExteriorID(int)
-static const uintptr_t RVA_GET_PORTRAIT_VO    = 0x425EC70;   // Lua2CSData.GetPortraitVo(int)
 
 #pragma mark - ===== 内存布局偏移（il2cpp.h 实测）=====
 #define DIC_FIELD_OFFSET    0x18
@@ -295,29 +293,6 @@ static void *XKERunLua(NSString *code) {
     void *str = XKEMakeIl2CppString(klass, code);
     XKEFnRunLua f = (XKEFnRunLua)(XKEBase() + RVA_RUN_LUA_STRING);
     return f(str, NULL);   // 静态方法隐藏 MethodInfo*
-}
-// ★ 直接调 C# 静态：外装ID -> 头像ID -> Vo
-typedef int32_t (*XKEFnPortraitByEx)(int32_t, const void *);
-typedef void    *(*XKEFnPortraitVo)(int32_t, const void *);
-static int32_t XKEPortraitIDByExterior(int32_t ex) {
-    XKEFnPortraitByEx f = (XKEFnPortraitByEx)(XKEBase() + RVA_GET_PORTRAIT_BY_EX);
-    return f(ex, NULL);   // 静态方法隐藏 MethodInfo*
-}
-static void *XKEPortraitVo(int32_t pid) {
-    XKEFnPortraitVo f = (XKEFnPortraitVo)(XKEBase() + RVA_GET_PORTRAIT_VO);
-    return f(pid, NULL);
-}
-// 打印 Vo 前若干字段（猜偏移，用于找图标资源名）
-static NSString *XKEVoDump(void *vo) {
-    if (!XKEValidPtr(vo)) return @"(null)";
-    NSMutableString *m = [NSMutableString string];
-    for (int off = 0x10; off <= 0x80; off += 8) {
-        void *p = *(void **)((uint8_t *)vo + off);
-        NSString *str = XKEReadStr(p);
-        int32_t iv = *(int32_t *)((uint8_t *)vo + off);
-        [m appendFormat:@"+%02X=%d/%@ ", off, iv, str ?: @"-"];
-    }
-    return m;
 }
 static NSString *XKEDescObj(void *o) {
     if (!o) return @"(null)";
@@ -1013,21 +988,12 @@ static NSDictionary *XKESuperNames(void) {
         [cb addTarget:self action:sels[i] forControlEvents:UIControlEventTouchUpInside];
         [xkeWardBox addSubview:cb];
     }
-    // ★ 临时探测按钮（用完即删）
-    UILabel *tip = [[UILabel alloc] initWithFrame:CGRectMake(10, 70, pw-100, 20)];
+    // ★ 探查功能（重扫 / 超武表）已从完整版移除
+    UILabel *tip = [[UILabel alloc] initWithFrame:CGRectMake(10, 70, pw-20, 20)];
     [tip setText:@"点组名折叠 · 点击试穿，切场景会还原"];
     [tip setTextColor:[UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1]];
     [tip setFont:[UIFont systemFontOfSize:9]];
     [xkeWardBox addSubview:tip];
-    UIButton *lp = [UIButton buttonWithType:UIButtonTypeSystem];
-    [lp setFrame:CGRectMake(pw-86, 66, 78, 26)];
-    [lp setTitle:@"头像探测" forState:UIControlStateNormal];
-    [lp setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
-    [lp setBackgroundColor:[UIColor colorWithRed:0.6 green:0.25 blue:0.7 alpha:1]];
-    [[lp layer] setCornerRadius:6];
-    [[lp titleLabel] setFont:[UIFont boldSystemFontOfSize:10]];
-    [lp addTarget:self action:@selector(luaProbe:) forControlEvents:UIControlEventTouchUpInside];
-    [xkeWardBox addSubview:lp];
 
     UITableView *tv = [[UITableView alloc] initWithFrame:CGRectMake(8, 94, pw-16, ph-142)
                                                      style:UITableViewStylePlain];
@@ -1068,20 +1034,15 @@ static NSDictionary *XKESuperNames(void) {
 }
 - (void)luaProbe:(id)s {
     NSMutableString *out = [NSMutableString string];
-    [out appendFormat:@"=== 头像联动探测 v44 ===\nbase=0x%lx\n", (unsigned long)XKEBase()];
+    [out appendFormat:@"=== 超武表字段 v28 ===\nbase=0x%lx\n", (unsigned long)XKEBase()];
     NSArray *tests = @[
-      // 1. 确认事件与 PushEvent 可用
-      @"return 'OnExteriorChanged='..tostring(UIEventType and UIEventType.OnExteriorChanged)..'|PushEvent='..tostring(UIHelper and UIHelper.PushEvent)",
-      // 2. 找 UIBaseUserPortrait 实例（看能否拿到当前 HUD 头像对象）
-      @"local s={} for k,v in pairs(_G) do if tostring(v)=='UIBaseUserPortrait' then s[#s+1]=tostring(k) end end return table.concat(s,',')",
-      // 3. PushEvent 定义/来源（反查可调用的本地刷新）
-      @"return tostring(UIHelper and UIHelper.PushEvent)",
-      // 4. 试推事件：外装ID=1，看是否报错
-      @"local ok,v=pcall(function() UIHelper.PushEvent(UIEventType.OnExteriorChanged,1) return 'pushed' end) return tostring(ok)..'|'..tostring(v)",
-      // 5. 带 3 参数版本
-      @"local ok,v=pcall(function() UIHelper.PushEvent(UIEventType.OnExteriorChanged,1,0,0) return 'pushed3' end) return tostring(ok)..'|'..tostring(v)",
-      // 6. 相关事件全列
-      @"return '387='..tostring(UIEventType.OnExteriorChanged)..' 388='..tostring(UIEventType.OnGeneralExteriorChanged)..' 389='..tostring(UIEventType.OnWeaponExteriorChanged)..' 382='..tostring(UIEventType.ExteriorWearResult)"
+      // 单条超武配置字段（核对 100xxx 外观 / 200xxx 特效的对应）
+      @"local s={} for k,v in pairs(UISuperWeaponTab[200010] or {}) do s[#s+1]=tostring(k)..'='..tostring(v) end return table.concat(s,',')",
+      @"local s={} for k,v in pairs(UISuperWeaponTab[100010] or {}) do s[#s+1]=tostring(k)..'='..tostring(v) end return table.concat(s,',')",
+      @"local s={} for k,v in pairs(UISuperWeaponShopType or {}) do s[#s+1]=tostring(k)..'='..tostring(v) end return table.concat(s,',')",
+      // 商城/外观信息表
+      @"local s={} for k,v in pairs(UISuperWeaponData.tbSuperWeaponInfo or {}) do s[#s+1]=tostring(k) end return table.concat(s,',')",
+      @"local s={} for k,v in pairs(UISuperWeaponData.tbSuperExteriorInfo or {}) do s[#s+1]=tostring(k) end return table.concat(s,',')"
     ];
     for (NSString *code in tests) {
         void *r = NULL;
@@ -1090,107 +1051,10 @@ static NSDictionary *XKESuperNames(void) {
         NSString *content = XKEReadStr(r);
         [out appendFormat:@"%@\n   -> 值: %@\n\n", code, content ?: @"(非字符串)"];
     }
-    // ★ 找 HUD 头像 UI 对象 / 本地刷新入口
-    NSString *luaExtras[] = {
-      // 1. 常见全局里的头像面板对象
-      @"local s={} for k,v in pairs(_G) do local t=tostring(k) if string.find(t,'Portrait') or string.find(t,'HeadIcon') or string.find(t,'UserInfo') or string.find(t,'MainUI') then s[#s+1]=t..'='..type(v) end end return table.concat(s,',')",
-      // 2. UIBaseUserPortrait 的方法（含 UpdatePortraitIcon）签名探测
-      @"return tostring(UIBaseUserPortrait and UIBaseUserPortrait.UpdatePortraitIcon)..'|'..tostring(UIBaseUserPortrait and UIBaseUserPortrait.UpdatePortraitAndFrameIcon)",
-      // 3. LocalUserInfo / AccountModule 全局
-      @"return tostring(LocalUserInfo)..'|'..tostring(AccountModule)..'|'..tostring(UIManager)",
-      // 4. 试推 SwitchPortrait(501) 事件，看有无报错
-      @"local ok,v=pcall(function() UIHelper.PushEvent(UIEventType.SwitchPortrait,4) return 'ok' end) return tostring(ok)..'|'..tostring(v)",
-      // 5. 试推 ExteriorWearResult(382)
-      @"local ok,v=pcall(function() UIHelper.PushEvent(UIEventType.ExteriorWearResult,1) return 'ok' end) return tostring(ok)..'|'..tostring(v)",
-      // 6. 找 UIManager 的当前面板列表（可能含 HUD）
-      @"local ok,v=pcall(function() return tostring(UIManager.GetPanel('UIMain')) end) return tostring(ok)..'|'..tostring(v)",
-      // 7-9. 直接调 UIBaseUserPortrait 的刷新函数（各种参数形式）
-      @"local ok,v=pcall(function() UIBaseUserPortrait:UpdatePortraitIcon(4) return 'ok' end) return 'colon1='..tostring(ok)..'|'..tostring(v)",
-      @"local ok,v=pcall(function() UIBaseUserPortrait.UpdatePortraitIcon(4) return 'ok' end) return 'dot1='..tostring(ok)..'|'..tostring(v)",
-      @"local ok,v=pcall(function() UIBaseUserPortrait:UpdatePortraitAndFrameIcon(4,0) return 'ok' end) return 'both='..tostring(ok)..'|'..tostring(v)",
-      // 10. UIBaseUserPortrait 类表的所有键（找实例/单例/字段）
-      @"local s={} for k,v in pairs(UIBaseUserPortrait or {}) do s[#s+1]=tostring(k)..'='..type(v) end return table.concat(s,',')",
-      // 11. 冒号调用后读类表上的头像相关字段是否被写入
-      @"pcall(function() UIBaseUserPortrait:UpdatePortraitIcon(4) end) local s={} for k,v in pairs(UIBaseUserPortrait or {}) do if string.find(tostring(k),'Portrait') or string.find(tostring(k),'Icon') then s[#s+1]=tostring(k)..'='..tostring(v) end end return table.concat(s,',')",
-      // 12. 找所有 table 类型全局里带 UpdatePortraitIcon 的（即真实实例）
-      @"local s={} for k,v in pairs(_G) do if type(v)=='table' and rawget(v,'UpdatePortraitIcon') then s[#s+1]=tostring(k) end end return table.concat(s,',')",
-      // 13. _G 里所有 table 全局中含 portraitSprite/iconSprite 之类字段的
-      @"local s={} for k,v in pairs(_G) do if type(v)=='table' then for k2,v2 in pairs(v) do local t=tostring(k2) if string.find(t,'prite') or string.find(t,'eadIcon') or string.find(t,'ortraitIcon') then s[#s+1]=tostring(k)..'.'..t end end end end return table.concat(s,',')",
-      // 14. 关键函数存在性 + UICommon 全部方法
-      @"local s={} for k,v in pairs(UICommon or {}) do s[#s+1]=tostring(k) end return 'UICommon:'..table.concat(s,',')",
-      // 15. UILoadHelper 里头像相关方法
-      @"local s={} for k,v in pairs(UILoadHelper or {}) do local t=tostring(k) if string.find(t,'Head') or string.find(t,'Exterior') or string.find(t,'Icon') then s[#s+1]=t end end return 'UILoadHelper:'..table.concat(s,',')",
-      // 16. 直接调 UICommon.UpdateHeadIcon 试（各种参数）
-      @"local ok,v=pcall(function() UICommon.UpdateHeadIcon(4) return 'ok' end) return 'UICommon1='..tostring(ok)..'|'..tostring(v)",
-      @"local ok,v=pcall(function() UICommon:UpdateHeadIcon(4) return 'ok' end) return 'UICommonC='..tostring(ok)..'|'..tostring(v)",
-      // 17. 直接调 UILoadHelper.LoadExteroirHeadIcon 试
-      @"local ok,v=pcall(function() return tostring(UILoadHelper.LoadExteroirHeadIcon(4)) end) return 'LoadEx='..tostring(ok)..'|'..tostring(v)",
-      // 18. 设 UIBaseUserPortrait.nPortraitID 再调刷新
-      @"local ok,v=pcall(function() UIBaseUserPortrait.nPortraitID=4; UIBaseUserPortrait:UpdatePortraitIcon() return 'ok' end) return 'setn+'..tostring(ok)..'|'..tostring(v)",
-      // 19. OnInitHeadIcon 试
-      @"local ok,v=pcall(function() UIBaseUserPortrait:OnInitHeadIcon(4) return 'ok' end) return 'OnInit='..tostring(ok)..'|'..tostring(v)",
-      // 20. UIPanel 全局 / list（NGUI 面板列表）
-      @"return 'UIPanel='..tostring(UIPanel)..'|list='..tostring(UIPanel and UIPanel.list)",
-      // 21. 枚举 UIPanel.list 里每个面板名字
-      @"local s={} if UIPanel and UIPanel.list then for i=1,#UIPanel.list do s[#s+1]=tostring(UIPanel.list[i].name) end end return table.concat(s,',')",
-      // 22. UIHelper.SetBtnSpriteByID 试
-      @"local ok,v=pcall(function() return tostring(UIHelper.SetBtnSpriteByID) end) return 'SetBtnSpriteByID='..tostring(ok)..'|'..tostring(v)",
-      // 23. UILoadHelper:GetLoadCardExteriorPortrait 试
-      @"local ok,v=pcall(function() return tostring(UILoadHelper:GetLoadCardExteriorPortrait(4)) end) return 'GetLoadCardExteriorPortrait='..tostring(ok)..'|'..tostring(v)",
-      // 24. 找 _G 里所有 userdata/table 全局含 name 且像 UI 对象的
-      @"local s={} for k,v in pairs(_G) do if type(v)=='userdata' then s[#s+1]=tostring(k) end end return 'userdata:'..table.concat(s,',')",
-      // 25. UIRoot / UICamera 等 NGUI 根
-      @"return 'UIRoot='..tostring(UIRoot)..'|UICamera='..tostring(UICamera)..'|NGUITools='..tostring(NGUITools)",
-      // 26. g_MainPlayer 结构
-      @"local ok,v=pcall(function() return tostring(g_MainPlayer)..'|'..tostring(g_MainPlayer.GetType and g_MainPlayer:GetType()) end) return 'g_MainPlayer='..tostring(ok)..'|'..tostring(v)",
-      // 27. Lua2CS.LoadImg 签名/存在
-      @"return 'LoadImg='..tostring(Lua2CS and Lua2CS.LoadImg)",
-      // 28. 找所有 table 全局中含 UIBasicSprite 类型字段（头像控件常挂在面板表里）
-      @"local s={} for k,v in pairs(_G) do if type(v)=='table' then for k2,v2 in pairs(v) do if type(v2)=='userdata' and string.find(tostring(k2),'ortrait') or (type(v2)=='userdata' and string.find(tostring(k2),'ead')) then s[#s+1]=tostring(k)..'.'..tostring(k2) end end end end return table.concat(s,',')",
-      // 29. 常见 HUD 面板全局名
-      @"local s={} for k,v in pairs(_G) do local t=tostring(k) if string.find(t,'MainPanel') or string.find(t,'HeadPanel') or string.find(t,'UserInfo') or string.find(t,'UIMain') or string.find(t,'HUD') then s[#s+1]=t..'='..type(v) end end return table.concat(s,',')",
-      // 30. 试调 Lua2CS.LoadImg 传 nil 看参数报错（确认签名）
-      @"local ok,v=pcall(function() Lua2CS.LoadImg(nil,4,0,false,false) return 'ok' end) return 'LoadImgNil='..tostring(ok)..'|'..tostring(v)",
-      // 31. UIMainCityActionView 全部键+类型（HUD 视图，找 sprite 字段）
-      @"local s={} for k,v in pairs(UIMainCityActionView or {}) do s[#s+1]=tostring(k)..'='..type(v) end return 'ActionView:'..table.concat(s,',')",
-      // 32. UIMainCityActionView 里 userdata 字段详情
-      @"local s={} for k,v in pairs(UIMainCityActionView or {}) do if type(v)=='userdata' then s[#s+1]=tostring(k)..'='..tostring(v) end end return 'AV_ud:'..table.concat(s,',')",
-      // 33. UIBaseUserPortrait 的 metatable / __index
-      @"local mt=getmetatable(UIBaseUserPortrait) return 'mt='..tostring(mt)..'|idx='..tostring(mt and mt.__index)",
-      // 34. 扫所有 table 全局里所有 userdata 字段（不限名字）
-      @"local s={} for k,v in pairs(_G) do if type(v)=='table' then for k2,v2 in pairs(v) do if type(v2)=='userdata' then s[#s+1]=tostring(k)..'.'..tostring(k2) end end end end return 'ud:'..table.concat(s,',')",
-      // 35. g_MainPlayer 上头像相关方法
-      @"local s={} local ok=pcall(function() for k,v in pairs(g_MainPlayer) do local t=tostring(k) if string.find(t,'ortrait') or string.find(t,'Head') or string.find(t,'Icon') then s[#s+1]=t end end end) return 'gp='..tostring(ok)..'|'..table.concat(s,',')",
-      // 36. UIMainCityActionView.instance 全部字段
-      @"local s={} for k,v in pairs(UIMainCityActionView.instance or {}) do s[#s+1]=tostring(k)..'='..type(v) end return 'AVInstance:'..table.concat(s,',')",
-      // 37. 自动扫描：两层嵌套找带 sprite 特征的对象并试 LoadImg
-      @"local tried=0 local good={} local seen={} local function scan(t,path,depth) if depth>2 or type(t)~='table' or seen[t] then return end seen[t]=true for k,v in pairs(t) do local p=path..'.'..tostring(k) local kt=tostring(k) if type(v)=='userdata' then local ok,e=pcall(function() Lua2CS.LoadImg(v,4,0,false,false) end) tried=tried+1 if ok then good[#good+1]=p end elseif type(v)=='table' and (string.find(kt,'prite') or string.find(kt,'ead') or string.find(kt,'ortrait') or string.find(kt,'con')) then scan(v,p,depth+1) end end end for k,v in pairs(_G) do if type(v)=='table' then scan(v,tostring(k),0) end end return 'tried='..tried..'|good='..table.concat(good,',')",
-      // 38. UICommon:UpdateHeadIcon 多参数形式（可能第一个是控件）
-      @"local ok,v=pcall(function() UICommon:UpdateHeadIcon(4,0,0) return 'ok' end) return 'UpdateHeadIcon3='..tostring(ok)..'|'..tostring(v)",
-      // 39. UIBaseUserPortrait:OnExteriorChanged 直接用
-      @"local ok,v=pcall(function() UIBaseUserPortrait:OnExteriorChanged(1) return 'ok' end) return 'OnExChg='..tostring(ok)..'|'..tostring(v)",
-      // 40. lbView 全部字段（★ 控件绑定表，最可能藏头像 sprite）
-      @"local s={} for k,v in pairs(UIMainCityActionView.instance.lbView or {}) do s[#s+1]=tostring(k)..'='..type(v)..'/'..tostring(v) end return 'lbView:'..table.concat(s,',')",
-      // 41. lbView 里 userdata 字段逐个试 LoadImg(4)
-      @"local s={} for k,v in pairs(UIMainCityActionView.instance.lbView or {}) do if type(v)=='userdata' then local ok,e=pcall(function() Lua2CS.LoadImg(v,4,0,false,false) end) s[#s+1]=tostring(k)..'='..tostring(ok) end end return 'lbTry:'..table.concat(s,',')",
-      // 42. 从 lbView 里找名字含 Portrait/Head/Icon 的键并试改
-      @"local s={} for k,v in pairs(UIMainCityActionView.instance.lbView or {}) do local t=tostring(k) if string.find(t,'ortrait') or string.find(t,'ead') or string.find(t,'con') then local ok,e=pcall(function() Lua2CS.LoadImg(v,4,0,false,false) end) s[#s+1]=t..'='..tostring(ok)..'/'..tostring(e) end end return 'lbHead:'..table.concat(s,',')",
-      // 43. instance.view 直接试 LoadImg
-      @"local ok,v=pcall(function() Lua2CS.LoadImg(UIMainCityActionView.instance.view,4,0,false,false) return 'ok' end) return 'viewLoadImg='..tostring(ok)..'|'..tostring(v)",
-      // 44. FindChild 找头像
-      @"local ok,v=pcall(function() return tostring(UIMainCityActionView.instance.view:FindChild('HeadIcon')) end) return 'FindChild='..tostring(ok)..'|'..tostring(v)"
-    };
-    [out appendString:@"\n=== HUD 头像对象 / 本地刷新 ===\n"];
-    for (int i = 0; i < 44; i++) {
-        void *r = NULL;
-        @try { r = XKERunLua(luaExtras[i]); }
-        @catch (NSException *e) { [out appendFormat:@"异常 %@\n", [e reason]]; continue; }
-        [out appendFormat:@"%@\n   -> 值: %@\n\n", luaExtras[i], XKEReadStr(r) ?: @"(非字符串)"];
-    }
-    [out appendString:@"★ 第4/5段推了 SwitchPortrait/ExteriorWearResult，请看左上角头像是否变化。"];
+    [out appendString:@"★ 看 200010/100010 的字段，确认超武外观 ID 是否就是 100xxx。"];
     [UIPasteboard generalPasteboard].string = out;
     XKELog(@"%@", out);
-    xkeStatus.text = @"头像探测结果已复制→粘贴发我";
+    xkeStatus.text = @"超武表字段已复制→粘贴发我";
 }
 - (void)cat0:(id)s { [self reloadCat:0]; }
 - (void)cat1:(id)s { [self reloadCat:1]; }
@@ -1364,19 +1228,6 @@ static NSDictionary *XKESuperNames(void) {
         @try { XKEApplyWardrobe(cat, iid); }
         @catch (NSException *e) { XKELog(@"试穿异常: %@", [e reason]); }
         xkeStatus.text = [NSString stringWithFormat:@"已本地试穿 %d（别人看不到）", iid];
-        // ★ 外装：查官方映射拿头像ID，让 HUD 头像本地跟着变
-        if (cat == 0) {
-            int32_t pid = 0;
-            @try { pid = XKEPortraitIDByExterior(iid); }
-            @catch (NSException *e) { XKELog(@"头像映射异常: %@", [e reason]); }
-            if (pid > 0) {
-                NSString *lua = [NSString stringWithFormat:
-                  @"local ok,v=pcall(function() if UIBaseUserPortrait and UIBaseUserPortrait.UpdatePortraitIcon then "
-                   "UIBaseUserPortrait:UpdatePortraitIcon(%d); UIBaseUserPortrait:UpdatePortraitAndFrameIcon(%d,0); return 'called' end return 'nofn' end) return tostring(ok)..'|'..tostring(v)", pid, pid];
-                @try { XKERunLua(lua); } @catch (NSException *e) { XKELog(@"头像刷新异常: %@", [e reason]); }
-                XKELog(@"外装%d -> 头像%d 已尝试刷新", iid, pid);
-            }
-        }
     }
 }
 @end
@@ -1575,7 +1426,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v56 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
+    XKELog(@"v43 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -1639,7 +1490,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v56 注入 ===");
+    XKELog(@"=== XKE v43 注入 ===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
