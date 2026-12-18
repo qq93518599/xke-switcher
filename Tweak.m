@@ -1115,10 +1115,23 @@ static NSDictionary *XKESuperNames(void) {
       // 12. 找所有 table 类型全局里带 UpdatePortraitIcon 的（即真实实例）
       @"local s={} for k,v in pairs(_G) do if type(v)=='table' and rawget(v,'UpdatePortraitIcon') then s[#s+1]=tostring(k) end end return table.concat(s,',')",
       // 13. _G 里所有 table 全局中含 portraitSprite/iconSprite 之类字段的
-      @"local s={} for k,v in pairs(_G) do if type(v)=='table' then for k2,v2 in pairs(v) do local t=tostring(k2) if string.find(t,'prite') or string.find(t,'eadIcon') or string.find(t,'ortraitIcon') then s[#s+1]=tostring(k)..'.'..t end end end end return table.concat(s,',')"
+      @"local s={} for k,v in pairs(_G) do if type(v)=='table' then for k2,v2 in pairs(v) do local t=tostring(k2) if string.find(t,'prite') or string.find(t,'eadIcon') or string.find(t,'ortraitIcon') then s[#s+1]=tostring(k)..'.'..t end end end end return table.concat(s,',')",
+      // 14. 关键函数存在性 + UICommon 全部方法
+      @"local s={} for k,v in pairs(UICommon or {}) do s[#s+1]=tostring(k) end return 'UICommon:'..table.concat(s,',')",
+      // 15. UILoadHelper 里头像相关方法
+      @"local s={} for k,v in pairs(UILoadHelper or {}) do local t=tostring(k) if string.find(t,'Head') or string.find(t,'Exterior') or string.find(t,'Icon') then s[#s+1]=t end end return 'UILoadHelper:'..table.concat(s,',')",
+      // 16. 直接调 UICommon.UpdateHeadIcon 试（各种参数）
+      @"local ok,v=pcall(function() UICommon.UpdateHeadIcon(4) return 'ok' end) return 'UICommon1='..tostring(ok)..'|'..tostring(v)",
+      @"local ok,v=pcall(function() UICommon:UpdateHeadIcon(4) return 'ok' end) return 'UICommonC='..tostring(ok)..'|'..tostring(v)",
+      // 17. 直接调 UILoadHelper.LoadExteroirHeadIcon 试
+      @"local ok,v=pcall(function() return tostring(UILoadHelper.LoadExteroirHeadIcon(4)) end) return 'LoadEx='..tostring(ok)..'|'..tostring(v)",
+      // 18. 设 UIBaseUserPortrait.nPortraitID 再调刷新
+      @"local ok,v=pcall(function() UIBaseUserPortrait.nPortraitID=4; UIBaseUserPortrait:UpdatePortraitIcon() return 'ok' end) return 'setn+'..tostring(ok)..'|'..tostring(v)",
+      // 19. OnInitHeadIcon 试
+      @"local ok,v=pcall(function() UIBaseUserPortrait:OnInitHeadIcon(4) return 'ok' end) return 'OnInit='..tostring(ok)..'|'..tostring(v)"
     };
     [out appendString:@"\n=== HUD 头像对象 / 本地刷新 ===\n"];
-    for (int i = 0; i < 13; i++) {
+    for (int i = 0; i < 19; i++) {
         void *r = NULL;
         @try { r = XKERunLua(luaExtras[i]); }
         @catch (NSException *e) { [out appendFormat:@"异常 %@\n", [e reason]]; continue; }
@@ -1512,7 +1525,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v50 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
+    XKELog(@"v51 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -1576,7 +1589,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v50 注入 ===");
+    XKELog(@"=== XKE v51 注入 ===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
