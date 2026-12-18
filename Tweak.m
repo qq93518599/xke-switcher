@@ -379,7 +379,8 @@ static NSString *XKEGeneralName(NSString *py) {
       @"YeSa":@"踏宵客", @"FeiTian":@"煌天", @"TuNian":@"桂宫染",
       @"QiXi":@"绝雅", @"WuDu":@"湘忆", @"HongYiJiao":@"满堂星",
       @"XianDai":@"蟠卧", @"XinNian":@"啸人间", @"XiYangYang":@"春寒",
-      @"HuiTaiLang":@"狼烟", @"YanZi":@"衔竹"};
+      @"HuiTaiLang":@"狼烟", @"YanZi":@"衔竹",
+      @"QingLong":@"苍溟", @"TanLing":@"非烟"};
     NSString *n = m[py];
     return n ?: py;
 }
@@ -765,12 +766,47 @@ static void XKEBuildEdit(int slot, BOOL isNew) {
 }
 
 #pragma mark - ===== 装扮面板 =====
+// ★ 右侧可拖动滑块：按 y 比例跳到对应 section（替代文字索引）
+@interface XKEIndexSlider : UIView
+@property (nonatomic, weak) UITableView *table;
+@property (nonatomic, assign) NSInteger sections;
+- (void)onPan:(UIPanGestureRecognizer *)g;
+@end
+@implementation XKEIndexSlider
+- (void)onPan:(UIPanGestureRecognizer *)g {
+    if (!self.table || self.sections <= 0) return;
+    CGPoint p = [g locationInView:self];
+    CGFloat f = MAX(0, MIN(1, p.y / MAX(1, self.bounds.size.height)));
+    NSInteger sec = (NSInteger)(f * (self.sections - 1) + 0.5);
+    sec = MAX(0, MIN(sec, self.sections - 1));
+    if ([self.table numberOfRowsInSection:sec] > 0) {
+        [self.table scrollToRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:sec]
+                           atScrollPosition:UITableViewScrollPositionTop animated:NO];
+    } else {
+        [self.table setContentOffset:CGPointMake(0, self.table.contentSize.height * f) animated:NO];
+    }
+    [self setNeedsDisplay];
+}
+- (void)drawRect:(CGRect)rect {
+    CGContextRef c = UIGraphicsGetCurrentContext();
+    CGContextSetFillColorWithColor(c, [UIColor colorWithWhite:0.25 alpha:0.85].CGColor);
+    UIBezierPath *bg = [UIBezierPath bezierPathWithRoundedRect:self.bounds cornerRadius:5];
+    [bg fill];
+    // 指示块
+    CGFloat kh = MAX(16, self.bounds.size.height / MAX(1, self.sections));
+    CGRect knob = CGRectMake(1, 2, self.bounds.size.width - 2, kh);
+    CGContextSetFillColorWithColor(c, [UIColor colorWithRed:0.95 green:0.78 blue:0.25 alpha:1].CGColor);
+    [[UIBezierPath bezierPathWithRoundedRect:knob cornerRadius:4] fill];
+}
+@end
+
 @interface XKEWardrobeHelper : NSObject <UITableViewDataSource, UITableViewDelegate>
 @property (nonatomic, strong) NSArray *groups;       // 组名（侠客 或 月/日/萝）
 @property (nonatomic, strong) NSArray *rowsByGroup;  // NSArray of NSArray
 @property (nonatomic, strong) NSMutableSet *collapsed;
 @property (nonatomic, assign) int cat;
 @property (nonatomic, strong) UITableView *table;
+@property (nonatomic, strong) XKEIndexSlider *slider;
 - (void)open:(id)s;
 - (void)close:(id)s;
 - (void)cat0:(id)s;
@@ -786,10 +822,32 @@ static UIView *xkeWardBox = nil;
 
 @implementation XKEWardrobeHelper
 // 按 group 分组：外装/武器按侠客ID顺序，通用按 月/日/萝 固定顺序；组内按 sort(款式序号)
+- (NSArray *)superWeaponItems {
+    NSString *lua = @"local s={} for k,v in pairs(UISuperWeaponTab or {}) do s[#s+1]=tostring(k) end return table.concat(s,',')";
+    void *r = NULL;
+    @try { r = XKERunLua(lua); } @catch (NSException *e) { XKELog(@"超武表读取异常: %@", [e reason]); }
+    NSString *ids = XKEReadStr(r) ?: @"";
+    NSMutableArray *items = [NSMutableArray array];
+    for (NSString *sid in [ids componentsSeparatedByString:@","]) {
+        int iid = [sid intValue];
+        if (iid <= 0) continue;
+        // ★ Track ID(200xxx) 与外观 ID(100xxx) 差 100000
+        int oid = (iid >= 200000) ? (iid - 100000) : iid;
+        int tid = (iid >= 200000) ? iid : (iid + 100000);
+        NSString *grp = iid >= 200000 ? @"200xxx 超武特效" : @"100xxx 超武外观";
+        NSString *sub = [NSString stringWithFormat:@"外观%d + 特效%d", oid, tid];
+        [items addObject:@{@"id":@(iid), @"name":[NSString stringWithFormat:@"超武 %d", iid],
+                           @"group":grp, @"sub":sub, @"cat":@3, @"sort":@(iid),
+                           @"oid":@(oid), @"tid":@(tid)}];
+    }
+    XKELog(@"超武条目 %lu 个", (unsigned long)items.count);
+    return items;
+}
 - (void)reloadCat:(int)c {
     self.cat = c;
+    NSArray *source = (c == 3) ? [self superWeaponItems] : xkeWardrobeAll;
     NSMutableDictionary *dict = [NSMutableDictionary dictionary];
-    for (NSDictionary *d in xkeWardrobeAll) {
+    for (NSDictionary *d in source) {
         if ([d[@"cat"] intValue] != c) continue;
         NSString *g = d[@"group"] ?: @"其他";
         NSMutableArray *arr = dict[g];
@@ -798,7 +856,7 @@ static UIView *xkeWardBox = nil;
     }
     NSArray *keys = [dict allKeys];
     if (c == 1) {
-        NSArray *order = @[@"月", @"日", @"萝"];
+        NSArray *order = @[@"月", @"日", @"萝"];  // 用户指定顺序
         keys = [keys sortedArrayUsingComparator:^NSComparisonResult(NSString *x, NSString *y) {
             NSUInteger ix = [order indexOfObject:x], iy = [order indexOfObject:y];
             if (ix == NSNotFound) ix = 99;
@@ -821,13 +879,32 @@ static UIView *xkeWardBox = nil;
         }];
         [rows addObject:arr];
     }
+    // ★ 同款多变体标「第N套」（成衣类）
+    NSMutableArray *decorated = [NSMutableArray array];
+    for (NSArray *groupRows in rows) {
+        NSMutableDictionary *counter = [NSMutableDictionary dictionary];
+        NSMutableArray *g = [NSMutableArray array];
+        for (NSDictionary *d in groupRows) {
+            NSString *k = [NSString stringWithFormat:@"%@|%@", d[@"name"], d[@"sub"]];
+            int cnt = [counter[k] intValue] + 1;
+            counter[k] = @(cnt);
+            NSMutableDictionary *m = [d mutableCopy];
+            m[@"variant"] = @(cnt);
+            [g addObject:m];
+        }
+        [decorated addObject:g];
+    }
     self.groups = keys;
-    self.rowsByGroup = rows;
+    self.rowsByGroup = decorated;
     // ★ 默认全部收起
     self.collapsed = [NSMutableSet set];
     for (NSUInteger i = 0; i < keys.count; i++) [self.collapsed addObject:@(i)];
     [self.table reloadData];
-    NSArray *names = @[@"外装", @"通用外装", @"武器外观"];
+    // ★ 成衣(3组)隐藏滑块，其余显示可拖动滑块
+    self.slider.hidden = (c == 1 || (NSInteger)keys.count < 4);
+    self.slider.sections = (NSInteger)keys.count;
+    [self.slider setNeedsDisplay];
+    NSArray *names = @[@"外装", @"成衣", @"武器", @"超武"];
     xkeWardrobeTitle.text = [NSString stringWithFormat:@"装扮 · %@ (%lu组)",
                              names[c], (unsigned long)keys.count];
 }
@@ -876,11 +953,11 @@ static UIView *xkeWardBox = nil;
     [xkeWardBox addSubview:close];
 
     // 类别切换
-    NSArray *caps = @[@"外装", @"通用", @"武器"];
-    SEL sels[3] = {@selector(cat0:), @selector(cat1:), @selector(cat2:)};
-    for (int i = 0; i < 3; i++) {
+    NSArray *caps = @[@"外装", @"成衣", @"武器", @"超武"];
+    SEL sels[4] = {@selector(cat0:), @selector(cat1:), @selector(cat2:), @selector(cat3:)};
+    for (int i = 0; i < 4; i++) {
         UIButton *cb = [UIButton buttonWithType:UIButtonTypeSystem];
-        [cb setFrame:CGRectMake(10 + i*100, 38, 92, 26)];
+        [cb setFrame:CGRectMake(8 + i*74, 38, 68, 26)];
         [cb setTitle:caps[i] forState:UIControlStateNormal];
         [cb setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
         [cb setBackgroundColor:[UIColor colorWithRed:0.12 green:0.45 blue:0.78 alpha:1]];
@@ -890,7 +967,7 @@ static UIView *xkeWardBox = nil;
         [xkeWardBox addSubview:cb];
     }
     UIButton *rs = [UIButton buttonWithType:UIButtonTypeSystem];
-    [rs setFrame:CGRectMake(310, 38, 60, 26)];
+    [rs setFrame:CGRectMake(8 + 4*74, 38, 52, 26)];
     [rs setTitle:@"重扫" forState:UIControlStateNormal];
     [rs setTitleColor:[UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1] forState:UIControlStateNormal];
     [[rs titleLabel] setFont:[UIFont systemFontOfSize:11]];
@@ -905,7 +982,7 @@ static UIView *xkeWardBox = nil;
     // V22：Lua 验证按钮
     UIButton *lp = [UIButton buttonWithType:UIButtonTypeSystem];
     [lp setFrame:CGRectMake(pw-86, 66, 78, 26)];
-    [lp setTitle:@"超武验证" forState:UIControlStateNormal];
+    [lp setTitle:@"超武表" forState:UIControlStateNormal];
     [lp setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
     [lp setBackgroundColor:[UIColor colorWithRed:0.6 green:0.25 blue:0.7 alpha:1]];
     [[lp layer] setCornerRadius:6];
@@ -921,6 +998,13 @@ static UIView *xkeWardBox = nil;
     [tv setSectionIndexBackgroundColor:[UIColor colorWithWhite:0.1 alpha:0.7]];
     [xkeWardBox addSubview:tv];
     self.table = tv;
+    // 右侧滑块
+    XKEIndexSlider *sl = [[XKEIndexSlider alloc] initWithFrame:CGRectMake(pw - 8 - 10, 94, 10, ph - 142)];
+    [sl setBackgroundColor:[UIColor clearColor]];
+    [sl setTable:tv];
+    [sl addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:sl action:@selector(onPan:)]];
+    [xkeWardBox addSubview:sl];
+    self.slider = sl;
 
     // 冗余关闭 3：底部「返回游戏」整条
     UIButton *back = [UIButton buttonWithType:UIButtonTypeSystem];
@@ -940,7 +1024,7 @@ static UIView *xkeWardBox = nil;
     // 只移除视图，不碰游戏装扮状态
     [xkeWardrobePanel removeFromSuperview];
     xkeWardrobePanel = nil; xkeWardBox = nil;
-    xkeWardrobeTitle = nil; self.table = nil;
+    xkeWardrobeTitle = nil; self.table = nil; self.slider = nil;
     gHit.overlayActive = NO;
     xkeStatus.text = @"装扮面板已关闭";
 }
@@ -950,37 +1034,32 @@ static UIView *xkeWardBox = nil;
 }
 - (void)luaProbe:(id)s {
     NSMutableString *out = [NSMutableString string];
-    [out appendFormat:@"=== 超武验证 v27 ===\nbase=0x%lx\nklass=%p\n",
-     (unsigned long)XKEBase(), XKEStringKlass()];
+    [out appendFormat:@"=== 超武表字段 v28 ===\nbase=0x%lx\n", (unsigned long)XKEBase()];
     NSArray *tests = @[
-      // 1-3. 超武数据结构（只读，拿完整 ID 列表）
-      @"local s={} for k,v in pairs(UISuperWeaponData or {}) do s[#s+1]=tostring(k)..'='..tostring(v) end return table.concat(s,',')",
-      @"local s={} for k,v in pairs(UISuperWeaponTab or {}) do s[#s+1]=tostring(k)..'='..tostring(v) end return table.concat(s,',')",
-      @"return tostring(SuperWeaponShopType)",
-      // 4. 当前 Track ID（装备前）
-      @"local ok,v=pcall(function() return FitOnData.GetMainCharacterFitOnWeaponTrackRepresent() end) return 'BEFORE='..tostring(v)",
-      // 5. ★ 在任意场景装备 200010 + 推 ChangeWeaponTrackRepresent(318)
-      @"FitOnData.MainCharacterFitOnWeaponTrackRepresent(200010); UIHelper.PushEvent(UIEventType.ChangeWeaponTrackRepresent,0,0); return 'SUPER_OK'",
-      // 6. 确认是否真的设置成功
-      @"local ok,v=pcall(function() return FitOnData.GetMainCharacterFitOnWeaponTrackRepresent() end) return 'AFTER='..tostring(v)",
-      // 7. GetMainCharacterFitOnInfo 看当前装扮信息
-      @"local ok,v=pcall(function() return tostring(FitOnData.GetMainCharacterFitOnInfo()) end) return tostring(ok)..'|'..tostring(v)"
+      // 单条超武配置字段（核对 100xxx 外观 / 200xxx 特效的对应）
+      @"local s={} for k,v in pairs(UISuperWeaponTab[200010] or {}) do s[#s+1]=tostring(k)..'='..tostring(v) end return table.concat(s,',')",
+      @"local s={} for k,v in pairs(UISuperWeaponTab[100010] or {}) do s[#s+1]=tostring(k)..'='..tostring(v) end return table.concat(s,',')",
+      @"local s={} for k,v in pairs(UISuperWeaponShopType or {}) do s[#s+1]=tostring(k)..'='..tostring(v) end return table.concat(s,',')",
+      // 商城/外观信息表
+      @"local s={} for k,v in pairs(UISuperWeaponData.tbSuperWeaponInfo or {}) do s[#s+1]=tostring(k) end return table.concat(s,',')",
+      @"local s={} for k,v in pairs(UISuperWeaponData.tbSuperExteriorInfo or {}) do s[#s+1]=tostring(k) end return table.concat(s,',')"
     ];
     for (NSString *code in tests) {
         void *r = NULL;
         @try { r = XKERunLua(code); }
         @catch (NSException *e) { [out appendFormat:@"%@ -> 异常 %@\n\n", code, [e reason]]; continue; }
         NSString *content = XKEReadStr(r);
-        [out appendFormat:@"%@\n   -> %@\n   -> 值: %@\n\n", code, XKEDescObj(r), content ?: @"(非字符串)"];
+        [out appendFormat:@"%@\n   -> 值: %@\n\n", code, content ?: @"(非字符串)"];
     }
-    [out appendString:@"★ 第5段会在当前场景装备超武 Track ID 200010 并推事件；看打击特效/技能按钮颜色有无变化。\n若 AFTER=200010 且特效出现，就能做「超武」类别了。"];
+    [out appendString:@"★ 看 200010/100010 的字段，确认超武外观 ID 是否就是 100xxx。"];
     [UIPasteboard generalPasteboard].string = out;
     XKELog(@"%@", out);
-    xkeStatus.text = @"超武验证结果已复制→粘贴发我";
+    xkeStatus.text = @"超武表字段已复制→粘贴发我";
 }
 - (void)cat0:(id)s { [self reloadCat:0]; }
 - (void)cat1:(id)s { [self reloadCat:1]; }
 - (void)cat2:(id)s { [self reloadCat:2]; }
+- (void)cat3:(id)s { [self reloadCat:3]; }
 - (void)rescan:(id)s {
     @try { xkeWardrobeAll = XKEScanWardrobe(); }
     @catch (NSException *e) { XKELog(@"重扫异常: %@", [e reason]); }
@@ -1021,19 +1100,6 @@ static UIView *xkeWardBox = nil;
     [b addTarget:self action:@selector(toggleSection:) forControlEvents:UIControlEventTouchUpInside];
     return b;
 }
-// 右侧索引：侠客名首字（通用类直接 月/日/萝）
-- (NSArray *)sectionIndexTitlesForTableView:(UITableView *)tv {
-    if (self.cat == 1) return self.groups;
-    NSMutableArray *a = [NSMutableArray array];
-    for (NSString *g in self.groups) {
-        NSString *label = [g componentsSeparatedByString:@" "].lastObject ?: g;
-        [a addObject:label.length ? [label substringToIndex:1] : @"?"];
-    }
-    return a;
-}
-- (NSInteger)tableView:(UITableView *)tv sectionForSectionIndexTitle:(NSString *)title atIndex:(NSInteger)index {
-    return index < (NSInteger)self.groups.count ? index : 0;
-}
 - (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)ip {
     UITableViewCell *c = [tv dequeueReusableCellWithIdentifier:@"xkecell"];
     if (!c) c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"xkecell"];
@@ -1041,7 +1107,10 @@ static UIView *xkeWardBox = nil;
     c.textLabel.text = [NSString stringWithFormat:@"%d  %@", [d[@"id"] intValue], d[@"name"]];
     c.textLabel.textColor = [UIColor whiteColor];
     c.textLabel.font = [UIFont systemFontOfSize:12];
-    c.detailTextLabel.text = d[@"sub"] ?: @"点此本地试穿";
+    NSString *sub = d[@"sub"] ?: @"点击试穿";
+    if (self.cat == 1 && [d[@"variant"] intValue] > 0)
+        sub = [sub stringByAppendingFormat:@"  第%d套", [d[@"variant"] intValue]];
+    c.detailTextLabel.text = sub;
     c.detailTextLabel.textColor = [UIColor colorWithRed:0.95 green:0.78 blue:0.25 alpha:1];
     c.detailTextLabel.font = [UIFont systemFontOfSize:9];
     c.backgroundColor = [UIColor colorWithWhite:0.13 alpha:1];
@@ -1052,9 +1121,20 @@ static UIView *xkeWardBox = nil;
     NSDictionary *d = self.rowsByGroup[ip.section][ip.row];
     int32_t iid = (int32_t)[d[@"id"] intValue];
     int cat = [d[@"cat"] intValue];
-    @try { XKEApplyWardrobe(cat, iid); }
-    @catch (NSException *e) { XKELog(@"试穿异常: %@", [e reason]); }
-    xkeStatus.text = [NSString stringWithFormat:@"已本地试穿 %d（别人看不到）", iid];
+    if (cat == 3) {
+        int oid = [d[@"oid"] intValue];
+        int tid = [d[@"tid"] intValue];
+        NSString *lua = [NSString stringWithFormat:
+          @"FitOnData.MainCharacterFitOnWeaponRepresent(%d); UIHelper.PushEvent(UIEventType.ChangeWeaponRepresent,0,0); "
+           "if UISuperWeaponTab[%d] then FitOnData.MainCharacterFitOnWeaponTrackRepresent(%d); "
+           "UIHelper.PushEvent(UIEventType.ChangeWeaponTrackRepresent,0,0) end; return 'BOTH'", oid, tid, tid];
+        @try { XKERunLua(lua); } @catch (NSException *e) { XKELog(@"超武装备异常: %@", [e reason]); }
+        xkeStatus.text = [NSString stringWithFormat:@"超武 %d：外观%d+特效%d", iid, oid, tid];
+    } else {
+        @try { XKEApplyWardrobe(cat, iid); }
+        @catch (NSException *e) { XKELog(@"试穿异常: %@", [e reason]); }
+        xkeStatus.text = [NSString stringWithFormat:@"已本地试穿 %d（别人看不到）", iid];
+    }
 }
 @end
 
@@ -1214,7 +1294,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v27 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
+    XKELog(@"v28 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -1239,7 +1319,7 @@ static UIWindowScene *XKERealSceneLocal(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v27 注入 ===");
+    XKELog(@"=== XKE v28 注入 ===");
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         @try { XKEBuildUI(); }
