@@ -243,12 +243,16 @@ static NSArray *XKEScanWardrobe(void) {
         {getEx, 0}, {getGen, 1}, {getWp, 2},
     };
     for (int k = 0; k < 3; k++) {
-        for (int32_t id = 1; id <= WARDROBE_SCAN_MAX; id++) {
+        int maxId = (kinds[k].cat == 2) ? 100000 : WARDROBE_SCAN_MAX;  // 武器扩大找橙武/超武
+        int hits = 0;
+        for (int32_t id = 1; id <= maxId; id++) {
             void *vo = kinds[k].fn(id, NULL);
             if (!XKEValidPtr(vo)) continue;
             if (*(int32_t *)((uint8_t *)vo + EX_VO_ID) != id) continue;
             [out addObject:XKEDecorateItem(kinds[k].cat, id, vo)];
+            if (++hits >= 1000) break;   // 安全阀
         }
+        XKELog(@"扫描 cat=%d max=%d 命中=%d", kinds[k].cat, maxId, hits);
     }
     return out;
 }
@@ -332,7 +336,11 @@ static NSString *XKEGeneralName(NSString *py) {
     if (!m) m = @{
       @"ZhanYeBai":@"夜斩白", @"LuoMuTao":@"罗姆", @"CangHaiJian":@"沧海间",
       @"CaiYunGui":@"彩云归", @"MoYunQingSui":@"墨韵", @"ZhiXian":@"纸仙鹤",
-      @"TangFeng":@"唐宫", @"QingLuo":@"蔓萝"};
+      @"TangFeng":@"唐宫", @"QingLuo":@"蔓萝",
+      @"YeSa":@"踏宵客", @"FeiTian":@"煌天", @"TuNian":@"桂宫染",
+      @"QiXi":@"绝雅", @"WuDu":@"湘忆", @"HongYiJiao":@"满堂星",
+      @"XianDai":@"蟠卧", @"XinNian":@"啸人间", @"XiYangYang":@"春寒",
+      @"HuiTaiLang":@"狼烟", @"YanZi":@"衔竹"};
     NSString *n = m[py];
     return n ?: py;
 }
@@ -775,7 +783,9 @@ static UIView *xkeWardBox = nil;
     }
     self.groups = keys;
     self.rowsByGroup = rows;
+    // ★ 默认全部收起
     self.collapsed = [NSMutableSet set];
+    for (NSUInteger i = 0; i < keys.count; i++) [self.collapsed addObject:@(i)];
     [self.table reloadData];
     NSArray *names = @[@"外装", @"通用外装", @"武器外观"];
     xkeWardrobeTitle.text = [NSString stringWithFormat:@"装扮 · %@ (%lu组)",
@@ -1111,7 +1121,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v20 最终版 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
+    XKELog(@"v21 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -1136,7 +1146,7 @@ static UIWindowScene *XKERealSceneLocal(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v20 最终版注入 ===");
+    XKELog(@"=== XKE v21 注入 ===");
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         @try { XKEBuildUI(); }
