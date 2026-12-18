@@ -305,23 +305,54 @@ static int32_t XKEPortraitIDByExterior(int32_t ex) {
 //   实例特征：table 且同时含 nPortraitID 与 UserID 字段（v61 探测到的 2867 号对象）
 static void XKERefreshPortrait(int32_t pid) {
     if (pid <= 0) return;
+    // ★ 放宽：普通地图实例字段直接定义(rawget)，战斗 HUD 实例经 metatable 继承，
+    //   所以用普通索引读取；并覆盖所有已知刷新函数/事件/控件。
     NSString *lua = [NSString stringWithFormat:
       @"local ok=pcall(function() "
        "local reg=debug.getregistry() "
        "for k,o in pairs(reg) do "
-       "if type(o)=='table' and rawget(o,'nPortraitID') and rawget(o,'UserID') then "
-       "o.nPortraitID=%d "
-       "if o.UpdatePortraitIcon then pcall(function() o:UpdatePortraitIcon(%d) end) end "
+       "if type(o)=='table' then "
+       "local isPortrait=false "
+       "if (rawget(o,'nPortraitID') and rawget(o,'UserID')) or "
+       "(o.nPortraitID~=nil and o.UserID~=nil) or "
+       "rawget(o,'UpdatePortraitIcon') or o.UpdatePortraitIcon or "
+       "rawget(o,'UpdateHeadIcon') or o.UpdateHeadIcon or "
+       "rawget(o,'UpdatePortraitAndFrameIcon') or o.UpdatePortraitAndFrameIcon then isPortrait=true end "
+       "if isPortrait then "
+       "if rawget(o,'nPortraitID')~=nil or o.nPortraitID~=nil then pcall(function() o.nPortraitID=%d end) end "
+       "if o.UpdatePortraitIcon then pcall(function() o:UpdatePortraitIcon(%d) end) pcall(function() o.UpdatePortraitIcon(o,%d) end) end "
        "if o.UpdatePortraitAndFrameIcon then pcall(function() o:UpdatePortraitAndFrameIcon(%d, rawget(o,'nPortraitFrameID') or 0) end) end "
        "if o.OnInitHeadIcon then pcall(function() o:OnInitHeadIcon(%d) end) end "
-       "if o.UpdatePortraitIcon then pcall(function() o.UpdatePortraitIcon(o,%d) end) end "
-       "end end "
+       "if o.UpdateHeadIcon then pcall(function() o:UpdateHeadIcon(%d) end) pcall(function() o.UpdateHeadIcon(o,%d) end) end "
+       "if o.UpdateHead then pcall(function() o:UpdateHead(%d) end) end "
+       "if o.UpdatePortraitIcon then pcall(function() o:UpdatePortraitIcon() end) end "
+       "end end end "
        "if UIBaseUserPortrait then "
+       "pcall(function() UIBaseUserPortrait.nPortraitID=%d end) "
        "pcall(function() UIBaseUserPortrait:UpdatePortraitIcon(%d) end) "
        "pcall(function() UIBaseUserPortrait:UpdatePortraitAndFrameIcon(%d,0) end) "
+       "pcall(function() UIBaseUserPortrait:OnInitHeadIcon(%d) end) "
        "end "
        "if UICommon and UICommon.UpdateHeadIcon then pcall(function() UICommon:UpdateHeadIcon(%d) end) end "
-       "end) return tostring(ok)", pid,pid,pid,pid,pid,pid,pid,pid];
+       "if UILoadHelper and UILoadHelper.LoadExteroirHeadIcon then pcall(function() UILoadHelper:LoadExteroirHeadIcon(%d) end) end "
+       "if UIHelper and UIHelper.PushEvent and UIEventType then "
+       "pcall(function() UIHelper.PushEvent(UIEventType.OnExteriorChanged,%d) end) "
+       "pcall(function() UIHelper.PushEvent(UIEventType.SwitchPortrait,%d) end) "
+       "pcall(function() UIHelper.PushEvent(UIEventType.UpdateHead,%d) end) "
+       "pcall(function() UIHelper.PushEvent(UIEventType.RefreshHeadInfo,%d) end) "
+       "end "
+       "end) return tostring(ok)",
+      // 顺序对应上面每个 %d
+      pid,                                   // o.nPortraitID
+      pid,pid,                                // UpdatePortraitIcon 冒号/点号
+      pid,                                    // UpdatePortraitAndFrameIcon
+      pid,                                    // OnInitHeadIcon
+      pid,pid,                                // UpdateHeadIcon 冒号/点号
+      pid,                                    // UpdateHead
+      pid,pid,pid,pid,                        // UIBaseUserPortrait 四处
+      pid,                                    // UICommon
+      pid,                                    // UILoadHelper
+      pid,pid,pid,pid];                       // PushEvent 四个事件
     @try { XKERunLua(lua); }
     @catch (NSException *e) { XKELog(@"头像刷新异常: %@", [e reason]); }
 }
@@ -1448,7 +1479,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v62 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
+    XKELog(@"v63 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -1512,7 +1543,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v62 注入 ===");
+    XKELog(@"=== XKE v63 注入 ===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
