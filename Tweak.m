@@ -905,7 +905,7 @@ static UIView *xkeWardBox = nil;
     // V22：Lua 验证按钮
     UIButton *lp = [UIButton buttonWithType:UIButtonTypeSystem];
     [lp setFrame:CGRectMake(pw-86, 66, 78, 26)];
-    [lp setTitle:@"Lua验证" forState:UIControlStateNormal];
+    [lp setTitle:@"超武探测" forState:UIControlStateNormal];
     [lp setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
     [lp setBackgroundColor:[UIColor colorWithRed:0.6 green:0.25 blue:0.7 alpha:1]];
     [[lp layer] setCornerRadius:6];
@@ -950,20 +950,27 @@ static UIView *xkeWardBox = nil;
 }
 - (void)luaProbe:(id)s {
     NSMutableString *out = [NSMutableString string];
-    [out appendFormat:@"=== Lua 验证 v22 ===\nbase=0x%lx\nklass=%p\n",
+    [out appendFormat:@"=== 超武探测 v23 ===\nbase=0x%lx\nklass=%p\n",
      (unsigned long)XKEBase(), XKEStringKlass()];
-    NSArray *tests = @[@"return 1+1", @"return type(PlayerData)",
-                       @"return tostring(_G)", @"return type(FitOnData)"];
+    NSArray *tests = @[
+      @"return type(FitOnData)",
+      @"return tostring(UIEventType and UIEventType.ChangeWeaponRepresent)",
+      @"local s={} for k,v in pairs(FitOnData) do s[#s+1]=tostring(k) end return table.concat(s,',')",
+      @"return tostring(Lua2CS and Lua2CS.GetWeaponRepresentBuyInfo)",
+      @"return type(_G.SuperWeapon)",
+      // 完整装备 Lua 试探（带 PushEvent，橙武 1001 纯阳）
+      @"FitOnData.MainCharacterFitOnWeaponRepresent(1001); UIHelper.PushEvent(UIEventType.ChangeWeaponRepresent,0,0); return 'PUSHED'"
+    ];
     for (NSString *code in tests) {
         void *r = NULL;
         @try { r = XKERunLua(code); }
         @catch (NSException *e) { [out appendFormat:@"%@ -> 异常 %@\n", code, [e reason]]; continue; }
-        [out appendFormat:@"%@ -> %@\n", code, XKEDescObj(r)];
+        [out appendFormat:@"%@\n   -> %@\n", code, XKEDescObj(r)];
     }
-    [out appendString:@"\n若上面都有 obj= 非空且没闪退，说明游戏主 Lua 可执行。"];
+    [out appendString:@"\n最后一段会装备 1001 并推 ChangeWeaponRepresent 事件，看角色/特效有没有变化。"];
     [UIPasteboard generalPasteboard].string = out;
     XKELog(@"%@", out);
-    xkeStatus.text = @"Lua验证结果已复制→粘贴发我";
+    xkeStatus.text = @"超武探测结果已复制→粘贴发我";
 }
 - (void)cat0:(id)s { [self reloadCat:0]; }
 - (void)cat1:(id)s { [self reloadCat:1]; }
@@ -1121,11 +1128,14 @@ static void XKEBuildUI(void) {
     CGFloat lh = 26;
     CGFloat lw = fitW(@"ID对照表", fSmall, 14);
     CGFloat ww = fitW(@"装扮", fMid, 14);
-    CGFloat nw = fitW(@"+ 新建", fSmall, 12);
+    CGFloat nw = fitW(@"新建", fSmall, 12);
     CGFloat gap = 8;
 
     // 「ID对照表」按钮（可拖动）+ 绿字挂到它下方联动
-    CGPoint lc = CGPointMake(ls.width*0.50, ls.height*0.033);
+    // ★ 三个按钮作为一整组水平居中
+    CGFloat totalW = ww + gap + lw + gap + nw;
+    CGFloat leftX = (ls.width - totalW) / 2;
+    CGPoint lc = CGPointMake(leftX + ww + gap + lw/2, ls.height*0.033);
     NSString *lps = [[NSUserDefaults standardUserDefaults] stringForKey:@"xke_list_pos"];
     if (lps) {
         NSArray *a = [lps componentsSeparatedByString:@","];
@@ -1169,12 +1179,10 @@ static void XKEBuildUI(void) {
     // 「新建」按钮：★ 放到 ID 对照表右边，不可移动（长按动态添加）
     xkeNewBtn = [UIButton buttonWithType:UIButtonTypeCustom];
     [xkeNewBtn setFrame:CGRectMake(lc.x + lw/2 + gap, lc.y - lh/2, nw, lh)];
-    [xkeNewBtn setTitle:@"+ 新建" forState:UIControlStateNormal];
+    [xkeNewBtn setTitle:@"新建" forState:UIControlStateNormal];
     [xkeNewBtn setTitleColor:[UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1] forState:UIControlStateNormal];
     [xkeNewBtn setBackgroundColor:[UIColor colorWithWhite:0.15 alpha:0.85]];
     [[xkeNewBtn layer] setCornerRadius:6];
-    [[xkeNewBtn layer] setBorderColor:[UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1].CGColor];
-    [[xkeNewBtn layer] setBorderWidth:1];
     [[xkeNewBtn titleLabel] setFont:fSmall];
     UILongPressGestureRecognizer *nlp = [[UILongPressGestureRecognizer alloc]
                                          initWithTarget:xkeHelper action:@selector(onNewLong:)];
@@ -1188,7 +1196,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v22 Lua验证版 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
+    XKELog(@"v23 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -1213,7 +1221,7 @@ static UIWindowScene *XKERealSceneLocal(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v22 Lua验证版注入 ===");
+    XKELog(@"=== XKE v23 注入 ===");
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         @try { XKEBuildUI(); }
