@@ -1,4 +1,4 @@
-﻿//
+//
 //  XKE v17 — 指尖江湖 iOS：侠客一键切换 + 本地装扮浏览器（单 dylib）
 //  ============================================================================
 //  基址 = _dyld_get_image_header(0)（__TEXT vmaddr 0x100000000 + ASLR slide）
@@ -988,12 +988,21 @@ static NSDictionary *XKESuperNames(void) {
         [cb addTarget:self action:sels[i] forControlEvents:UIControlEventTouchUpInside];
         [xkeWardBox addSubview:cb];
     }
-    // ★ 探查功能（重扫 / 超武表）已从完整版移除
-    UILabel *tip = [[UILabel alloc] initWithFrame:CGRectMake(10, 70, pw-20, 20)];
+    // ★ 临时只读探测按钮（用完即删）
+    UILabel *tip = [[UILabel alloc] initWithFrame:CGRectMake(10, 70, pw-100, 20)];
     [tip setText:@"点组名折叠 · 点击试穿，切场景会还原"];
     [tip setTextColor:[UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1]];
     [tip setFont:[UIFont systemFontOfSize:9]];
     [xkeWardBox addSubview:tip];
+    UIButton *lp = [UIButton buttonWithType:UIButtonTypeSystem];
+    [lp setFrame:CGRectMake(pw-86, 66, 78, 26)];
+    [lp setTitle:@"头像探测" forState:UIControlStateNormal];
+    [lp setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    [lp setBackgroundColor:[UIColor colorWithRed:0.6 green:0.25 blue:0.7 alpha:1]];
+    [[lp layer] setCornerRadius:6];
+    [[lp titleLabel] setFont:[UIFont boldSystemFontOfSize:10]];
+    [lp addTarget:self action:@selector(luaProbe:) forControlEvents:UIControlEventTouchUpInside];
+    [xkeWardBox addSubview:lp];
 
     UITableView *tv = [[UITableView alloc] initWithFrame:CGRectMake(8, 94, pw-16, ph-142)
                                                      style:UITableViewStylePlain];
@@ -1033,28 +1042,35 @@ static NSDictionary *XKESuperNames(void) {
     if (xkeWardBox && !XKEHitContains(p, [xkeWardBox frame])) [self close:nil];
 }
 - (void)luaProbe:(id)s {
+    // ★ v57 安全只读探测：只枚举字段名/类型，不调用任何 C# 函数（防闪退）
     NSMutableString *out = [NSMutableString string];
-    [out appendFormat:@"=== 超武表字段 v28 ===\nbase=0x%lx\n", (unsigned long)XKEBase()];
+    [out appendFormat:@"=== 头像控件只读探测 v57 ===\nbase=0x%lx\n", (unsigned long)XKEBase()];
     NSArray *tests = @[
-      // 单条超武配置字段（核对 100xxx 外观 / 200xxx 特效的对应）
-      @"local s={} for k,v in pairs(UISuperWeaponTab[200010] or {}) do s[#s+1]=tostring(k)..'='..tostring(v) end return table.concat(s,',')",
-      @"local s={} for k,v in pairs(UISuperWeaponTab[100010] or {}) do s[#s+1]=tostring(k)..'='..tostring(v) end return table.concat(s,',')",
-      @"local s={} for k,v in pairs(UISuperWeaponShopType or {}) do s[#s+1]=tostring(k)..'='..tostring(v) end return table.concat(s,',')",
-      // 商城/外观信息表
-      @"local s={} for k,v in pairs(UISuperWeaponData.tbSuperWeaponInfo or {}) do s[#s+1]=tostring(k) end return table.concat(s,',')",
-      @"local s={} for k,v in pairs(UISuperWeaponData.tbSuperExteriorInfo or {}) do s[#s+1]=tostring(k) end return table.concat(s,',')"
+      // 1. lbView 键名与类型（分段，短结果）
+      @"local s={} local n=0 for k,v in pairs(UIMainCityActionView.instance.lbView or {}) do if n<40 then s[#s+1]=tostring(k)..':'..type(v); n=n+1 end end return table.concat(s,',')",
+      // 2. lbView 里名字含 Head/Icon/Portrait/Sprite 的键
+      @"local s={} for k,v in pairs(UIMainCityActionView.instance.lbView or {}) do local t=tostring(k) if string.find(t,'ead') or string.find(t,'con') or string.find(t,'ortrait') or string.find(t,'prite') then s[#s+1]=t..':'..type(v) end end return table.concat(s,',')",
+      // 3. instance 其它 table 字段的键名
+      @"local s={} for k,v in pairs(UIMainCityActionView.instance or {}) do if type(v)=='table' then s[#s+1]=tostring(k) end end return table.concat(s,',')",
+      // 4. view 的 tostring
+      @"return tostring(UIMainCityActionView.instance.view)",
+      // 5. lbView 里 userdata 字段的名字（只读）
+      @"local s={} for k,v in pairs(UIMainCityActionView.instance.lbView or {}) do if type(v)=='userdata' then s[#s+1]=tostring(k) end end return table.concat(s,',')",
+      // 6. UIBasicSprite 类型信息（只读）
+      @"return 'UIBasicSprite='..tostring(UIBasicSprite)..'|UISprite='..tostring(UISprite)"
     ];
     for (NSString *code in tests) {
-        void *r = NULL;
-        @try { r = XKERunLua(code); }
-        @catch (NSException *e) { [out appendFormat:@"%@ -> 异常 %@\n\n", code, [e reason]]; continue; }
-        NSString *content = XKEReadStr(r);
-        [out appendFormat:@"%@\n   -> 值: %@\n\n", code, content ?: @"(非字符串)"];
+        NSString *content = @"(nil)";
+        @try {
+            void *r = XKERunLua(code);
+            content = XKEReadStr(r) ?: @"(非字符串)";
+        } @catch (NSException *e) { content = [NSString stringWithFormat:@"异常 %@", [e reason]]; }
+        NSString *line = [NSString stringWithFormat:@"%@ -> %@\n", code, content];
+        [out appendString:line];
+        XKELog(@"%@", line);   // 每段单独写日志，防止一次性丢结果
     }
-    [out appendString:@"★ 看 200010/100010 的字段，确认超武外观 ID 是否就是 100xxx。"];
     [UIPasteboard generalPasteboard].string = out;
-    XKELog(@"%@", out);
-    xkeStatus.text = @"超武表字段已复制→粘贴发我";
+    xkeStatus.text = @"头像控件只读探测已复制→粘贴发我";
 }
 - (void)cat0:(id)s { [self reloadCat:0]; }
 - (void)cat1:(id)s { [self reloadCat:1]; }
@@ -1426,7 +1442,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v43 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
+    XKELog(@"v57 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -1490,7 +1506,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v43 注入 ===");
+    XKELog(@"=== XKE v57 注入 ===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
