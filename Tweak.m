@@ -32,6 +32,8 @@ static const uintptr_t RVA_FITOFF_WEAPON      = 0x41DE030;
 static const uintptr_t RVA_FITOFF_PENDANT     = 0x41DDECC;
 static const uintptr_t RVA_GET_WEARED_EX      = 0x4251F48;
 static const uintptr_t RVA_GET_WEARED_GEN     = 0x4252024;
+static const uintptr_t RVA_RUN_LUA_STRING     = 0x3ED2DD4;   // AutoRunAction.RunLuaString(string)
+static const uintptr_t RVA_LUA_GET_INSTANCE   = 0x41B2F18;   // Lua.get_Instance()
 
 #pragma mark - ===== 内存布局偏移（il2cpp.h 实测）=====
 #define DIC_FIELD_OFFSET    0x18
@@ -262,6 +264,43 @@ static void XKEApplyWardrobe(int cat, int32_t itemId) {
     else if (cat == 2) ((XKEFnFitInt)(XKEBase()+RVA_FIT_WEAPON))(itemId, NULL);
     XKELog(@"本地试穿 cat=%d id=%d", cat, itemId);
 }
+#pragma mark - ===== Lua 执行（V22 验证版）=====
+typedef void *(*XKEFnRunLua)(void *, const void *);
+// 拿 System_String 的 Il2CppClass*：从外装 Vo 的 _Name 字符串对象读 +0x00
+static void *XKEStringKlass(void) {
+    XKEFnVoById get = (XKEFnVoById)(XKEBase() + RVA_GET_EXTERIOR_VO);
+    void *vo = get(1, NULL);
+    if (!XKEValidPtr(vo)) return NULL;
+    void *so = *(void **)((uint8_t *)vo + 0x20);   // _Name
+    if (!XKEValidPtr(so)) return NULL;
+    return *(void **)so;                            // klass @0x00
+}
+// 手工拼 Il2CppString：klass(8)+monitor(8)+length(4)+UTF16 chars(@0x14)
+static void *XKEMakeIl2CppString(void *klass, NSString *text) {
+    NSUInteger n = text.length;
+    uint8_t *p = (uint8_t *)calloc(1, 16 + 4 + (n + 1) * 2);
+    *(void **)(p) = klass;
+    *(int32_t *)(p + 0x10) = (int32_t)n;
+    unichar *buf = (unichar *)(p + 0x14);
+    [text getCharacters:buf range:NSMakeRange(0, n)];
+    buf[n] = 0;
+    return p;
+}
+// 在游戏主 Lua VM 里执行一段代码；返回 IL2CPP 对象（不 free，避免悬垂）
+static void *XKERunLua(NSString *code) {
+    void *klass = XKEStringKlass();
+    if (!klass) return NULL;
+    void *str = XKEMakeIl2CppString(klass, code);
+    XKEFnRunLua f = (XKEFnRunLua)(XKEBase() + RVA_RUN_LUA_STRING);
+    return f(str, NULL);   // 静态方法隐藏 MethodInfo*
+}
+static NSString *XKEDescObj(void *o) {
+    if (!o) return @"(null)";
+    if (!XKEValidPtr(o)) return [NSString stringWithFormat:@"可疑指针 %p", o];
+    void *klass = *(void **)o;
+    return [NSString stringWithFormat:@"obj=%p klass=%p", o, klass];
+}
+
 #pragma mark - ===== 装扮探测 v19（4 段全量，重点武器详细数据）=====
 static NSString *XKEHexDump(void *vo, int bytes) {
     NSMutableString *h = [NSMutableString string];
@@ -740,6 +779,7 @@ static void XKEBuildEdit(int slot, BOOL isNew) {
 - (void)rescan:(id)s;
 - (void)panelTap:(UITapGestureRecognizer *)g;
 - (void)toggleSection:(UIButton *)b;
+- (void)luaProbe:(id)s;
 @end
 static XKEWardrobeHelper *xkeWardrobeHelper = nil;
 static UIView *xkeWardBox = nil;
@@ -857,11 +897,21 @@ static UIView *xkeWardBox = nil;
     [rs addTarget:self action:@selector(rescan:) forControlEvents:UIControlEventTouchUpInside];
     [xkeWardBox addSubview:rs];
 
-    UILabel *tip = [[UILabel alloc] initWithFrame:CGRectMake(10, 70, pw-20, 20)];
-    [tip setText:@"点组名折叠 · 右侧索引跳转 · 点行本地试穿"];
+    UILabel *tip = [[UILabel alloc] initWithFrame:CGRectMake(10, 70, pw-100, 20)];
+    [tip setText:@"点组名折叠 · 点击试穿，切场景会还原"];
     [tip setTextColor:[UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1]];
-    [tip setFont:[UIFont systemFontOfSize:10]];
+    [tip setFont:[UIFont systemFontOfSize:9]];
     [xkeWardBox addSubview:tip];
+    // V22：Lua 验证按钮
+    UIButton *lp = [UIButton buttonWithType:UIButtonTypeSystem];
+    [lp setFrame:CGRectMake(pw-86, 66, 78, 26)];
+    [lp setTitle:@"Lua验证" forState:UIControlStateNormal];
+    [lp setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    [lp setBackgroundColor:[UIColor colorWithRed:0.6 green:0.25 blue:0.7 alpha:1]];
+    [[lp layer] setCornerRadius:6];
+    [[lp titleLabel] setFont:[UIFont boldSystemFontOfSize:10]];
+    [lp addTarget:self action:@selector(luaProbe:) forControlEvents:UIControlEventTouchUpInside];
+    [xkeWardBox addSubview:lp];
 
     UITableView *tv = [[UITableView alloc] initWithFrame:CGRectMake(8, 94, pw-16, ph-142)
                                                      style:UITableViewStylePlain];
@@ -897,6 +947,23 @@ static UIView *xkeWardBox = nil;
 - (void)panelTap:(UITapGestureRecognizer *)g {
     CGPoint p = [g locationInView:xkeWardrobePanel];
     if (xkeWardBox && !XKEHitContains(p, [xkeWardBox frame])) [self close:nil];
+}
+- (void)luaProbe:(id)s {
+    NSMutableString *out = [NSMutableString string];
+    [out appendFormat:@"=== Lua 验证 v22 ===\nbase=0x%lx\nklass=%p\n",
+     (unsigned long)XKEBase(), XKEStringKlass()];
+    NSArray *tests = @[@"return 1+1", @"return type(PlayerData)",
+                       @"return tostring(_G)", @"return type(FitOnData)"];
+    for (NSString *code in tests) {
+        void *r = NULL;
+        @try { r = XKERunLua(code); }
+        @catch (NSException *e) { [out appendFormat:@"%@ -> 异常 %@\n", code, [e reason]]; continue; }
+        [out appendFormat:@"%@ -> %@\n", code, XKEDescObj(r)];
+    }
+    [out appendString:@"\n若上面都有 obj= 非空且没闪退，说明游戏主 Lua 可执行。"];
+    [UIPasteboard generalPasteboard].string = out;
+    XKELog(@"%@", out);
+    xkeStatus.text = @"Lua验证结果已复制→粘贴发我";
 }
 - (void)cat0:(id)s { [self reloadCat:0]; }
 - (void)cat1:(id)s { [self reloadCat:1]; }
@@ -1121,7 +1188,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v21 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
+    XKELog(@"v22 Lua验证版 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -1146,7 +1213,7 @@ static UIWindowScene *XKERealSceneLocal(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v21 注入 ===");
+    XKELog(@"=== XKE v22 Lua验证版注入 ===");
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         @try { XKEBuildUI(); }
