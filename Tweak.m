@@ -905,7 +905,7 @@ static UIView *xkeWardBox = nil;
     // V22：Lua 验证按钮
     UIButton *lp = [UIButton buttonWithType:UIButtonTypeSystem];
     [lp setFrame:CGRectMake(pw-86, 66, 78, 26)];
-    [lp setTitle:@"超武探测" forState:UIControlStateNormal];
+    [lp setTitle:@"超武验证" forState:UIControlStateNormal];
     [lp setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
     [lp setBackgroundColor:[UIColor colorWithRed:0.6 green:0.25 blue:0.7 alpha:1]];
     [[lp layer] setCornerRadius:6];
@@ -950,22 +950,21 @@ static UIView *xkeWardBox = nil;
 }
 - (void)luaProbe:(id)s {
     NSMutableString *out = [NSMutableString string];
-    [out appendFormat:@"=== 超武 Track ID 抓取 v26（只读，无副作用）===\nbase=0x%lx\nklass=%p\n",
+    [out appendFormat:@"=== 超武验证 v27 ===\nbase=0x%lx\nklass=%p\n",
      (unsigned long)XKEBase(), XKEStringKlass()];
     NSArray *tests = @[
-      // 1. FitOnData 完整方法列表（长度上限已放开）
-      @"local s={} for k,v in pairs(FitOnData) do s[#s+1]=tostring(k) end return table.concat(s,',')",
-      // 2. GetMainCharacterFitOnWeaponTrackRepresent 的类型与返回值（★ 抓当前 Track ID）
-      @"return tostring(FitOnData.GetMainCharacterFitOnWeaponTrackRepresent)",
-      @"local ok,v=pcall(function() return FitOnData.GetMainCharacterFitOnWeaponTrackRepresent() end) return tostring(ok)..'|'..tostring(v)",
-      // 3. Lua2CS 里含 Track/Get 的键
-      @"local s={} for k,v in pairs(Lua2CS) do local t=tostring(k) if string.find(t,'Track') then s[#s+1]=t end end return table.concat(s,',')",
-      // 4. _G 里含 Track/SuperWeapon/AniTrack 的键
-      @"local s={} for k,v in pairs(_G) do local t=tostring(k) if string.find(t,'Track') or string.find(t,'SuperWeapon') then s[#s+1]=t end end return table.concat(s,',')",
-      // 5. 当前出战侠客的 Track 相关字段（只读）
-      @"local ok,v=pcall(function() return tostring(PlayerData.GetMainCtrlPlayerID()) end) return tostring(ok)..'|'..tostring(v)",
-      // 6. SuitExternalRepresentTable / TrackIndex 只读查询
-      @"return tostring(TableManager and TableManager.Instance and TableManager.Instance.SuitExternalRepresentTable)"
+      // 1-3. 超武数据结构（只读，拿完整 ID 列表）
+      @"local s={} for k,v in pairs(UISuperWeaponData or {}) do s[#s+1]=tostring(k)..'='..tostring(v) end return table.concat(s,',')",
+      @"local s={} for k,v in pairs(UISuperWeaponTab or {}) do s[#s+1]=tostring(k)..'='..tostring(v) end return table.concat(s,',')",
+      @"return tostring(SuperWeaponShopType)",
+      // 4. 当前 Track ID（装备前）
+      @"local ok,v=pcall(function() return FitOnData.GetMainCharacterFitOnWeaponTrackRepresent() end) return 'BEFORE='..tostring(v)",
+      // 5. ★ 在任意场景装备 200010 + 推 ChangeWeaponTrackRepresent(318)
+      @"FitOnData.MainCharacterFitOnWeaponTrackRepresent(200010); UIHelper.PushEvent(UIEventType.ChangeWeaponTrackRepresent,0,0); return 'SUPER_OK'",
+      // 6. 确认是否真的设置成功
+      @"local ok,v=pcall(function() return FitOnData.GetMainCharacterFitOnWeaponTrackRepresent() end) return 'AFTER='..tostring(v)",
+      // 7. GetMainCharacterFitOnInfo 看当前装扮信息
+      @"local ok,v=pcall(function() return tostring(FitOnData.GetMainCharacterFitOnInfo()) end) return tostring(ok)..'|'..tostring(v)"
     ];
     for (NSString *code in tests) {
         void *r = NULL;
@@ -974,10 +973,10 @@ static UIView *xkeWardBox = nil;
         NSString *content = XKEReadStr(r);
         [out appendFormat:@"%@\n   -> %@\n   -> 值: %@\n\n", code, XKEDescObj(r), content ?: @"(非字符串)"];
     }
-    [out appendString:@"★ 用法：在练功关穿戴超武特效后点本按钮，第3段应能读出当前 Track ID。\n本版不会改动任何特效（已去掉 MainCharacterFitOnWeaponTrackRepresent(1) 覆盖调用）。"];
+    [out appendString:@"★ 第5段会在当前场景装备超武 Track ID 200010 并推事件；看打击特效/技能按钮颜色有无变化。\n若 AFTER=200010 且特效出现，就能做「超武」类别了。"];
     [UIPasteboard generalPasteboard].string = out;
     XKELog(@"%@", out);
-    xkeStatus.text = @"Track ID 抓取结果已复制→粘贴发我";
+    xkeStatus.text = @"超武验证结果已复制→粘贴发我";
 }
 - (void)cat0:(id)s { [self reloadCat:0]; }
 - (void)cat1:(id)s { [self reloadCat:1]; }
@@ -1215,7 +1214,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v26 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
+    XKELog(@"v27 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -1240,7 +1239,7 @@ static UIWindowScene *XKERealSceneLocal(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v26 注入 ===");
+    XKELog(@"=== XKE v27 注入 ===");
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         @try { XKEBuildUI(); }
