@@ -950,22 +950,22 @@ static UIView *xkeWardBox = nil;
 }
 - (void)luaProbe:(id)s {
     NSMutableString *out = [NSMutableString string];
-    [out appendFormat:@"=== 超武/特效探测 v25 ===\nbase=0x%lx\nklass=%p\n",
+    [out appendFormat:@"=== 超武 Track ID 抓取 v26（只读，无副作用）===\nbase=0x%lx\nklass=%p\n",
      (unsigned long)XKEBase(), XKEStringKlass()];
     NSArray *tests = @[
       // 1. FitOnData 完整方法列表（长度上限已放开）
       @"local s={} for k,v in pairs(FitOnData) do s[#s+1]=tostring(k) end return table.concat(s,',')",
-      // 2. GetMainCharacterFitOnWeaponTrackRepresent 是什么 / 返回值
+      // 2. GetMainCharacterFitOnWeaponTrackRepresent 的类型与返回值（★ 抓当前 Track ID）
       @"return tostring(FitOnData.GetMainCharacterFitOnWeaponTrackRepresent)",
       @"local ok,v=pcall(function() return FitOnData.GetMainCharacterFitOnWeaponTrackRepresent() end) return tostring(ok)..'|'..tostring(v)",
-      // 3. 全局里含 Track/SuperWeapon/AniTrack 的键
-      @"local s={} for k,v in pairs(_G) do local t=tostring(k) if string.find(t,'Track') or string.find(t,'SuperWeapon') then s[#s+1]=t end end return table.concat(s,',')",
-      // 4. Lua2CS 里含 Track 的键
+      // 3. Lua2CS 里含 Track/Get 的键
       @"local s={} for k,v in pairs(Lua2CS) do local t=tostring(k) if string.find(t,'Track') then s[#s+1]=t end end return table.concat(s,',')",
-      // 5. 试「Track装备 + 推 ChangeWeaponTrackRepresent 事件」组合
-      @"Lua2CS.MainCharacterFitOnWeaponTrackRepresent(1); UIHelper.PushEvent(UIEventType.ChangeWeaponTrackRepresent,0,0); return 'TRACKPUSH'",
-      // 6. 试 FitOnAniTrackWeaponRepresent（需 playerID）
-      @"local ok,v=pcall(function() return Lua2CS.FitOnAniTrackWeaponRepresent(0,1) end) return tostring(ok)..'|'..tostring(v)"
+      // 4. _G 里含 Track/SuperWeapon/AniTrack 的键
+      @"local s={} for k,v in pairs(_G) do local t=tostring(k) if string.find(t,'Track') or string.find(t,'SuperWeapon') then s[#s+1]=t end end return table.concat(s,',')",
+      // 5. 当前出战侠客的 Track 相关字段（只读）
+      @"local ok,v=pcall(function() return tostring(PlayerData.GetMainCtrlPlayerID()) end) return tostring(ok)..'|'..tostring(v)",
+      // 6. SuitExternalRepresentTable / TrackIndex 只读查询
+      @"return tostring(TableManager and TableManager.Instance and TableManager.Instance.SuitExternalRepresentTable)"
     ];
     for (NSString *code in tests) {
         void *r = NULL;
@@ -974,10 +974,10 @@ static UIView *xkeWardBox = nil;
         NSString *content = XKEReadStr(r);
         [out appendFormat:@"%@\n   -> %@\n   -> 值: %@\n\n", code, XKEDescObj(r), content ?: @"(非字符串)"];
     }
-    [out appendString:@"第5段会装备 Track ID=1 并推 ChangeWeaponTrackRepresent(318) 事件，看技能特效/按钮颜色有无变化。"];
+    [out appendString:@"★ 用法：在练功关穿戴超武特效后点本按钮，第3段应能读出当前 Track ID。\n本版不会改动任何特效（已去掉 MainCharacterFitOnWeaponTrackRepresent(1) 覆盖调用）。"];
     [UIPasteboard generalPasteboard].string = out;
     XKELog(@"%@", out);
-    xkeStatus.text = @"特效探测结果已复制→粘贴发我";
+    xkeStatus.text = @"Track ID 抓取结果已复制→粘贴发我";
 }
 - (void)cat0:(id)s { [self reloadCat:0]; }
 - (void)cat1:(id)s { [self reloadCat:1]; }
@@ -1173,19 +1173,29 @@ static void XKEBuildUI(void) {
     [xkePass addSubview:xkeListBtn];
 
     // 「装扮」按钮（ID 对照表左边，贴文字）
-    xkeWardBtn = [UIButton buttonWithType:UIButtonTypeCustom];
-    [xkeWardBtn setFrame:CGRectMake(lc.x - lw/2 - gap - ww, lc.y - lh/2, ww, lh)];
+    xkeWardBtn = [XKEDragBtn buttonWithType:UIButtonTypeCustom];
+    CGFloat wardX = lc.x - lw/2 - gap - ww;
+    NSString *wps = [[NSUserDefaults standardUserDefaults] stringForKey:@"xke_ward_pos2"];
+    if (wps) { NSArray *a=[wps componentsSeparatedByString:@","]; if (a.count==2) wardX=[a[0] floatValue]-ww/2; }
+    [xkeWardBtn setFrame:CGRectMake(wardX, lc.y - lh/2, ww, lh)];
+    [(XKEDragBtn *)xkeWardBtn setPosKey:@"xke_ward_pos2"];
     [xkeWardBtn setTitle:@"装扮" forState:UIControlStateNormal];
     [xkeWardBtn setTitleColor:[UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1] forState:UIControlStateNormal];
     [xkeWardBtn setBackgroundColor:[UIColor colorWithWhite:0.15 alpha:0.8]];
     [[xkeWardBtn layer] setCornerRadius:6];
     [[xkeWardBtn titleLabel] setFont:fSmall];
     [xkeWardBtn addTarget:xkeWardrobeHelper action:@selector(open:) forControlEvents:UIControlEventTouchUpInside];
+    [xkeWardBtn addGestureRecognizer:[[UIPanGestureRecognizer alloc]
+                                      initWithTarget:xkeWardBtn action:@selector(onPan:)]];
     [xkePass addSubview:xkeWardBtn];
 
     // 「新建」按钮：★ 放到 ID 对照表右边，不可移动（长按动态添加）
-    xkeNewBtn = [UIButton buttonWithType:UIButtonTypeCustom];
-    [xkeNewBtn setFrame:CGRectMake(lc.x + lw/2 + gap, lc.y - lh/2, nw, lh)];
+    xkeNewBtn = [XKEDragBtn buttonWithType:UIButtonTypeCustom];
+    CGFloat newX = lc.x + lw/2 + gap;
+    NSString *nps = [[NSUserDefaults standardUserDefaults] stringForKey:@"xke_new_pos2"];
+    if (nps) { NSArray *a=[nps componentsSeparatedByString:@","]; if (a.count==2) newX=[a[0] floatValue]-nw/2; }
+    [xkeNewBtn setFrame:CGRectMake(newX, lc.y - lh/2, nw, lh)];
+    [(XKEDragBtn *)xkeNewBtn setPosKey:@"xke_new_pos2"];
     [xkeNewBtn setTitle:@"新建" forState:UIControlStateNormal];
     [xkeNewBtn setTitleColor:[UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1] forState:UIControlStateNormal];
     [xkeNewBtn setBackgroundColor:[UIColor colorWithWhite:0.15 alpha:0.85]];
@@ -1195,6 +1205,8 @@ static void XKEBuildUI(void) {
                                          initWithTarget:xkeHelper action:@selector(onNewLong:)];
     [nlp setMinimumPressDuration:0.7];
     [xkeNewBtn addGestureRecognizer:nlp];
+    [xkeNewBtn addGestureRecognizer:[[UIPanGestureRecognizer alloc]
+                                     initWithTarget:xkeNewBtn action:@selector(onPan:)]];
     [xkePass addSubview:xkeNewBtn];
 
     // 状态提示对象保留（各处赋值安全），但★ 不再显示绿色状态字
@@ -1203,7 +1215,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v25 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
+    XKELog(@"v26 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -1228,7 +1240,7 @@ static UIWindowScene *XKERealSceneLocal(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v25 注入 ===");
+    XKELog(@"=== XKE v26 注入 ===");
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         @try { XKEBuildUI(); }
