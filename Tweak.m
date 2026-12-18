@@ -1103,10 +1103,14 @@ static NSDictionary *XKESuperNames(void) {
       // 5. 试推 ExteriorWearResult(382)
       @"local ok,v=pcall(function() UIHelper.PushEvent(UIEventType.ExteriorWearResult,1) return 'ok' end) return tostring(ok)..'|'..tostring(v)",
       // 6. 找 UIManager 的当前面板列表（可能含 HUD）
-      @"local ok,v=pcall(function() return tostring(UIManager.GetPanel('UIMain')) end) return tostring(ok)..'|'..tostring(v)"
+      @"local ok,v=pcall(function() return tostring(UIManager.GetPanel('UIMain')) end) return tostring(ok)..'|'..tostring(v)",
+      // 7-9. 直接调 UIBaseUserPortrait 的刷新函数（各种参数形式）
+      @"local ok,v=pcall(function() UIBaseUserPortrait:UpdatePortraitIcon(4) return 'ok' end) return 'colon1='..tostring(ok)..'|'..tostring(v)",
+      @"local ok,v=pcall(function() UIBaseUserPortrait.UpdatePortraitIcon(4) return 'ok' end) return 'dot1='..tostring(ok)..'|'..tostring(v)",
+      @"local ok,v=pcall(function() UIBaseUserPortrait:UpdatePortraitAndFrameIcon(4,0) return 'ok' end) return 'both='..tostring(ok)..'|'..tostring(v)"
     };
     [out appendString:@"\n=== HUD 头像对象 / 本地刷新 ===\n"];
-    for (int i = 0; i < 6; i++) {
+    for (int i = 0; i < 9; i++) {
         void *r = NULL;
         @try { r = XKERunLua(luaExtras[i]); }
         @catch (NSException *e) { [out appendFormat:@"异常 %@\n", [e reason]]; continue; }
@@ -1289,6 +1293,19 @@ static NSDictionary *XKESuperNames(void) {
         @try { XKEApplyWardrobe(cat, iid); }
         @catch (NSException *e) { XKELog(@"试穿异常: %@", [e reason]); }
         xkeStatus.text = [NSString stringWithFormat:@"已本地试穿 %d（别人看不到）", iid];
+        // ★ 外装：查官方映射拿头像ID，让 HUD 头像本地跟着变
+        if (cat == 0) {
+            int32_t pid = 0;
+            @try { pid = XKEPortraitIDByExterior(iid); }
+            @catch (NSException *e) { XKELog(@"头像映射异常: %@", [e reason]); }
+            if (pid > 0) {
+                NSString *lua = [NSString stringWithFormat:
+                  @"local ok,v=pcall(function() if UIBaseUserPortrait and UIBaseUserPortrait.UpdatePortraitIcon then "
+                   "UIBaseUserPortrait.UpdatePortraitIcon(%d); return 'called' end return 'nofn' end) return tostring(ok)..'|'..tostring(v)", pid];
+                @try { XKERunLua(lua); } @catch (NSException *e) { XKELog(@"头像刷新异常: %@", [e reason]); }
+                XKELog(@"外装%d -> 头像%d 已尝试刷新", iid, pid);
+            }
+        }
     }
 }
 @end
@@ -1487,7 +1504,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v48 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
+    XKELog(@"v49 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -1551,7 +1568,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v48 注入 ===");
+    XKELog(@"=== XKE v49 注入 ===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
