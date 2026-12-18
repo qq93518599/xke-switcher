@@ -487,7 +487,12 @@ static NSArray *xkeWardrobeAll = nil;
 static UILabel *xkeWardrobeTitle = nil, *xkeStatus = nil;
 static NSMutableArray *xkeHeroBtns = nil;   // 所有侠客按钮（按 slot 顺序）
 static UIButton *xkeNewBtn = nil, *xkeListBtn = nil, *xkeWardBtn = nil;
+static UIButton *xkeHideBtn = nil;
 static UILabel *xkeHintLabel = nil;         // 绿字（挂在 listBtn 下方）
+static BOOL xkeAllHidden = NO;   // 全部按键隐藏状态
+static void XKESetAllHidden(BOOL hidden);
+static void XKERebuildHitTable(void);
+
 static XKEHitTable *xkeHitForWindow(void) { return &gHit; }
 
 #pragma mark - ===== 自定义 Window =====
@@ -601,6 +606,7 @@ static void XKESavePos(int slot, CGPoint c) {
 - (void)maskTap:(UITapGestureRecognizer *)g;
 - (void)listHeroes:(id)s;
 - (void)onNewLong:(UILongPressGestureRecognizer *)g;
+- (void)hideAll:(id)s;
 @property (nonatomic, strong) UITextField *tf;
 @property (nonatomic, strong) UITextField *nameTf;
 @property (nonatomic, assign) int slot;
@@ -642,7 +648,7 @@ static XKEHelper *xkeHelper = nil;
 }
 - (void)delEdit:(id)s {
     int n = XKEHeroCount();
-    if (self.slot < 3 || self.slot >= n) { [self closeEdit:nil]; return; }
+    if (self.slot < 0 || self.slot >= n || n <= 1) { [self closeEdit:nil]; return; }
     UIButton *b = [xkeHeroBtns objectAtIndex:self.slot];
     [b removeFromSuperview];
     [xkeHeroBtns removeObjectAtIndex:self.slot];
@@ -679,6 +685,9 @@ static XKEHelper *xkeHelper = nil;
 - (void)onNewLong:(UILongPressGestureRecognizer *)g {
     if (g.state == UIGestureRecognizerStateBegan) XKEBuildEdit(XKEHeroCount(), YES);
 }
+- (void)hideAll:(id)s {
+    XKESetAllHidden(YES);   // 按音量键恢复
+}
 @end
 
 #pragma mark - ===== 输入 ID 对话框 =====
@@ -687,8 +696,7 @@ static void XKEBuildEdit(int slot, BOOL isNew) {
     xkeHelper.slot = slot; xkeHelper.isNew = isNew;
     CGRect sf = [xkeWindow bounds];
     CGFloat bw = 240;
-    BOOL hasDel = (!isNew && slot >= 3);
-    CGFloat bh = hasDel ? 184 : 152;
+    CGFloat bh = 152;
     editMask = [[UIView alloc] initWithFrame:sf];
     [editMask setBackgroundColor:[UIColor colorWithWhite:0 alpha:0.45]];
     [xkeWindow addSubview:editMask];
@@ -753,15 +761,17 @@ static void XKEBuildEdit(int slot, BOOL isNew) {
     [cl addTarget:xkeHelper action:@selector(closeEdit:) forControlEvents:UIControlEventTouchUpInside];
     [editBox addSubview:cl];
 
-    if (hasDel) {
-        UIButton *del = [UIButton buttonWithType:UIButtonTypeSystem];
-        [del setFrame:CGRectMake(10, 100, bw-20, 30)];
-        [del setTitle:@"删除此按钮" forState:UIControlStateNormal];
-        [del setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
-        [del setBackgroundColor:[UIColor colorWithRed:0.65 green:0.2 blue:0.2 alpha:1]];
-        [[del titleLabel] setFont:[UIFont boldSystemFontOfSize:12]];
-        [del addTarget:xkeHelper action:@selector(delEdit:) forControlEvents:UIControlEventTouchUpInside];
-        [editBox addSubview:del];
+    // ★ 右上角叉号：点一下删除这个切人按钮（新建弹框不显示）
+    if (!isNew) {
+        UIButton *x = [UIButton buttonWithType:UIButtonTypeSystem];
+        [x setFrame:CGRectMake(bw-32, 2, 28, 26)];
+        [x setTitle:@"✕" forState:UIControlStateNormal];
+        [x setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+        [x setBackgroundColor:[UIColor colorWithRed:0.75 green:0.15 blue:0.15 alpha:1]];
+        [[x layer] setCornerRadius:6];
+        [[x titleLabel] setFont:[UIFont boldSystemFontOfSize:13]];
+        [x addTarget:xkeHelper action:@selector(delEdit:) forControlEvents:UIControlEventTouchUpInside];
+        [editBox addSubview:x];
     }
 }
 
@@ -830,37 +840,40 @@ static UIView *xkeWardBox = nil;
 
 @implementation XKEWardrobeHelper
 // 按 group 分组：外装/武器按侠客ID顺序，通用按 月/日/萝 固定顺序；组内按 sort(款式序号)
-// ★ 超武名字映射表（按 ID 索引）：先留空，用户逐个查到名字后一次性补进来
+// ★ 超武名字映射表（按 ID 索引）：留空，用户查到更准的名字后覆盖 XKEForceName 的结果
 static NSDictionary *XKESuperNames(void) {
     static NSDictionary *m = nil;
     if (!m) m = @{
-        // 例：@100010:@"祁进·红超武", @200010:@"黑紫特效",
+        // 例：@100010:@"祁进·红超武",
     };
     return m;
 }
+// ★ 四个组：每组一个 ID 段 + 一个函数（外观=Represent / 特效=TrackRepresent）
+//   超武外观 100001~100050(50) / 复刻外观 200001~200039(38,缺200038)
+//   超武特效 100001~100050(50) / 复刻特效 200001~200039(38,缺200038)
+//   名字按 50 侠客表(PLAYER_FORCE_ID) 依序号套用，100010=祁进 已验证
 - (NSArray *)superWeaponItems {
-    NSString *lua = @"local s={} for k,v in pairs(UISuperWeaponTab or {}) do s[#s+1]=tostring(k) end return table.concat(s,',')";
-    void *r = NULL;
-    @try { r = XKERunLua(lua); } @catch (NSException *e) { XKELog(@"超武表读取异常: %@", [e reason]); }
-    NSString *ids = XKEReadStr(r) ?: @"";
     NSDictionary *nameMap = XKESuperNames();
     NSMutableArray *items = [NSMutableArray array];
-    for (NSString *sid in [ids componentsSeparatedByString:@","]) {
-        int iid = [sid intValue];
-        if (iid <= 0) continue;
-        int seq = (iid >= 200000) ? (iid - 200000) : (iid - 100000);  // 序号
-        int oid = (iid >= 200000) ? (iid - 100000) : iid;
-        int tid = (iid >= 200000) ? iid : (iid + 100000);
-        BOOL isFx = (iid >= 200000);
-        NSString *grp = isFx ? @"超武特效" : @"超武外观";
-        // ★ 每行只显示「ID + 序号」，不再混写外观+特效
-        NSString *nm = nameMap[@(iid)] ?: [NSString stringWithFormat:@"%d · 序号%d", iid, seq];
-        NSString *sub = [NSString stringWithFormat:@"ID%d · 序号%d", iid, seq];
-        [items addObject:@{@"id":@(iid), @"name":nm,
-                           @"group":grp, @"sub":sub, @"cat":@3, @"sort":@(iid),
-                           @"oid":@(oid), @"tid":@(tid)}];
+    struct { const char *grp; int base; int count; const char *fn; } defs[] = {
+        {"超武外观", 100000, 50, "EX"},
+        {"复刻外观", 200000, 39, "EX"},
+        {"超武特效", 100000, 50, "FX"},
+        {"复刻特效", 200000, 39, "FX"},
+    };
+    for (int d = 0; d < 4; d++) {
+        for (int seq = 1; seq <= defs[d].count; seq++) {
+            if (defs[d].base == 200000 && seq == 38) continue;   // 200038 不存在
+            int iid = defs[d].base + seq;
+            NSString *nm = nameMap[@(iid)] ?: XKEForceName(seq);
+            NSString *sub = [NSString stringWithFormat:@"ID%d · 序号%d", iid, seq];
+            [items addObject:@{@"id":@(iid), @"name":nm,
+                               @"group":[NSString stringWithUTF8String:defs[d].grp],
+                               @"sub":sub, @"cat":@3, @"sort":@(seq),
+                               @"func":[NSString stringWithUTF8String:defs[d].fn]}];
+        }
     }
-    XKELog(@"超武条目 %lu 个", (unsigned long)items.count);
+    XKELog(@"超武四组共 %lu 条", (unsigned long)items.count);
     return items;
 }
 - (void)reloadCat:(int)c {
@@ -885,8 +898,8 @@ static NSDictionary *XKESuperNames(void) {
             return [x compare:y];
         }];
     } else if (c == 3) {
-        // ★ 超武：外观组在前、特效组在后
-        NSArray *order = @[@"超武外观", @"超武特效"];
+        // ★ 超武四组顺序：超武外观 / 复刻外观 / 超武特效 / 复刻特效
+        NSArray *order = @[@"超武外观", @"复刻外观", @"超武特效", @"复刻特效"];
         keys = [keys sortedArrayUsingComparator:^NSComparisonResult(NSString *x, NSString *y) {
             NSUInteger ix = [order indexOfObject:x], iy = [order indexOfObject:y];
             if (ix == NSNotFound) ix = 99;
@@ -1152,8 +1165,8 @@ static NSDictionary *XKESuperNames(void) {
     int32_t iid = (int32_t)[d[@"id"] intValue];
     int cat = [d[@"cat"] intValue];
     if (cat == 3) {
-        // ★ 各管各的：外观行只装外观，特效行只装特效
-        BOOL isFx = (iid >= 200000);
+        // ★ 按「所在组」决定函数，传该行自己的 ID
+        BOOL isFx = [d[@"func"] isEqualToString:@"FX"];
         NSString *lua = isFx
           ? [NSString stringWithFormat:
               @"FitOnData.MainCharacterFitOnWeaponTrackRepresent(%d); UIHelper.PushEvent(UIEventType.ChangeWeaponTrackRepresent,0,0); return 'FX'", iid]
@@ -1172,12 +1185,24 @@ static NSDictionary *XKESuperNames(void) {
 #pragma mark - ===== 构建 UI =====
 static void XKERebuildHitTable(void) {
     NSMutableArray *views = [NSMutableArray array];
-    if (xkeHeroBtns) [views addObjectsFromArray:xkeHeroBtns];
-    if (xkeNewBtn)  [views addObject:xkeNewBtn];
-    if (xkeListBtn) [views addObject:xkeListBtn];
-    if (xkeWardBtn) [views addObject:xkeWardBtn];
+    if (!xkeAllHidden) {
+        if (xkeHeroBtns) [views addObjectsFromArray:xkeHeroBtns];
+        if (xkeNewBtn && !xkeNewBtn.hidden)  [views addObject:xkeNewBtn];
+        if (xkeListBtn && !xkeListBtn.hidden) [views addObject:xkeListBtn];
+        if (xkeWardBtn && !xkeWardBtn.hidden) [views addObject:xkeWardBtn];
+        if (xkeHideBtn && !xkeHideBtn.hidden) [views addObject:xkeHideBtn];
+    }
     XKEHitRebuild(views);
 }
+// ★ 隐藏/显示全部悬浮按键；隐藏时命中表清空 -> 区域完全穿透到游戏
+static void XKESetAllHidden(BOOL hidden) {
+    xkeAllHidden = hidden;
+    for (UIView *v in @[xkeListBtn, xkeWardBtn, xkeNewBtn, xkeHideBtn]) if (v) [v setHidden:hidden];
+    for (UIView *v in xkeHeroBtns) if ([v isKindOfClass:[UIView class]]) [v setHidden:hidden];
+    XKERebuildHitTable();
+    XKELog(@"全部按键%@", hidden ? @"已隐藏" : @"已恢复");
+}
+
 static void XKEAddHeroButton(int slot) {
     CGSize ls = [xkePass bounds].size;
     CGFloat sz = 42;
@@ -1197,9 +1222,9 @@ static void XKEAddHeroButton(int slot) {
     [b setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
     [b setBackgroundColor:[UIColor colorWithRed:0.12 green:0.48 blue:0.85 alpha:0.35]];  // 半透明
     [[b layer] setCornerRadius:8];
-    [[b layer] setBorderColor:[UIColor colorWithRed:0.95 green:0.78 blue:0.25 alpha:0.6].CGColor];
-    [[b layer] setBorderWidth:1];
-    [[b titleLabel] setFont:[UIFont boldSystemFontOfSize:12]];   // 自定义名称字体调大
+    [[b layer] setBorderColor:[UIColor colorWithRed:0.95 green:0.78 blue:0.25 alpha:0.9].CGColor];
+    [[b layer] setBorderWidth:2.5];   // 边框加粗
+    [[b titleLabel] setFont:[UIFont boldSystemFontOfSize:14]];   // 文字再加两号
     [[b titleLabel] setNumberOfLines:2];
     [[b titleLabel] setLineBreakMode:NSLineBreakByTruncatingTail];
     [b addTarget:b action:@selector(onTap) forControlEvents:UIControlEventTouchUpInside];
@@ -1319,13 +1344,31 @@ static void XKEBuildUI(void) {
                                      initWithTarget:xkeNewBtn action:@selector(onPan:)]];
     [xkePass addSubview:xkeNewBtn];
 
+    // ★「隐藏」按钮：装扮按钮左边；点一下隐藏全部按键（含自己），按音量键恢复
+    CGFloat hw = fitW(@"隐藏", fSmall, 12);
+    xkeHideBtn = [XKEDragBtn buttonWithType:UIButtonTypeCustom];
+    CGFloat hideX = wardX - gap - hw;
+    NSString *hps = [[NSUserDefaults standardUserDefaults] stringForKey:@"xke_hide_pos"];
+    if (hps) { NSArray *a=[hps componentsSeparatedByString:@","]; if (a.count==2) hideX=[a[0] floatValue]-hw/2; }
+    [xkeHideBtn setFrame:CGRectMake(hideX, lc.y - lh/2, hw, lh)];
+    [(XKEDragBtn *)xkeHideBtn setPosKey:@"xke_hide_pos"];
+    [xkeHideBtn setTitle:@"隐藏" forState:UIControlStateNormal];
+    [xkeHideBtn setTitleColor:[UIColor colorWithRed:0.95 green:0.55 blue:0.3 alpha:1] forState:UIControlStateNormal];
+    [xkeHideBtn setBackgroundColor:[UIColor colorWithWhite:0.15 alpha:0.8]];
+    [[xkeHideBtn layer] setCornerRadius:6];
+    [[xkeHideBtn titleLabel] setFont:fSmall];
+    [xkeHideBtn addTarget:xkeHelper action:@selector(hideAll:) forControlEvents:UIControlEventTouchUpInside];
+    [xkeHideBtn addGestureRecognizer:[[UIPanGestureRecognizer alloc]
+                                      initWithTarget:xkeHideBtn action:@selector(onPan:)]];
+    [xkePass addSubview:xkeHideBtn];
+
     // 状态提示对象保留（各处赋值安全），但★ 不再显示绿色状态字
     xkeStatus = [[UILabel alloc] initWithFrame:CGRectMake(0,0,1,1)];
     [xkeStatus setHidden:YES];
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v33 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
+    XKELog(@"v34 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -1348,9 +1391,24 @@ static UIWindowScene *XKERealSceneLocal(void) {
     return nil;
 }
 
+
+// ★ 音量键恢复：系统音量变化时把所有按键显示回来
+static void XKESetupVolumeListener(void) {
+    Class cls = NSClassFromString(@"AVSystemController");
+    if (cls && [cls respondsToSelector:@selector(sharedAVSystemController)])
+        (void)[cls performSelector:@selector(sharedAVSystemController)];
+    [[NSNotificationCenter defaultCenter]
+        addObserverForName:@"AVSystemController_SystemVolumeDidChangeNotification"
+                    object:nil queue:[NSOperationQueue mainQueue]
+                usingBlock:^(NSNotification *note) {
+                    if (xkeAllHidden) XKESetAllHidden(NO);
+                }];
+}
+
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v33 注入 ===");
+    XKELog(@"=== XKE v34 注入 ===");
+    XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         @try { XKEBuildUI(); }
