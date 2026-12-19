@@ -1035,7 +1035,7 @@ static NSDictionary *XKESuperNames(void) {
     [xkeWardBox addSubview:tip];
     UIButton *lp = [UIButton buttonWithType:UIButtonTypeSystem];
     [lp setFrame:CGRectMake(pw-86, 66, 78, 26)];
-    [lp setTitle:@"特效全集" forState:UIControlStateNormal];
+    [lp setTitle:@"特效索引" forState:UIControlStateNormal];
     [lp setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
     [lp setBackgroundColor:[UIColor colorWithRed:0.48 green:0.25 blue:0.68 alpha:1]];
     [[lp layer] setCornerRadius:6];
@@ -1081,22 +1081,22 @@ static NSDictionary *XKESuperNames(void) {
     if (xkeWardBox && !XKEHitContains(p, [xkeWardBox frame])) [self close:nil];
 }
 - (void)luaProbe:(id)s {
-    // ★ v81 只读：查游戏真实超武/特效 ID 集合（不改任何状态）
+    // ★ v82 只读：从 WeaponRepresentTable 找真超武特效行（FxIndex/AniTrackID）
     NSMutableString *out = [NSMutableString string];
-    [out appendFormat:@"=== 超武特效全集探测 v81 ===\nbase=0x%lx\n", (unsigned long)XKEBase()];
+    [out appendFormat:@"=== 特效索引探测 v82 ===\nbase=0x%lx\n", (unsigned long)XKEBase()];
     NSArray *tests = @[
-      // 1. UISuperWeaponTab 全部 key + 关键字段
-      @"local s={} local n=0 for k,v in pairs(UISuperWeaponTab or {}) do local t=tostring(k) local bw=tostring(v.bSuperWeapon) local ic=tostring(v.nIconIdx) local wr=tostring(v.nWeaponRepresentID) s[#s+1]=t..'{bw='..bw..',ic='..ic..',wr='..wr..'}' n=n+1 if n>=60 then break end end return 'tab:'..table.concat(s,';')",
-      // 2. 只列 bSuperWeapon=true 的 ID
-      @"local s={} for k,v in pairs(UISuperWeaponTab or {}) do if v.bSuperWeapon then s[#s+1]=tostring(k) end end return 'super:'..table.concat(s,',')",
-      // 3. 按 nIconIdx 分组统计
-      @"local g={} for k,v in pairs(UISuperWeaponTab or {}) do local i=tostring(v.nIconIdx or '?') if not g[i] then g[i]={} end g[i][#g[i]+1]=tostring(k) end local s={} for i,a in pairs(g) do s[#s+1]='ic'..i..'='..table.concat(a,',') end return 'icons:'..table.concat(s,';')",
-      // 4. WeaponRepresentTableVo 的 AniTrackID/FxIndex（C# 表，Lua 侧）
-      @"local ok,v=pcall(function() local t=TableManager.Instance.WeaponRepresentTable local a=t:GetTableList() local s={} local n=math.min(#a,60) for i=1,n do local vo=a[i] local an=tostring(vo.AniTrackID or '?') local fx=tostring(vo.FxIndex or '?') local rid=tostring(vo.RepresentID or vo.nID or '?') s[#s+1]=rid..':'..an..':'..fx end return 'count='..tostring(#a)..'|wr:'..table.concat(s,';') end) return tostring(ok)..'|'..tostring(v)",
-      // 5. 当前玩家 Track ID / 外装 ID
-      @"local ok,v=pcall(function() return 'track='..tostring(FitOnData.GetMainCharacterFitOnWeaponTrackRepresent()) end) return tostring(ok)..'|'..tostring(v)",
-      // 6. UISuperWeaponData 里特效相关字段
-      @"local s={} for k,v in pairs(UISuperWeaponData or {}) do local t=tostring(k) if type(v)=='table' then s[#s+1]=t..'=table('..tostring(#v)..')' end end return 'swd:'..table.concat(s,',')"
+      // 1. FxIndex 取值分布
+      @"local ok,v=pcall(function() local a=TableManager.Instance.WeaponRepresentTable:GetTableList() local g={} for i=1,#a do local f=tostring(a[i].FxIndex or '?') g[f]=(g[f] or 0)+1 end local s={} for f,n in pairs(g) do s[#s+1]=f..':'..tostring(n) end return 'count='..tostring(#a)..'|'..table.concat(s,',') end) return tostring(ok)..'|'..tostring(v)",
+      // 2. AniTrackID 取值分布
+      @"local ok,v=pcall(function() local a=TableManager.Instance.WeaponRepresentTable:GetTableList() local g={} for i=1,#a do local f=tostring(a[i].AniTrackID or '?') g[f]=(g[f] or 0)+1 end local s={} for f,n in pairs(g) do s[#s+1]=f..':'..tostring(n) end return table.concat(s,',') end) return tostring(ok)..'|'..tostring(v)",
+      // 3. FxIndex~=0 的全部行（最多 100 条）
+      @"local ok,v=pcall(function() local a=TableManager.Instance.WeaponRepresentTable:GetTableList() local s={} local n=0 for i=1,#a do local vo=a[i] if (vo.FxIndex or 0)~=0 then s[#s+1]=tostring(vo.RepresentID or vo.nID or '?')..':an'..tostring(vo.AniTrackID or '?')..':fx'..tostring(vo.FxIndex) n=n+1 if n>=100 then break end end end return 'n='..tostring(n)..'|'..table.concat(s,';') end) return tostring(ok)..'|'..tostring(v)",
+      // 4. AniTrackID~=1 的全部行（最多 100 条）
+      @"local ok,v=pcall(function() local a=TableManager.Instance.WeaponRepresentTable:GetTableList() local s={} local n=0 for i=1,#a do local vo=a[i] if (vo.AniTrackID or 1)~=1 then s[#s+1]=tostring(vo.RepresentID or vo.nID or '?')..':an'..tostring(vo.AniTrackID)..':fx'..tostring(vo.FxIndex or '?') n=n+1 if n>=100 then break end end end return 'n='..tostring(n)..'|'..table.concat(s,';') end) return tostring(ok)..'|'..tostring(v)",
+      // 5. RepresentID 在 100000~300000 区间的行（超武 ID 段）
+      @"local ok,v=pcall(function() local a=TableManager.Instance.WeaponRepresentTable:GetTableList() local s={} local n=0 for i=1,#a do local vo=a[i] local rid=vo.RepresentID or vo.nID or 0 if rid>=100000 then s[#s+1]=tostring(rid)..':an'..tostring(vo.AniTrackID or '?')..':fx'..tostring(vo.FxIndex or '?') n=n+1 if n>=100 then break end end end return 'n='..tostring(n)..'|'..table.concat(s,';') end) return tostring(ok)..'|'..tostring(v)",
+      // 6. UISuperWeaponTab 的 200xxx 段（真特效候选）按序号排序
+      @"local s={} for k,v in pairs(UISuperWeaponTab or {}) do local t=tostring(k) if string.sub(t,1,3)=='200' then s[#s+1]=t..':ic'..tostring(v.nIconIdx) end end table.sort(s) return 'fx:'..table.concat(s,',')"
     ];
     for (NSString *code in tests) {
         NSString *content = @"(nil)";
@@ -1107,7 +1107,7 @@ static NSDictionary *XKESuperNames(void) {
         XKELog(@"%@", line);
     }
     [UIPasteboard generalPasteboard].string = out;
-    xkeStatus.text = @"特效全集已复制→粘贴发我";
+    xkeStatus.text = @"特效索引已复制→粘贴发我";
 }
 
 - (void)cat0:(id)s { [self reloadCat:0]; }
@@ -1491,7 +1491,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v81 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
+    XKELog(@"v82 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -1555,7 +1555,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v81 注入 ===");
+    XKELog(@"=== XKE v82 注入 ===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
