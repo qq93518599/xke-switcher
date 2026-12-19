@@ -1,4 +1,4 @@
-//
+﻿//
 //  XKE v17 — 指尖江湖 iOS：侠客一键切换 + 本地装扮浏览器（单 dylib）
 //  ============================================================================
 //  基址 = _dyld_get_image_header(0)（__TEXT vmaddr 0x100000000 + ASLR slide）
@@ -1091,21 +1091,12 @@ static const int kXKEFi200[] = {
         [cb addTarget:self action:sels[i] forControlEvents:UIControlEventTouchUpInside];
         [xkeWardBox addSubview:cb];
     }
-    // ★ 临时只读探测按钮（函数覆盖，用完即删）
-    UILabel *tip = [[UILabel alloc] initWithFrame:CGRectMake(10, 70, pw-100, 20)];
+    // ★ 探查功能已移除
+    UILabel *tip = [[UILabel alloc] initWithFrame:CGRectMake(10, 70, pw-20, 20)];
     [tip setText:@"点组名折叠 · 点击试穿，切场景会还原"];
     [tip setTextColor:[UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1]];
     [tip setFont:[UIFont systemFontOfSize:9]];
     [xkeWardBox addSubview:tip];
-    UIButton *lp = [UIButton buttonWithType:UIButtonTypeSystem];
-    [lp setFrame:CGRectMake(pw-86, 66, 78, 26)];
-    [lp setTitle:@"反射式" forState:UIControlStateNormal];
-    [lp setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
-    [lp setBackgroundColor:[UIColor colorWithRed:0.48 green:0.25 blue:0.68 alpha:1]];
-    [[lp layer] setCornerRadius:6];
-    [[lp titleLabel] setFont:[UIFont boldSystemFontOfSize:10]];
-    [lp addTarget:self action:@selector(luaProbe:) forControlEvents:UIControlEventTouchUpInside];
-    [xkeWardBox addSubview:lp];
 
     UITableView *tv = [[UITableView alloc] initWithFrame:CGRectMake(8, 94, pw-16, ph-142)
                                                      style:UITableViewStylePlain];
@@ -1145,33 +1136,7 @@ static const int kXKEFi200[] = {
     if (xkeWardBox && !XKEHitContains(p, [xkeWardBox frame])) [self close:nil];
 }
 - (void)luaProbe:(id)s {
-    // ★ v132：反射 param 形式 + 有界函数名 + AniStructTable
-    NSMutableString *out = [NSMutableString string];
-    [out appendFormat:@"=== 反射式 v132 ===\nbase=0x%lx\n", (unsigned long)XKEBase()];
-    NSArray *tests = @[
-      // 1. set_Default 各种 param 形式（每种写完读回并恢复）
-      @"local ok,v=pcall(function() local vo=TableManager.Instance.FxTagTable:GetFxStructTableVo(1) local H=LuaDebugReflectionHelper local cn='FxStructTable.FxStructTableVo' local r={} local forms={ {'direct',function() return H.ExcuteMonoMethodByObj(vo,cn,'set_Default','Effect/Skill/CY/SW01/CY_LJ_Fly01_SW01') end}, {'nil',function() return H.ExcuteMonoMethodByObj(vo,cn,'get_Default',nil) end}, {'twoargs',function() return H.ExcuteMonoMethodByObj(vo,cn,'set_Default','Effect/Skill/CY/SW01/CY_LJ_Fly01_SW01',nil) end} } for _,f in ipairs(forms) do local a,x=pcall(f[2]) local b,d=pcall(function() return vo.Default end) r[#r+1]=f[1]..'='..tostring(a)..':'..tostring(x)..':now='..tostring(b and d or 'NA') pcall(function() vo.Default='Effect/Skill/CY/CY_LJ_Fly01' end) pcall(function() H.ExcuteMonoMethodByObj(vo,cn,'set_Default','Effect/Skill/CY/CY_LJ_Fly01') end) end return table.concat(r,';') end) return tostring(ok)..'|'..tostring(v)",
-      // 2. Lua2CS 里 CreateEffect/Fx 相关函数名（有界 40）
-      @"local s={} local n=0 for _,t in pairs({Lua2CS,Lua2CSData,_G}) do if type(t)=='table' then for k,v in pairs(t) do local ks=tostring(k) if string.find(ks,'CreateEffect') or string.find(ks,'FxTag') or string.find(ks,'AniTag') or string.find(ks,'LoadFromBytes') then s[#s+1]=ks; n=n+1 if n>=40 then break end end end end end return 'n='..tostring(n)..'|'..table.concat(s,',')",
-      // 3. AniStructTable 可达性与结构
-      @"local ok,v=pcall(function() local t=TableManager.Instance.AniStructTable if not t then return 'NOTABLE' end local a=t:GetTableList() local vo=a[1] local s={} local b,n=pcall(function() return vo.nFxID end) s[#s+1]='nFxID='..tostring(b and n or 'NA') local c,d=pcall(function() return vo.ID end) s[#s+1]='ID='..tostring(c and d or 'NA') return 'n='..tostring(#a)..'|'..table.concat(s,',') end) return tostring(ok)..'|'..tostring(v)",
-      // 4. ExcuteMonoMethodByObj 调 FxStructTable.LoadFromBytes / ReleaseExpireVo
-      @"local ok,v=pcall(function() local t=TableManager.Instance.FxTagTable local H=LuaDebugReflectionHelper local r={} for _,m in ipairs({'ReleaseExpireVo','GetRowCount','GetTableName','LoadFromBytes'}) do local a,x=pcall(function() return H.ExcuteMonoMethodByObj(t,'FxStructTable',m,nil) end) r[#r+1]=m..'='..tostring(a)..':'..tostring(x) end return table.concat(r,',') end) return tostring(ok)..'|'..tostring(v)",
-      // 5. Lua 全局表里 Lua/EffectMgr/AnimatorEffect 等（有界）
-      @"local s={} local n=0 for k,v in pairs(_G) do local t=tostring(k) if string.find(t,'Effect') or string.find(t,'AniStruct') or string.find(t,'FxStruct') then s[#s+1]=t..':'..type(v); n=n+1 if n>=40 then break end end end return 'n='..tostring(n)..'|'..table.concat(s,',')",
-      // 6. GetFxPath 输入 weaponRepresentID 对照（1/100010/200010 × index 0/1）
-      @"local r={} for _,f in ipairs({1,2,10,100010,200010}) do for _,ix in ipairs({0,1}) do local a,x=pcall(function() return AppearanceData.GetFxPath(f,ix) end) r[#r+1]=tostring(f)..'/'..tostring(ix)..'='..tostring(a and x or 'ERR') end end return table.concat(r,',')"
-    ];
-    for (NSString *code in tests) {
-        NSString *content = @"(nil)";
-        @try { content = XKEReadStr(XKERunLua(code)) ?: @"(非字符串)"; }
-        @catch (NSException *e) { content = [NSString stringWithFormat:@"异常 %@", [e reason]]; }
-        NSString *line = [NSString stringWithFormat:@"%@ -> %@\n", code, content];
-        [out appendString:line];
-        XKELog(@"%@", line);
-    }
-    [UIPasteboard generalPasteboard].string = out;
-    xkeStatus.text = @"反射式已复制到剪贴板";
+    // 探测入口已移除
 }
 
 - (void)cat0:(id)s { [self reloadCat:0]; }
@@ -1367,6 +1332,17 @@ static const int kXKEFi200[] = {
               //   且 Scene.GetSceneObjectByTemplateID 可安全取到剑气物件
               @"local log={} "
                "local ok=pcall(function() "
+               // ★ v133 根源：反射把 FxTagTable 里剑气普通路径改成超武 SW01 路径
+               "local H=LuaDebugReflectionHelper "
+               "if H then "
+               "local a,lst=pcall(function() return TableManager.Instance.FxTagTable:GetTableList() end) "
+               "if a and lst then local n=0 "
+               "for i=1,#lst do local vo=lst[i] local b,d=pcall(function() return vo.Default end) "
+               "if b and d and string.find(d,'CY_LJ_Fly01') and not string.find(d,'SW01') then "
+               "local p=string.gsub(d,'/CY/CY_LJ_Fly01','/CY/SW01/CY_LJ_Fly01_SW01') "
+               "pcall(function() H.ExcuteMonoMethodByObj(vo,'FxStructTable.FxStructTableVo','set_Default',p) end) "
+               "n=n+1 end end log[#log+1]='fxPathChanged='..tostring(n) end "
+               "end "
                "FitOnData.MainCharacterFitOnWeaponTrackRepresent(%d) "
                // 官方静态：对指定 SceneObject 刷资源；TYPE.AniTrack=2 / Weapon=0
                "local tp={15270,15515,15526,18562,19548,12583,14544,14546,16944,20509,22068,22087,22205} "
