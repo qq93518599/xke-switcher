@@ -1354,7 +1354,7 @@ static const int kXKEFi200[] = {
                "if a and cp then pcall(function() cp.UpdateAniTrack(%d) end) end "
                "if Lua2CS and Lua2CS.MainCharacterFitOnWeaponTrackRepresent then pcall(function() Lua2CS.MainCharacterFitOnWeaponTrackRepresent(%d) end) end "
                "UIHelper.PushEvent(UIEventType.ChangeWeaponTrackRepresent,0,0) "
-               "end) return tostring(ok)..'|'..table.concat(log,';')", iid,iid,iid,iid,iid,iid,iid,iid,iid]
+               "end) return tostring(ok)..'|'..table.concat(log,';')", iid,iid,iid,iid,iid,iid,iid,iid]
           : [NSString stringWithFormat:
               @"FitOnData.MainCharacterFitOnWeaponRepresent(%d); UIHelper.PushEvent(UIEventType.ChangeWeaponRepresent,0,0); return 'EX'", iid];
         @try {
