@@ -1,0 +1,14 @@
+name: Build libXKELite (lite)
+on:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: bash ios_tweak/build_lite.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: libXKELite
+          path: ios_tweak/libXKELite.dylib
