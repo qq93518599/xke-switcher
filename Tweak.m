@@ -295,27 +295,41 @@ static void *XKERunLua(NSString *code) {
     XKEFnRunLua f = (XKEFnRunLua)(XKEBase() + RVA_RUN_LUA_STRING);
     return f(str, NULL);   // 静态方法隐藏 MethodInfo*
 }
-// ★ v115：冒号实例方法 + 定时覆盖持续物件生成时刻
+// ★ v116 最终：常驻刷新（0.8s）+ 切图自停 + 点新行换代 + 补全模板表
 static int gXKEFxGen = 0;
-static void XKEFxRefreshTick(int gen, int iid, int n) {
-    if (gen != gXKEFxGen || n <= 0) return;
+static NSString *gXKEFxScene = nil;   // 启动时的场景 dwID（切图自停用）
+static NSArray *XKEPersistentTemplates(void) {
+    // v107 NpcTable 实测：剑气/圣蝎/平台/小蝎子/剑冲 等持续物件模板，全量补全
+    return @[@15270,@15515,@15526,@18562,@19548,@12583,@14544,@14546,@16944,
+             @20509,@22068,@22087,@22205,@11349,@11354,@11355,@11356,
+             @12520,@13245,@13709,@13717,@14218,@19609,@20220,@20251,
+             @21319,@21578,@21594,@22064,@22986,@23010,@22932,@22628,
+             @22352];
+}
+static void XKEFxRefreshTick(int gen, int iid) {
+    if (gen != gXKEFxGen) return;   // 点新行自动停旧循环
     NSString *lua = [NSString stringWithFormat:
-      @"local tp={15270,15515,15526,18562,19548,12583,14544,14546,16944,20509,22068,22087,22205} "
-       "local id=%d local hit={} "
+      @"local cur=tostring(KScene and KScene.dwID or 'NA') "
+       "if cur~='%@' or not (IsInUIBattleScene and IsInUIBattleScene()) then return 'STOP' end "
+       "local tp={%@} local id=%d local hit={} "
        "for _,t in ipairs(tp) do "
        "local a,so=pcall(function() return Scene.GetSceneObjectByTemplateID(t) end) "
        "if a and so then "
        "pcall(function() so:UpdateWeaponTrackRepresent(id) end) "
        "pcall(function() so:UpdateWeaponRepresent(id) end) "
        "hit[#hit+1]=tostring(t) "
-       "end end return table.concat(hit,',')", iid];
+       "end end return table.concat(hit,',')",
+      gXKEFxScene ?: @"NA",
+      [XKEPersistentTemplates() componentsJoinedByString:@","], iid];
+    NSString *rs = nil;
     @try {
         void *rv = XKERunLua(lua);
-        NSString *rs = XKEReadStr(rv);
-        if (rs && rs.length) XKELog(@"刷物件 gen=%d n=%d hit=%@", gen, n, rs);
+        rs = XKEReadStr(rv);
     } @catch (NSException *e) { XKELog(@"刷物件异常: %@", [e reason]); }
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        XKEFxRefreshTick(gen, iid, n - 1);
+    if ([rs isEqualToString:@"STOP"]) { XKELog(@"刷新停止（切图）gen=%d", gen); return; }
+    if (rs && rs.length) XKELog(@"刷物件 gen=%d hit=%@", gen, rs);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        XKEFxRefreshTick(gen, iid);
     });
 }
 
@@ -432,6 +446,21 @@ static NSString *XKEWeaponType(NSString *res) {
     }
     return m[key] ?: nil;
 }
+// ★ v116：成衣"第N套"改为具体套装名（用户给定顺序 + 截图识别补齐）
+//   规则：按系列出现顺序，簇内第 1~N 套依次取本表第 1~N 个名字
+static NSArray *XKEChengYiNames(void) {
+    return @[@"红楼", @"金雪", @"蓝田", @"墨韵", @"妃栖", @"茶秋", @"绀棠", @"藏莲",
+             @"绝雅", @"盛棠", @"漫罗", @"桥夭", @"雀羽", @"湘忆", @"晓雾", @"篝夜",
+             @"金乌", @"长霄", @"唐宫", @"求凰", @"望阙", @"浣溪", @"芙宴", @"桃筏",
+             @"满堂星", @"挽宸", @"乘烛", @"倾梦", @"醉歌", @"蟠卧-风啸", @"投鞭",
+             @"鹤唳", @"断流",
+             // ↓ 截图识别补齐（系列后续套）
+             @"赤景", @"剖灯", @"烟墨", @"孤离", @"春杏", @"霜枫", @"欢喜", @"燕然",
+             @"昭华", @"沉璧", @"楚天", @"涧生", @"流金", @"夜行", @"燎原", @"子星",
+             @"浮白", @"野兰", @"夏蕊", @"静影", @"遴挑", @"歌乐", @"秦霞", @"云阙",
+             @"洗铅", @"曲水", @"破茧", @"孤云", @"安秋", @"知古", @"轻尘"];
+}
+
 // 通用外装拼音款名 -> 中文（高置信 8 个；其余保留拼音）
 static NSString *XKEGeneralName(NSString *py) {
     static NSDictionary *m = nil;
@@ -1159,6 +1188,7 @@ static NSDictionary *XKESuperNames(void) {
                     if (!a) { a = [NSMutableArray array]; clusters[k] = a; [order addObject:k]; }
                     [a addObject:d];
                 }
+                int gi = 0;   // 全局套序号（按系列出现顺序从头到尾）
                 for (NSString *k in order) {
                     NSArray *a = clusters[k];
                     if (a.count <= 1) {
@@ -1166,6 +1196,7 @@ static NSDictionary *XKESuperNames(void) {
                         NSMutableDictionary *m = [a.firstObject mutableCopy];
                         m[@"type"] = @"item";
                         m[@"variant"] = @(0);
+                        m[@"gi"] = @(gi++);
                         [out addObject:m];
                         continue;
                     }
@@ -1179,6 +1210,7 @@ static NSDictionary *XKESuperNames(void) {
                             NSMutableDictionary *m = [d mutableCopy];
                             m[@"type"] = @"item";
                             m[@"variant"] = @(n++);
+                            m[@"gi"] = @(gi++);
                             [out addObject:m];
                         }
                     }
@@ -1235,8 +1267,13 @@ static NSDictionary *XKESuperNames(void) {
     c.textLabel.textColor = [UIColor whiteColor];
     c.textLabel.font = [UIFont systemFontOfSize:12];
     NSString *sub = d[@"sub"] ?: @"点击试穿";
-    if (self.cat == 1 && [d[@"variant"] intValue] > 0)
-        sub = [NSString stringWithFormat:@"%@ 第%d套", d[@"name"], [d[@"variant"] intValue]];
+    if (self.cat == 1 && [d[@"variant"] intValue] > 0) {
+        int gi = [d[@"gi"] intValue];
+        NSArray *nm = XKEChengYiNames();
+        NSString *vn = (gi >= 0 && gi < (int)nm.count) ? nm[gi]
+                     : [NSString stringWithFormat:@"第%d套", [d[@"variant"] intValue]];
+        sub = [NSString stringWithFormat:@"%@ %@", d[@"name"], vn];
+    }
     c.detailTextLabel.text = sub;
     c.detailTextLabel.textColor = [UIColor colorWithRed:0.95 green:0.78 blue:0.25 alpha:1];
     c.detailTextLabel.font = [UIFont systemFontOfSize:9];
@@ -1288,13 +1325,15 @@ static NSDictionary *XKESuperNames(void) {
         @try {
             void *rv = XKERunLua(lua);
             NSString *rs = XKEReadStr(rv);
-            if (rs && isFx) XKELog(@"超武装备 v115: %@", rs);
+            if (rs && isFx) XKELog(@"超武装备 v116: %@", rs);
         } @catch (NSException *e) { XKELog(@"超武装备异常: %@", [e reason]); }
-        // ★ v115：启动 30 秒持续刷（冒号实例方法），覆盖剑气/平台/蝎子生成时刻
+        // ★ v116：常驻刷新，切图自停、点新行换代
         if (isFx) {
             gXKEFxGen++;
-            XKEFxRefreshTick(gXKEFxGen, iid, 60);
-            XKELog(@"启动持续刷 gen=%d id=%d", gXKEFxGen, iid);
+            NSString *sid = XKEReadStr(XKERunLua(@"return tostring(KScene and KScene.dwID or 'NA')"));
+            gXKEFxScene = sid ?: @"NA";
+            XKEFxRefreshTick(gXKEFxGen, iid);
+            XKELog(@"启动常驻刷 gen=%d id=%d scene=%@", gXKEFxGen, iid, gXKEFxScene);
         }
         xkeStatus.text = [NSString stringWithFormat:@"已装备%@ %d", isFx ? @"特效" : @"外观", iid];
     } else {
@@ -1510,7 +1549,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v115 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
+    XKELog(@"v116 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -1574,7 +1613,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v115 注入 ===");
+    XKELog(@"=== XKE v116 注入 ===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
