@@ -1328,10 +1328,14 @@ static const int kXKEFi200[] = {
         BOOL isFx = [d[@"func"] isEqualToString:@"FX"];
         NSString *lua = isFx
           ? [NSString stringWithFormat:
-              // ★ v138：伪装练功关——临时覆盖 PractiseData.IsPractiseStage 让游戏走完整链路
+              // ★ v139：持续伪装练功关——覆盖后不恢复，让放技能时游戏仍走练功分支
               @"local log={} "
-               "local P=PractiseData local old=P and P.IsPractiseStage "
-               "if P then pcall(function() P.IsPractiseStage=function() return true end end) end "
+               "local P=PractiseData "
+               "if P then "
+               "if not P.__xkeOldIsPractiseStage then P.__xkeOldIsPractiseStage=P.IsPractiseStage end "
+               "P.IsPractiseStage=function() return true end "
+               "log[#log+1]='masked' "
+               "end "
                "local ok=pcall(function() "
                "FitOnData.MainCharacterFitOnWeaponTrackRepresent(%d) "
                "if Lua2CS and Lua2CS.MainCharacterFitOnWeaponTrackRepresent then pcall(function() Lua2CS.MainCharacterFitOnWeaponTrackRepresent(%d) end) end "
@@ -1339,7 +1343,6 @@ static const int kXKEFi200[] = {
                "if a and cp then pcall(function() cp.UpdateAniTrack(%d) end) end "
                "UIHelper.PushEvent(UIEventType.ChangeWeaponTrackRepresent,0,0) "
                "end) "
-               "if P and old then pcall(function() P.IsPractiseStage=old end) end "
                "log[#log+1]='ok='..tostring(ok) "
                "return tostring(ok)..'|'..table.concat(log,';')", iid,iid,iid]
           : [NSString stringWithFormat:
@@ -1347,7 +1350,7 @@ static const int kXKEFi200[] = {
         @try {
             void *rv = XKERunLua(lua);
             NSString *rs = XKEReadStr(rv);
-            if (rs && isFx) XKELog(@"超武装备 v138: %@", rs);
+            if (rs && isFx) XKELog(@"超武装备 v139: %@", rs);
         } @catch (NSException *e) { XKELog(@"超武装备异常: %@", [e reason]); }
         xkeStatus.text = [NSString stringWithFormat:@"已装备%@ %d", isFx ? @"特效" : @"外观", iid];
     } else {
@@ -1563,7 +1566,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v138 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
+    XKELog(@"v139 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -1627,7 +1630,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v138 注入 ===");
+    XKELog(@"=== XKE v139 注入 ===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
