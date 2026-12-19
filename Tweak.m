@@ -1237,7 +1237,6 @@ static NSDictionary *XKESuperNames(void) {
         // ★ 按「所在组」决定函数，传该行自己的 ID
         BOOL isFx = [d[@"func"] isEqualToString:@"FX"];
         int force = iid % 100000;   // 100047/200047 -> 47（侠客序号）
-        int force = iid % 100000;
         NSString *lua = isFx
           ? [NSString stringWithFormat:
               @"local log={} "
