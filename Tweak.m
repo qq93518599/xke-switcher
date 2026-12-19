@@ -1091,12 +1091,21 @@ static const int kXKEFi200[] = {
         [cb addTarget:self action:sels[i] forControlEvents:UIControlEventTouchUpInside];
         [xkeWardBox addSubview:cb];
     }
-    // ★ 探查功能已移除
-    UILabel *tip = [[UILabel alloc] initWithFrame:CGRectMake(10, 70, pw-20, 20)];
+    // ★ 临时只读探测按钮（双路，用完即删）
+    UILabel *tip = [[UILabel alloc] initWithFrame:CGRectMake(10, 70, pw-100, 20)];
     [tip setText:@"点组名折叠 · 点击试穿，切场景会还原"];
     [tip setTextColor:[UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1]];
     [tip setFont:[UIFont systemFontOfSize:9]];
     [xkeWardBox addSubview:tip];
+    UIButton *lp = [UIButton buttonWithType:UIButtonTypeSystem];
+    [lp setFrame:CGRectMake(pw-86, 66, 78, 26)];
+    [lp setTitle:@"双路" forState:UIControlStateNormal];
+    [lp setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    [lp setBackgroundColor:[UIColor colorWithRed:0.48 green:0.25 blue:0.68 alpha:1]];
+    [[lp layer] setCornerRadius:6];
+    [[lp titleLabel] setFont:[UIFont boldSystemFontOfSize:10]];
+    [lp addTarget:self action:@selector(luaProbe:) forControlEvents:UIControlEventTouchUpInside];
+    [xkeWardBox addSubview:lp];
 
     UITableView *tv = [[UITableView alloc] initWithFrame:CGRectMake(8, 94, pw-16, ph-142)
                                                      style:UITableViewStylePlain];
@@ -1136,7 +1145,33 @@ static const int kXKEFi200[] = {
     if (xkeWardBox && !XKEHitContains(p, [xkeWardBox frame])) [self close:nil];
 }
 - (void)luaProbe:(id)s {
-    // 探测入口已移除
+    // ★ v134 只读：两条根源候选的关键前提
+    NSMutableString *out = [NSMutableString string];
+    [out appendFormat:@"=== 双路 v134 ===\nbase=0x%lx\n", (unsigned long)XKEBase()];
+    NSArray *tests = @[
+      // 1. EffectMgr / AnimatorEffect / EffectShellBase 全局表结构（有界 30）
+      @"local s={} local n=0 for _,nm in ipairs({'EffectMgr','AnimatorEffect','EffectShellBase','GlobalFxManager'}) do local t=_G[nm] if type(t)=='table' then for k,v in pairs(t) do s[#s+1]=nm..'.'..tostring(k)..':'..type(v); n=n+1 if n>=30 then break end end else s[#s+1]=nm..'=NA' end end return table.concat(s,',')",
+      // 2. IFix / WrappersManager / wrapperArray 相关全局（含大小写）
+      @"local s={} local n=0 for k,v in pairs(_G) do local t=tostring(k) if string.find(t,'IFix') or string.find(t,'ifix') or string.find(t,'Wrapper') or string.find(t,'Patch') then s[#s+1]=t..':'..type(v); n=n+1 if n>=30 then break end end end return table.concat(s,',')",
+      // 3. registry 里 IFix/wrapper 相关键（有界，只键名）
+      @"local ok,reg=pcall(debug.getregistry) if not ok then return 'NOREG' end local s={} local n=0 for k,v in pairs(reg) do local t=tostring(k) if string.find(t,'IFix') or string.find(t,'Wrapper') or string.find(t,'Patch') then s[#s+1]=t; n=n+1 if n>=30 then break end end end return 'n='..tostring(n)..'|'..table.concat(s,',')",
+      // 4. 反射调 CreateEffectByAniTagID（只试调用可行性，传最简参数）
+      @"local H=LuaDebugReflectionHelper local r={} for _,cn in ipairs({'GlobalFxManager','AnimatorEffect','EffectMgr'}) do local a,x=pcall(function() return H.ExcuteMonoMethodByObj(nil,cn,'get_Instance',nil) end) r[#r+1]=cn..'='..tostring(a)..':'..tostring(x) end return table.concat(r,',')",
+      // 5. LuaDebugReflectionHelper 能否调静态 GetFxPath（strClassName 查表）
+      @"local H=LuaDebugReflectionHelper local r={} for _,m in ipairs({'GetFxPath','GetPath','GetIndex'}) do local a,x=pcall(function() return H.ExcuteMonoMethodByObj(nil,'AppearanceData',m,nil) end) r[#r+1]=m..'='..tostring(a)..':'..tostring(x) end return table.concat(r,',')",
+      // 6. IsPatched / GetPatch 在 Lua 全局或反射可达性
+      @"local H=LuaDebugReflectionHelper local r={} for _,cn in ipairs({'IFix.WrappersManagerImpl','WrappersManagerImpl','IFix.ILFixDynamicMethodWrapper'}) do local a,x=pcall(function() return H.ExcuteMonoMethodByObj(nil,cn,'IsPatched',4781) end) r[#r+1]=cn..'='..tostring(a)..':'..tostring(x) end return table.concat(r,',')"
+    ];
+    for (NSString *code in tests) {
+        NSString *content = @"(nil)";
+        @try { content = XKEReadStr(XKERunLua(code)) ?: @"(非字符串)"; }
+        @catch (NSException *e) { content = [NSString stringWithFormat:@"异常 %@", [e reason]]; }
+        NSString *line = [NSString stringWithFormat:@"%@ -> %@\n", code, content];
+        [out appendString:line];
+        XKELog(@"%@", line);
+    }
+    [UIPasteboard generalPasteboard].string = out;
+    xkeStatus.text = @"双路已复制到剪贴板";
 }
 
 - (void)cat0:(id)s { [self reloadCat:0]; }
