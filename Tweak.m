@@ -1027,21 +1027,12 @@ static NSDictionary *XKESuperNames(void) {
         [cb addTarget:self action:sels[i] forControlEvents:UIControlEventTouchUpInside];
         [xkeWardBox addSubview:cb];
     }
-    // ★ 临时只读探测按钮（场上物件，用完即删）
-    UILabel *tip = [[UILabel alloc] initWithFrame:CGRectMake(10, 70, pw-100, 20)];
+    // ★ 探查功能已移除
+    UILabel *tip = [[UILabel alloc] initWithFrame:CGRectMake(10, 70, pw-20, 20)];
     [tip setText:@"点组名折叠 · 点击试穿，切场景会还原"];
     [tip setTextColor:[UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1]];
     [tip setFont:[UIFont systemFontOfSize:9]];
     [xkeWardBox addSubview:tip];
-    UIButton *lp = [UIButton buttonWithType:UIButtonTypeSystem];
-    [lp setFrame:CGRectMake(pw-86, 66, 78, 26)];
-    [lp setTitle:@"场景表" forState:UIControlStateNormal];
-    [lp setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
-    [lp setBackgroundColor:[UIColor colorWithRed:0.48 green:0.25 blue:0.68 alpha:1]];
-    [[lp layer] setCornerRadius:6];
-    [[lp titleLabel] setFont:[UIFont boldSystemFontOfSize:10]];
-    [lp addTarget:self action:@selector(luaProbe:) forControlEvents:UIControlEventTouchUpInside];
-    [xkeWardBox addSubview:lp];
 
     UITableView *tv = [[UITableView alloc] initWithFrame:CGRectMake(8, 94, pw-16, ph-142)
                                                      style:UITableViewStylePlain];
@@ -1081,33 +1072,7 @@ static NSDictionary *XKESuperNames(void) {
     if (xkeWardBox && !XKEHitContains(p, [xkeWardBox frame])) [self close:nil];
 }
 - (void)luaProbe:(id)s {
-    // ★ v98 只读：查 Scene/KScene 全局表与场上物件轨道字段
-    NSMutableString *out = [NSMutableString string];
-    [out appendFormat:@"=== 场景表探测 v98 ===\nbase=0x%lx\n", (unsigned long)XKEBase()];
-    NSArray *tests = @[
-      // 1. Scene / KScene 表里的全部键（含 GetSceneObject*）
-      @"local ok,v=pcall(function() local s={} for _,nm in ipairs({'Scene','KScene','SceneObjectMgr','KGSceneProgressMgr'}) do local t=_G[nm] if type(t)=='table' then local a={} local n=0 for k,x in pairs(t) do if n<60 then a[#a+1]=tostring(k)..':'..type(x); n=n+1 end end s[#s+1]=nm..'{'..table.concat(a,',')..'}' else s[#s+1]=nm..'=NA' end end return table.concat(s,' ; ') end) return tostring(ok)..'|'..tostring(v)",
-      // 2. 各全局表上 GetSceneObject* 函数存在性
-      @"local ok,v=pcall(function() local s={} local fns={'GetSceneObjectCount','GetSceneObject','GetSceneObjectByIndexInScene','GetSceneObjectByUserID','GetSceneObjectByLogicID','GetSceneObjectByTemplateID','GetSceneObjectMgr','GetSceneObjectFromGCByIndexInScene'} for _,nm in ipairs({'Scene','KScene','Lua2CS','Lua2CSData','KSceneObject'}) do local t=_G[nm] if type(t)=='table' then for _,n in ipairs(fns) do local a,x=pcall(function() return t[n] end) if a and x then s[#s+1]=nm..'.'..n..'='..type(x) end end end end return table.concat(s,',') end) return tostring(ok)..'|'..tostring(v)",
-      // 3. 尝试 GetSceneObjectCount（多种宿主/参数），读回数量
-      @"local ok,v=pcall(function() local s={} for _,nm in ipairs({'Scene','KScene','Lua2CS'}) do local t=_G[nm] if type(t)=='table' and type(t.GetSceneObjectCount)=='function' then local a,x=pcall(function() return t.GetSceneObjectCount() end) s[#s+1]=nm..':count='..tostring(a and x or 'ERR') end end return table.concat(s,',') end) return tostring(ok)..'|'..tostring(v)",
-      // 4. SceneObjectType 枚举值（用于 GetSceneObjectCount 参数）
-      @"local ok,v=pcall(function() local t=SceneObjectType or {} local s={} for k,x in pairs(t) do s[#s+1]=tostring(k)..'='..tostring(x) end return table.concat(s,',') end) return tostring(ok)..'|'..tostring(v)",
-      // 5. Scene/KScene 上带 Property/AniTrack 的字段
-      @"local ok,v=pcall(function() local s={} for _,nm in ipairs({'Scene','KScene'}) do local t=_G[nm] if type(t)=='table' then for k,x in pairs(t) do local ks=tostring(k) if string.find(ks,'AniTrack') or string.find(ks,'Property') or string.find(ks,'WeaponTrack') then s[#s+1]=nm..'.'..ks..':'..type(x) end end end end return table.concat(s,',') end) return tostring(ok)..'|'..tostring(v)",
-      // 6. 当前状态
-      @"local ok,v=pcall(function() return 'fitTrack='..tostring(FitOnData.GetMainCharacterFitOnWeaponTrackRepresent())..'|nWR='..tostring(g_MainPlayer.nWeaponRepresentID)..'|battle='..tostring(IsInUIBattleScene and IsInUIBattleScene()) end) return tostring(ok)..'|'..tostring(v)"
-    ];
-    for (NSString *code in tests) {
-        NSString *content = @"(nil)";
-        @try { content = XKEReadStr(XKERunLua(code)) ?: @"(非字符串)"; }
-        @catch (NSException *e) { content = [NSString stringWithFormat:@"异常 %@", [e reason]]; }
-        NSString *line = [NSString stringWithFormat:@"%@ -> %@\n", code, content];
-        [out appendString:line];
-        XKELog(@"%@", line);
-    }
-    [UIPasteboard generalPasteboard].string = out;
-    xkeStatus.text = @"场景表已复制→粘贴发我";
+    // 探测入口已移除
 }
 
 - (void)cat0:(id)s { [self reloadCat:0]; }
@@ -1272,43 +1237,53 @@ static NSDictionary *XKESuperNames(void) {
         // ★ 按「所在组」决定函数，传该行自己的 ID
         BOOL isFx = [d[@"func"] isEqualToString:@"FX"];
         int force = iid % 100000;   // 100047/200047 -> 47（侠客序号）
+        int force = iid % 100000;
         NSString *lua = isFx
           ? [NSString stringWithFormat:
-              // ★ v96：候选写操作全集，每个写后读回；日志可定案哪个生效
               @"local log={} "
                "local ok=pcall(function() "
                "FitOnData.MainCharacterFitOnWeaponTrackRepresent(%d) "
                "log[#log+1]='fit='..tostring(FitOnData.GetMainCharacterFitOnWeaponTrackRepresent()) "
-               // A: 主角武器字段写入并读回
-               "pcall(function() g_MainPlayer.nWeaponRepresentID=%d end) "
-               "local a,x=pcall(function() return g_MainPlayer.nWeaponRepresentID end) "
-               "log[#log+1]='A_nWR='..tostring(a and x or 'NA') "
-               // B: C# 静态入口
-               "if Lua2CS and Lua2CS.MainCharacterFitOnWeaponTrackRepresent then pcall(function() Lua2CS.MainCharacterFitOnWeaponTrackRepresent(%d) end) log[#log+1]='B_called' end "
-               // C: 按 playerID 下发（主角 dwID）
+               "if Lua2CS and Lua2CS.MainCharacterFitOnWeaponTrackRepresent then pcall(function() Lua2CS.MainCharacterFitOnWeaponTrackRepresent(%d) end) end "
                "if Lua2CS and Lua2CS.FitOnAniTrackWeaponRepresent then "
                "local c,pid=pcall(function() return g_MainPlayer.dwID end) "
-               "if c and pid then pcall(function() Lua2CS.FitOnAniTrackWeaponRepresent(pid,%d) end) log[#log+1]='C_pid='..tostring(pid) end "
+               "if c and pid then pcall(function() Lua2CS.FitOnAniTrackWeaponRepresent(pid,%d) end) end "
                "end "
-               // D: CardPlayer.UpdateAniTrack / AniTrackWeaponRepresentId
+               // ★ v99：CardPlayer 轨道（v96 已证实可写）
                "if Lua2CSData and Lua2CSData.GetCardPlayerByKind then "
                "local d,cp=pcall(function() return Lua2CSData.GetCardPlayerByKind(%d) end) "
-               "if d and cp then "
-               "pcall(function() cp:UpdateAniTrack(%d) end) "
-               "pcall(function() cp.AniTrackWeaponRepresentId=%d end) "
-               "local e,v=pcall(function() return cp.AniTrackWeaponRepresentId end) "
-               "log[#log+1]='D_cpAni='..tostring(e and v or 'NA') "
-               "else log[#log+1]='D_cp=nil' end "
+               "if d and cp then pcall(function() cp.AniTrackWeaponRepresentId=%d end) end "
                "end "
+               // ★ v99：枚举场上物件，把轨道刷到持续物件（剑气/平台/蝎子）
+               "local S=Scene "
+               "if S and S.GetSceneObjectCount and S.GetSceneObjectByIndexInScene then "
+               "for _,typ in ipairs({0,1,2}) do "
+               "local c,n=pcall(function() return S.GetSceneObjectCount(typ) end) "
+               "log[#log+1]='cnt'..tostring(typ)..'='..tostring(c and n or 'ERR') "
+               "if c and n then "
+               "local lim=n if lim>40 then lim=40 end "
+               "for i=0,lim-1 do "
+               "local e,so=pcall(function() return S.GetSceneObjectByIndexInScene(i,typ) end) "
+               "if e and so then "
+               "local f,pr=pcall(function() return so.Property end) "
+               "if f and pr then "
+               "pcall(function() pr.AniTrackID=%d end) "
+               "pcall(function() pr.EmployerAniTrackID=%d end) "
+               "pcall(function() if so.UpdateWeaponTrackRepresent then so:UpdateWeaponTrackRepresent(%d) end end) "
+               "local g,av=pcall(function() return pr.AniTrackID end) "
+               "if i<3 then log[#log+1]='obj'..tostring(typ)..'_'..tostring(i)..'='..tostring(g and av or 'NA') end "
+               "end "
+               "end end end "
+               "else log[#log+1]='sceneNA' end "
                "UIHelper.PushEvent(UIEventType.ChangeWeaponTrackRepresent,0,0) "
                "end) return tostring(ok)..'|'..table.concat(log,';')",
-              iid,iid,iid,iid,force,iid,iid]
+              iid,iid,iid,force,iid,iid,iid,iid]
           : [NSString stringWithFormat:
               @"FitOnData.MainCharacterFitOnWeaponRepresent(%d); UIHelper.PushEvent(UIEventType.ChangeWeaponRepresent,0,0); return 'EX'", iid];
         @try {
             void *rv = XKERunLua(lua);
             NSString *rs = XKEReadStr(rv);
-            if (rs) XKELog(@"超武装备 v96: %@", rs);
+            if (rs) XKELog(@"超武装备 v99: %@", rs);
         } @catch (NSException *e) { XKELog(@"超武装备异常: %@", [e reason]); }
         xkeStatus.text = [NSString stringWithFormat:@"已装备%@ %d", isFx ? @"特效" : @"外观", iid];
     } else {
@@ -1524,7 +1499,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v98 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
+    XKELog(@"v99 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -1588,7 +1563,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v98 注入 ===");
+    XKELog(@"=== XKE v99 注入 ===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
