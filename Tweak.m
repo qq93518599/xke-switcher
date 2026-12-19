@@ -1097,7 +1097,7 @@ static NSArray *XKEFallbackFx200(void) {
     [xkeWardBox addSubview:tip];
     UIButton *lp = [UIButton buttonWithType:UIButtonTypeSystem];
     [lp setFrame:CGRectMake(pw-86, 66, 78, 26)];
-    [lp setTitle:@"轨道诊断" forState:UIControlStateNormal];
+    [lp setTitle:@"技能配置" forState:UIControlStateNormal];
     [lp setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
     [lp setBackgroundColor:[UIColor colorWithRed:0.48 green:0.25 blue:0.68 alpha:1]];
     [[lp layer] setCornerRadius:6];
@@ -1143,29 +1143,23 @@ static NSArray *XKEFallbackFx200(void) {
     if (xkeWardBox && !XKEHitContains(p, [xkeWardBox frame])) [self close:nil];
 }
 - (void)luaProbe:(id)s {
-    // ★ v87：诊断 TrackRepresent 接受的 ID：逐个试穿 + 读回 getter + 最后还原
+    // ★ v88 只读：查剑冲阴阳技能 ID / AniTrack / ActionResource 线索
     NSMutableString *out = [NSMutableString string];
-    [out appendFormat:@"=== 轨道 ID 诊断 v87 ===\nbase=0x%lx\n", (unsigned long)XKEBase()];
+    [out appendFormat:@"=== 技能配置探测 v88 ===\nbase=0x%lx\n", (unsigned long)XKEBase()];
     NSArray *tests = @[
-      // 1. 6 个候选：祁进/阿幼朵 100xxx、祁进复刻 200010、两个对照
-      @"local ok,v=pcall(function() "
-       "local ids={100010,100047,200010,100001,200006,100026} "
-       "local s={} "
-       "local _,orig=pcall(function() return FitOnData.GetMainCharacterFitOnWeaponTrackRepresent() end) "
-       "for _,id in ipairs(ids) do "
-       "local a=pcall(function() FitOnData.MainCharacterFitOnWeaponTrackRepresent(id) end) "
-       "local b,g=pcall(function() return FitOnData.GetMainCharacterFitOnWeaponTrackRepresent() end) "
-       "s[#s+1]=tostring(id)..':call'..tostring(a)..':get'..tostring(g) "
-       "end "
-       "if orig then pcall(function() FitOnData.MainCharacterFitOnWeaponTrackRepresent(orig) end) end "
-       "return 'orig='..tostring(orig)..'|'..table.concat(s,';') end) return tostring(ok)..'|'..tostring(v)",
-      // 2. UISuperWeaponTab 里 ic3 的 200xxx 全集（真特效图标段）
-      @"local s={} for k,v in pairs(UISuperWeaponTab or {}) do if v.nIconIdx==3 then s[#s+1]=tostring(k) end end table.sort(s) return 'ic3='..tostring(#s)..':'..table.concat(s,',')",
-      // 3. 当前 Track ID 与当前外装
-      @"local ok,v=pcall(function() return 'track='..tostring(FitOnData.GetMainCharacterFitOnWeaponTrackRepresent()) end) return tostring(ok)..'|'..tostring(v)",
-      // 4. FitOnData 里 Track/Represent 相关函数名
-      @"local s={} for k,v in pairs(FitOnData or {}) do local t=tostring(k) if type(v)=='function' and (string.find(t,'Track') or string.find(t,'Weapon')) then s[#s+1]=t end end return table.concat(s,',')",
-      // 5. 场景
+      // 1. SkillTable 里名字含"剑冲阴阳"或"剑冲"的条目
+      @"local ok,v=pcall(function() local a=TableManager.Instance.SkillTable:GetTableList() local s={} for i=1,#a do local vo=a[i] local n=tostring(vo.SkillName or '') if string.find(n,'剑冲') or string.find(n,'阴阳') then s[#s+1]=tostring(vo.SkillID)..'='..n..':lv'..tostring(vo.LevelRelatedSkillID or '?') end end return 'count='..tostring(#a)..'|'..table.concat(s,';') end) return tostring(ok)..'|'..tostring(v)",
+      // 2. SkillTable 前 30 条（看字段结构）
+      @"local ok,v=pcall(function() local a=TableManager.Instance.SkillTable:GetTableList() local s={} local n=math.min(#a,30) for i=1,n do local vo=a[i] s[#s+1]=tostring(vo.SkillID)..'='..tostring(vo.SkillName) end return table.concat(s,';') end) return tostring(ok)..'|'..tostring(v)",
+      // 3. _G 里 ActionResource / AniTrack 相关全局表
+      @"local s={} for k,v in pairs(_G) do local t=tostring(k) if string.find(t,'Action') or string.find(t,'AniTrack') or string.find(t,'Resource') or string.find(t,'SkillCast') then s[#s+1]=t..':'..type(v) end end return table.concat(s,',')",
+      // 4. TableManager 里带 Action/Resource/Track 的表名
+      @"local s={} for k,v in pairs(TableManager.Instance) do local t=tostring(k) if string.find(t,'Action') or string.find(t,'Resource') or string.find(t,'Track') or string.find(t,'Skill') then s[#s+1]=t..':'..type(v) end end return table.concat(s,',')",
+      // 5. 祁进(10) 技能配方/技能 ID 线索（Lua2CSData / SkillData）
+      @"local s={} for k,v in pairs(_G) do local t=tostring(k) if string.find(t,'SkillData') or string.find(t,'Recipe') or string.find(t,'Kungfu') then s[#s+1]=t..':'..type(v) end end return table.concat(s,',')",
+      // 6. WeaponRepresentTable 里祁进 100010 / 200010 的所有字段名（只键名/type）
+      @"local ok,v=pcall(function() local t=TableManager.Instance.WeaponRepresentTable local a=t:GetTableList() for i=1,#a do if a[i].RepresentID==100010 or a[i].RepresentID==200010 then local s={} local n=0 for k2,v2 in pairs(a[i]) do if n<60 then s[#s+1]=tostring(k2)..'='..tostring(v2) n=n+1 end end return tostring(a[i].RepresentID)..'{'..table.concat(s,',')..'}' end end return 'NONE' end) return tostring(ok)..'|'..tostring(v)",
+      // 7. 场景
       @"return 'maincity='..tostring(IsInUIMainCityScene and IsInUIMainCityScene())"
     ];
     for (NSString *code in tests) {
@@ -1177,7 +1171,7 @@ static NSArray *XKEFallbackFx200(void) {
         XKELog(@"%@", line);
     }
     [UIPasteboard generalPasteboard].string = out;
-    xkeStatus.text = @"轨道诊断结果已复制→粘贴发我";
+    xkeStatus.text = @"技能配置已复制→粘贴发我";
 }
 
 - (void)cat0:(id)s { [self reloadCat:0]; }
@@ -1561,7 +1555,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v87 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
+    XKELog(@"v88 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -1625,7 +1619,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v87 注入 ===");
+    XKELog(@"=== XKE v88 注入 ===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
