@@ -335,24 +335,23 @@ static void XKEFxRefreshTick(int gen, int iid, int n) {
 
 // ★ v140：直接改 WeaponRepresentTableVo.FxIndex（堆上对象，不碰 __TEXT、不抢时机）
 //   dump.cs:762743 <FxIndex>k__BackingField @0x88；WP_VO_FX 已定义
-static void XKENativeSetFxIndex(void) {
+static void XKENativeSetFxIndex(int fxval) {
     XKEFnVoById getWp = (XKEFnVoById)(XKEBase() + RVA_GET_WEAPON_VO);
     int changed = 0;
-    // 队长当前武器外观 ID 通过 Lua 取，再扫关键 ID 段把 FxIndex=0 的普通武器改成 1
     NSString *wid = XKEReadStr(XKERunLua(
       @"local a,cp=pcall(function() return UserData.GetLocalCaptainCardPlayer() end) if a and cp then local b,x=pcall(function() return cp.weaponRepresentID end) return tostring(b and x or 'NA') end return 'NA'"));
-    XKELog(@"v140 队长武器ID=%@", wid ?: @"NA");
-    // 直接改 1..60 段里 FxIndex==0 的 Vo（覆盖队长可能的普通武器外观）
+    XKELog(@"v141 队长武器ID=%@ 目标FxIndex=%d", wid ?: @"NA", fxval);
+    // ★ v141：每次点行把 1..60 段统一重写为目标值（1=原版超武 / 2=复刻超武），覆盖上次残留
     for (int32_t id = 1; id <= 60; id++) {
         uint8_t *vo = (uint8_t *)getWp(id, NULL);
         if (!XKEValidPtr(vo)) continue;
         int32_t *fx = (int32_t *)(vo + WP_VO_FX);
-        if (*fx == 0) {
-            *fx = 1;
+        if (*fx != fxval) {
+            *fx = fxval;
             changed++;
         }
     }
-    XKELog(@"v140 已改 FxIndex=1 的 Vo 数=%d", changed);
+    XKELog(@"v141 已改 FxIndex=%d 的 Vo 数=%d", fxval, changed);
 }
 
 // ★ 官方映射：外装ID -> 头像ID（C# 静态，隐藏 MethodInfo*）
@@ -1348,7 +1347,12 @@ static const int kXKEFi200[] = {
     if (cat == 3) {
         // ★ 按「所在组」决定函数，传该行自己的 ID
         BOOL isFx = [d[@"func"] isEqualToString:@"FX"];
-        if (isFx) { @try { XKENativeSetFxIndex(); } @catch (NSException *e) { XKELog(@"v140 异常: %@", [e reason]); } }
+        if (isFx) {
+            // ★ v141：200xxx 段是复刻超武，FxIndex=2；100xxx 段是原版超武，FxIndex=1
+            int fxval = (iid >= 200000) ? 2 : 1;
+            @try { XKENativeSetFxIndex(fxval); }
+            @catch (NSException *e) { XKELog(@"v141 异常: %@", [e reason]); }
+        }
         NSString *lua = isFx
           ? [NSString stringWithFormat:
               @"local log={} "
