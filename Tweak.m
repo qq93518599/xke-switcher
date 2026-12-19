@@ -333,6 +333,28 @@ static void XKEFxRefreshTick(int gen, int iid, int n) {
     });
 }
 
+// ★ v140：直接改 WeaponRepresentTableVo.FxIndex（堆上对象，不碰 __TEXT、不抢时机）
+//   dump.cs:762743 <FxIndex>k__BackingField @0x88；WP_VO_FX 已定义
+static void XKENativeSetFxIndex(void) {
+    XKEFnVoById getWp = (XKEFnVoById)(XKEBase() + RVA_GET_WEAPON_VO);
+    int changed = 0;
+    // 队长当前武器外观 ID 通过 Lua 取，再扫关键 ID 段把 FxIndex=0 的普通武器改成 1
+    NSString *wid = XKEReadStr(XKERunLua(
+      @"local a,cp=pcall(function() return UserData.GetLocalCaptainCardPlayer() end) if a and cp then local b,x=pcall(function() return cp.weaponRepresentID end) return tostring(b and x or 'NA') end return 'NA'"));
+    XKELog(@"v140 队长武器ID=%@", wid ?: @"NA");
+    // 直接改 1..60 段里 FxIndex==0 的 Vo（覆盖队长可能的普通武器外观）
+    for (int32_t id = 1; id <= 60; id++) {
+        uint8_t *vo = (uint8_t *)getWp(id, NULL);
+        if (!XKEValidPtr(vo)) continue;
+        int32_t *fx = (int32_t *)(vo + WP_VO_FX);
+        if (*fx == 0) {
+            *fx = 1;
+            changed++;
+        }
+    }
+    XKELog(@"v140 已改 FxIndex=1 的 Vo 数=%d", changed);
+}
+
 // ★ 官方映射：外装ID -> 头像ID（C# 静态，隐藏 MethodInfo*）
 typedef int32_t (*XKEFnPortraitByEx)(int32_t, const void *);
 static int32_t XKEPortraitIDByExterior(int32_t ex) {
@@ -1326,29 +1348,17 @@ static const int kXKEFi200[] = {
     if (cat == 3) {
         // ★ 按「所在组」决定函数，传该行自己的 ID
         BOOL isFx = [d[@"func"] isEqualToString:@"FX"];
+        if (isFx) { @try { XKENativeSetFxIndex(); } @catch (NSException *e) { XKELog(@"v140 异常: %@", [e reason]); } }
         NSString *lua = isFx
           ? [NSString stringWithFormat:
-              // ★ v111：v110 证实 GetFxPath(1,1)=超武路径 Effect/Skill/CY/SW01/...
-              //   且 Scene.GetSceneObjectByTemplateID 可安全取到剑气物件
               @"local log={} "
                "local ok=pcall(function() "
                "FitOnData.MainCharacterFitOnWeaponTrackRepresent(%d) "
-               // 官方静态：对指定 SceneObject 刷资源；TYPE.AniTrack=2 / Weapon=0
-               "local tp={15270,15515,15526,18562,19548,12583,14544,14546,16944,20509,22068,22087,22205} "
-               "for _,t in ipairs(tp) do "
-               "local a,so=pcall(function() return Scene.GetSceneObjectByTemplateID(t) end) "
-               "if a and so then "
-               "pcall(function() AppearanceData.Update(so,2,%d) end) "
-               "pcall(function() AppearanceData.Update(so,0,%d) end) "
-               "log[#log+1]='so'..tostring(t) "
-               "end "
-               "end "
-               // 角色本体也刷一次（游戏自身 UpdateAniTrack 链）
+               "if Lua2CS and Lua2CS.MainCharacterFitOnWeaponTrackRepresent then pcall(function() Lua2CS.MainCharacterFitOnWeaponTrackRepresent(%d) end) end "
                "local a,cp=pcall(function() return UserData.GetLocalCaptainCardPlayer() end) "
                "if a and cp then pcall(function() cp.UpdateAniTrack(%d) end) end "
-               "if Lua2CS and Lua2CS.MainCharacterFitOnWeaponTrackRepresent then pcall(function() Lua2CS.MainCharacterFitOnWeaponTrackRepresent(%d) end) end "
                "UIHelper.PushEvent(UIEventType.ChangeWeaponTrackRepresent,0,0) "
-               "end) return tostring(ok)..'|'..table.concat(log,';')", iid,iid,iid,iid,iid]
+               "end) return tostring(ok)", iid,iid,iid]
           : [NSString stringWithFormat:
               @"FitOnData.MainCharacterFitOnWeaponRepresent(%d); UIHelper.PushEvent(UIEventType.ChangeWeaponRepresent,0,0); return 'EX'", iid];
         @try {
