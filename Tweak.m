@@ -1328,30 +1328,40 @@ static const int kXKEFi200[] = {
         BOOL isFx = [d[@"func"] isEqualToString:@"FX"];
         NSString *lua = isFx
           ? [NSString stringWithFormat:
-              // ★ v139：持续伪装练功关——覆盖后不恢复，让放技能时游戏仍走练功分支
+              // ★ v111：v110 证实 GetFxPath(1,1)=超武路径 Effect/Skill/CY/SW01/...
+              //   且 Scene.GetSceneObjectByTemplateID 可安全取到剑气物件
               @"local log={} "
-               "local P=PractiseData "
-               "if P then "
-               "if not P.__xkeOldIsPractiseStage then P.__xkeOldIsPractiseStage=P.IsPractiseStage end "
-               "P.IsPractiseStage=function() return true end "
-               "log[#log+1]='masked' "
-               "end "
                "local ok=pcall(function() "
                "FitOnData.MainCharacterFitOnWeaponTrackRepresent(%d) "
-               "if Lua2CS and Lua2CS.MainCharacterFitOnWeaponTrackRepresent then pcall(function() Lua2CS.MainCharacterFitOnWeaponTrackRepresent(%d) end) end "
+               // 官方静态：对指定 SceneObject 刷资源；TYPE.AniTrack=2 / Weapon=0
+               "local tp={15270,15515,15526,18562,19548,12583,14544,14546,16944,20509,22068,22087,22205} "
+               "for _,t in ipairs(tp) do "
+               "local a,so=pcall(function() return Scene.GetSceneObjectByTemplateID(t) end) "
+               "if a and so then "
+               "pcall(function() AppearanceData.Update(so,2,%d) end) "
+               "pcall(function() AppearanceData.Update(so,0,%d) end) "
+               "log[#log+1]='so'..tostring(t) "
+               "end "
+               "end "
+               // 角色本体也刷一次（游戏自身 UpdateAniTrack 链）
                "local a,cp=pcall(function() return UserData.GetLocalCaptainCardPlayer() end) "
                "if a and cp then pcall(function() cp.UpdateAniTrack(%d) end) end "
+               "if Lua2CS and Lua2CS.MainCharacterFitOnWeaponTrackRepresent then pcall(function() Lua2CS.MainCharacterFitOnWeaponTrackRepresent(%d) end) end "
                "UIHelper.PushEvent(UIEventType.ChangeWeaponTrackRepresent,0,0) "
-               "end) "
-               "log[#log+1]='ok='..tostring(ok) "
-               "return tostring(ok)..'|'..table.concat(log,';')", iid,iid,iid]
+               "end) return tostring(ok)..'|'..table.concat(log,';')", iid,iid,iid,iid,iid]
           : [NSString stringWithFormat:
               @"FitOnData.MainCharacterFitOnWeaponRepresent(%d); UIHelper.PushEvent(UIEventType.ChangeWeaponRepresent,0,0); return 'EX'", iid];
         @try {
             void *rv = XKERunLua(lua);
             NSString *rs = XKEReadStr(rv);
-            if (rs && isFx) XKELog(@"超武装备 v139: %@", rs);
+            if (rs && isFx) XKELog(@"超武装备 v117: %@", rs);
         } @catch (NSException *e) { XKELog(@"超武装备异常: %@", [e reason]); }
+        // ★ v117：v115 已成功参数（30 秒 / 0.5 秒）
+        if (isFx) {
+            gXKEFxGen++;
+            XKEFxRefreshTick(gXKEFxGen, iid, 60);
+            XKELog(@"启动持续刷 gen=%d id=%d", gXKEFxGen, iid);
+        }
         xkeStatus.text = [NSString stringWithFormat:@"已装备%@ %d", isFx ? @"特效" : @"外观", iid];
     } else {
         @try { XKEApplyWardrobe(cat, iid); }
@@ -1566,7 +1576,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v139 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
+    XKELog(@"v119 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -1630,7 +1640,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v139 注入 ===");
+    XKELog(@"=== XKE v119 注入 ===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
