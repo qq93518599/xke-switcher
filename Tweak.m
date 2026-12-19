@@ -1027,12 +1027,21 @@ static NSDictionary *XKESuperNames(void) {
         [cb addTarget:self action:sels[i] forControlEvents:UIControlEventTouchUpInside];
         [xkeWardBox addSubview:cb];
     }
-    // ★ 探查功能已移除
-    UILabel *tip = [[UILabel alloc] initWithFrame:CGRectMake(10, 70, pw-20, 20)];
+    // ★ 临时只读探测按钮（外观数据，用完即删）
+    UILabel *tip = [[UILabel alloc] initWithFrame:CGRectMake(10, 70, pw-100, 20)];
     [tip setText:@"点组名折叠 · 点击试穿，切场景会还原"];
     [tip setTextColor:[UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1]];
     [tip setFont:[UIFont systemFontOfSize:9]];
     [xkeWardBox addSubview:tip];
+    UIButton *lp = [UIButton buttonWithType:UIButtonTypeSystem];
+    [lp setFrame:CGRectMake(pw-86, 66, 78, 26)];
+    [lp setTitle:@"外观数据" forState:UIControlStateNormal];
+    [lp setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    [lp setBackgroundColor:[UIColor colorWithRed:0.48 green:0.25 blue:0.68 alpha:1]];
+    [[lp layer] setCornerRadius:6];
+    [[lp titleLabel] setFont:[UIFont boldSystemFontOfSize:10]];
+    [lp addTarget:self action:@selector(luaProbe:) forControlEvents:UIControlEventTouchUpInside];
+    [xkeWardBox addSubview:lp];
 
     UITableView *tv = [[UITableView alloc] initWithFrame:CGRectMake(8, 94, pw-16, ph-142)
                                                      style:UITableViewStylePlain];
@@ -1072,7 +1081,33 @@ static NSDictionary *XKESuperNames(void) {
     if (xkeWardBox && !XKEHitContains(p, [xkeWardBox frame])) [self close:nil];
 }
 - (void)luaProbe:(id)s {
-    // 探测入口已移除
+    // ★ v106 只读：AppearanceData 全局表与函数签名
+    NSMutableString *out = [NSMutableString string];
+    [out appendFormat:@"=== 外观数据探测 v106 ===\nbase=0x%lx\n", (unsigned long)XKEBase()];
+    NSArray *tests = @[
+      // 1. _G 里 AppearanceData 相关全局
+      @"local s={} for k,v in pairs(_G) do local t=tostring(k) if string.find(t,'Appearance') or string.find(t,'AniTrack') or string.find(t,'FxPath') then s[#s+1]=t..':'..type(v) end end return table.concat(s,',')",
+      // 2. AppearanceData 表结构与 TYPE 枚举
+      @"local ok,v=pcall(function() local t=AppearanceData if not t then return 'NILTABLE' end local s={} local n=0 for k,x in pairs(t) do if n<40 then s[#s+1]=tostring(k)..':'..type(x)..'='..tostring(x); n=n+1 end end return table.concat(s,',') end) return tostring(ok)..'|'..tostring(v)",
+      // 3. 函数签名（nparams/what）与 upvalue
+      @"local ok,v=pcall(function() local t=AppearanceData if not t then return 'NIL' end local s={} for _,n in ipairs({'UpdateTrack','Update','GetAppearanceID','GetIndex','GetFxPath','GetModelPath'}) do local f=t[n] if type(f)=='function' then local a,i=pcall(function() return debug.getinfo(f,'u') end) s[#s+1]=n..':nparams='..tostring(a and i and i.nparams or 'NA') else s[#s+1]=n..'='..tostring(f) end end return table.concat(s,',') end) return tostring(ok)..'|'..tostring(v)",
+      // 4. 主角/队长 CardPlayer 上 AppearanceData 相关字段
+      @"local ok,v=pcall(function() local a,cp=pcall(function() return UserData.GetLocalCaptainCardPlayer() end) if not a or not cp then return 'NIL' end local s={} local ns={'AppearanceData','appearanceData','Model','model','Property','ID','kind'} for _,n in ipairs(ns) do local b,x=pcall(function() return cp[n] end) s[#s+1]=n..'='..tostring(b and x or 'NA') end return table.concat(s,',') end) return tostring(ok)..'|'..tostring(v)",
+      // 5. Scene 上带 Appearance/Model 的函数
+      @"local ok,v=pcall(function() local t=Scene or {} local s={} for k,x in pairs(t) do local ks=tostring(k) if string.find(ks,'Appearance') or string.find(ks,'Model') or string.find(ks,'Track') then s[#s+1]=ks..':'..type(x) end end return table.concat(s,',') end) return tostring(ok)..'|'..tostring(v)",
+      // 6. 当前状态
+      @"local ok,v=pcall(function() return 'fitTrack='..tostring(FitOnData.GetMainCharacterFitOnWeaponTrackRepresent())..'|nWR='..tostring(g_MainPlayer.nWeaponRepresentID)..'|battle='..tostring(IsInUIBattleScene and IsInUIBattleScene()) end) return tostring(ok)..'|'..tostring(v)"
+    ];
+    for (NSString *code in tests) {
+        NSString *content = @"(nil)";
+        @try { content = XKEReadStr(XKERunLua(code)) ?: @"(非字符串)"; }
+        @catch (NSException *e) { content = [NSString stringWithFormat:@"异常 %@", [e reason]]; }
+        NSString *line = [NSString stringWithFormat:@"%@ -> %@\n", code, content];
+        [out appendString:line];
+        XKELog(@"%@", line);
+    }
+    [UIPasteboard generalPasteboard].string = out;
+    xkeStatus.text = @"外观数据已复制到剪贴板";
 }
 
 - (void)cat0:(id)s { [self reloadCat:0]; }
@@ -1479,7 +1514,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v105 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
+    XKELog(@"v106 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -1543,7 +1578,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v105 注入 ===");
+    XKELog(@"=== XKE v106 注入 ===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
