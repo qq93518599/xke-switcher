@@ -1027,12 +1027,21 @@ static NSDictionary *XKESuperNames(void) {
         [cb addTarget:self action:sels[i] forControlEvents:UIControlEventTouchUpInside];
         [xkeWardBox addSubview:cb];
     }
-    // ★ 探查功能已移除
-    UILabel *tip = [[UILabel alloc] initWithFrame:CGRectMake(10, 70, pw-20, 20)];
+    // ★ 临时只读探测按钮（更新式，用完即删）
+    UILabel *tip = [[UILabel alloc] initWithFrame:CGRectMake(10, 70, pw-100, 20)];
     [tip setText:@"点组名折叠 · 点击试穿，切场景会还原"];
     [tip setTextColor:[UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1]];
     [tip setFont:[UIFont systemFontOfSize:9]];
     [xkeWardBox addSubview:tip];
+    UIButton *lp = [UIButton buttonWithType:UIButtonTypeSystem];
+    [lp setFrame:CGRectMake(pw-86, 66, 78, 26)];
+    [lp setTitle:@"更新式" forState:UIControlStateNormal];
+    [lp setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    [lp setBackgroundColor:[UIColor colorWithRed:0.48 green:0.25 blue:0.68 alpha:1]];
+    [[lp layer] setCornerRadius:6];
+    [[lp titleLabel] setFont:[UIFont boldSystemFontOfSize:10]];
+    [lp addTarget:self action:@selector(luaProbe:) forControlEvents:UIControlEventTouchUpInside];
+    [xkeWardBox addSubview:lp];
 
     UITableView *tv = [[UITableView alloc] initWithFrame:CGRectMake(8, 94, pw-16, ph-142)
                                                      style:UITableViewStylePlain];
@@ -1072,7 +1081,33 @@ static NSDictionary *XKESuperNames(void) {
     if (xkeWardBox && !XKEHitContains(p, [xkeWardBox frame])) [self close:nil];
 }
 - (void)luaProbe:(id)s {
-    // 探测入口已移除
+    // ★ v112 只读：Update 调用形式 + GetAppearanceID 读回（不改游戏状态）
+    NSMutableString *out = [NSMutableString string];
+    [out appendFormat:@"=== 更新式 v112 ===\nbase=0x%lx\n", (unsigned long)XKEBase()];
+    NSArray *tests = @[
+      // 1. 取剑气 so 并读 GetAppearanceID(so,type) 初值
+      @"local ok,v=pcall(function() local a,so=pcall(function() return Scene.GetSceneObjectByTemplateID(15270) end) if not a or not so then return 'NOSO' end local s={} for _,t in ipairs({0,1,2}) do local b,x=pcall(function() return AppearanceData.GetAppearanceID(so,t) end) s[#s+1]='t'..tostring(t)..'='..tostring(b and x or 'ERR') end return table.concat(s,',') end) return tostring(ok)..'|'..tostring(v)",
+      // 2. Update(so,type,id) 各种参数顺序，读回 GetAppearanceID
+      @"local ok,v=pcall(function() local a,so=pcall(function() return Scene.GetSceneObjectByTemplateID(15270) end) if not a or not so then return 'NOSO' end local s={} local forms={{2,100010},{100010,2},{0,100010},{100010,0}} for i,f in ipairs(forms) do local b,e=pcall(function() return AppearanceData.Update(so,f[1],f[2]) end) local c,x=pcall(function() return AppearanceData.GetAppearanceID(so,2) end) s[#s+1]='form'..tostring(i)..'='..tostring(b)..':'..tostring(e)..':t2='..tostring(c and x or 'ERR') end return table.concat(s,';') end) return tostring(ok)..'|'..tostring(v)",
+      // 3. 冒号/实例形式：so.Update / so:Update
+      @"local ok,v=pcall(function() local a,so=pcall(function() return Scene.GetSceneObjectByTemplateID(15270) end) if not a or not so then return 'NOSO' end local s={} local b,e=pcall(function() return so.Update end) s[#s+1]='so.Update='..tostring(b and e or 'NA') local c,f=pcall(function() return so.AppearanceData end) s[#s+1]='so.AppearanceData='..tostring(c and f or 'NA') local d,g=pcall(function() return so.Model end) s[#s+1]='so.Model='..tostring(d and g or 'NA') return table.concat(s,',') end) return tostring(ok)..'|'..tostring(v)",
+      // 4. GetFxPath 用超武 ID 与 index（看是否第一参其实是 weaponID）
+      @"local ok,v=pcall(function() local s={} for _,id in ipairs({1,2,10,100010,200010}) do for _,ix in ipairs({0,1,2}) do local a,x=pcall(function() return AppearanceData.GetFxPath(id,ix) end) s[#s+1]=tostring(id)..'/'..tostring(ix)..'='..tostring(a and x or 'ERR') end end return table.concat(s,',') end) return tostring(ok)..'|'..tostring(v)",
+      // 5. GetModelPath / GetIndex 对 15270 与超武 ID
+      @"local ok,v=pcall(function() local s={} local a,x=pcall(function() return AppearanceData.GetModelPath(15270,100010,11) end) s[#s+1]='model1='..tostring(a and x or 'ERR') local b,y=pcall(function() return AppearanceData.GetModelPath(100010,15270,11) end) s[#s+1]='model2='..tostring(b and y or 'ERR') return table.concat(s,',') end) return tostring(ok)..'|'..tostring(v)",
+      // 6. 当前状态
+      @"local ok,v=pcall(function() return 'fitTrack='..tostring(FitOnData.GetMainCharacterFitOnWeaponTrackRepresent())..'|battle='..tostring(IsInUIBattleScene and IsInUIBattleScene()) end) return tostring(ok)..'|'..tostring(v)"
+    ];
+    for (NSString *code in tests) {
+        NSString *content = @"(nil)";
+        @try { content = XKEReadStr(XKERunLua(code)) ?: @"(非字符串)"; }
+        @catch (NSException *e) { content = [NSString stringWithFormat:@"异常 %@", [e reason]]; }
+        NSString *line = [NSString stringWithFormat:@"%@ -> %@\n", code, content];
+        [out appendString:line];
+        XKELog(@"%@", line);
+    }
+    [UIPasteboard generalPasteboard].string = out;
+    xkeStatus.text = @"更新式已复制到剪贴板";
 }
 
 - (void)cat0:(id)s { [self reloadCat:0]; }
@@ -1480,7 +1515,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v111 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
+    XKELog(@"v112 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -1544,7 +1579,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v111 注入 ===");
+    XKELog(@"=== XKE v112 注入 ===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
