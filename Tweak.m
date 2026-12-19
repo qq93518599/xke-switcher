@@ -1089,12 +1089,21 @@ static NSArray *XKEFallbackFx200(void) {
         [cb addTarget:self action:sels[i] forControlEvents:UIControlEventTouchUpInside];
         [xkeWardBox addSubview:cb];
     }
-    // ★ 探查功能已移除
-    UILabel *tip = [[UILabel alloc] initWithFrame:CGRectMake(10, 70, pw-20, 20)];
+    // ★ 临时诊断按钮（用完即删）
+    UILabel *tip = [[UILabel alloc] initWithFrame:CGRectMake(10, 70, pw-100, 20)];
     [tip setText:@"点组名折叠 · 点击试穿，切场景会还原"];
     [tip setTextColor:[UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1]];
     [tip setFont:[UIFont systemFontOfSize:9]];
     [xkeWardBox addSubview:tip];
+    UIButton *lp = [UIButton buttonWithType:UIButtonTypeSystem];
+    [lp setFrame:CGRectMake(pw-86, 66, 78, 26)];
+    [lp setTitle:@"轨道诊断" forState:UIControlStateNormal];
+    [lp setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    [lp setBackgroundColor:[UIColor colorWithRed:0.48 green:0.25 blue:0.68 alpha:1]];
+    [[lp layer] setCornerRadius:6];
+    [[lp titleLabel] setFont:[UIFont boldSystemFontOfSize:10]];
+    [lp addTarget:self action:@selector(luaProbe:) forControlEvents:UIControlEventTouchUpInside];
+    [xkeWardBox addSubview:lp];
 
     UITableView *tv = [[UITableView alloc] initWithFrame:CGRectMake(8, 94, pw-16, ph-142)
                                                      style:UITableViewStylePlain];
@@ -1134,20 +1143,30 @@ static NSArray *XKEFallbackFx200(void) {
     if (xkeWardBox && !XKEHitContains(p, [xkeWardBox frame])) [self close:nil];
 }
 - (void)luaProbe:(id)s {
-    // ★ v85 只读：真特效行 AniTrackID/FxIndex/ForceIDList 完整对照
+    // ★ v87：诊断 TrackRepresent 接受的 ID：逐个试穿 + 读回 getter + 最后还原
     NSMutableString *out = [NSMutableString string];
-    [out appendFormat:@"=== 特效轨道对照 v85 ===\nbase=0x%lx\n", (unsigned long)XKEBase()];
+    [out appendFormat:@"=== 轨道 ID 诊断 v87 ===\nbase=0x%lx\n", (unsigned long)XKEBase()];
     NSArray *tests = @[
-      // 1. 100xxx 段（FxIndex!=0）的完整字段
-      @"local ok,v=pcall(function() local a=TableManager.Instance.WeaponRepresentTable:GetTableList() local s={} for i=1,#a do local vo=a[i] local rid=vo.RepresentID or 0 if rid>=100000 and rid<200000 and (vo.FxIndex or 0)~=0 then local fl=vo.ForceIDList local fs='' if fl then local t={} for j=1,#fl do t[#t+1]=tostring(fl[j]) end fs=table.concat(t,'/') end s[#s+1]=tostring(rid)..':an'..tostring(vo.AniTrackID)..':fx'..tostring(vo.FxIndex)..':suit'..tostring(vo.SuitID or '?')..':bhit'..tostring(vo.BehitAniTrackID or '?')..':f['..fs..']' end end return table.concat(s,';') end) return tostring(ok)..'|'..tostring(v)",
-      // 2. 200xxx 段（FxIndex!=0）的完整字段
-      @"local ok,v=pcall(function() local a=TableManager.Instance.WeaponRepresentTable:GetTableList() local s={} for i=1,#a do local vo=a[i] local rid=vo.RepresentID or 0 if rid>=200000 and (vo.FxIndex or 0)~=0 then local fl=vo.ForceIDList local fs='' if fl then local t={} for j=1,#fl do t[#t+1]=tostring(fl[j]) end fs=table.concat(t,'/') end s[#s+1]=tostring(rid)..':an'..tostring(vo.AniTrackID)..':fx'..tostring(vo.FxIndex)..':suit'..tostring(vo.SuitID or '?')..':bhit'..tostring(vo.BehitAniTrackID or '?')..':f['..fs..']' end end return table.concat(s,';') end) return tostring(ok)..'|'..tostring(v)",
-      // 3. AniTrackID 取值 -> 对应 RepresentID 列表（最多 30 组）
-      @"local ok,v=pcall(function() local a=TableManager.Instance.WeaponRepresentTable:GetTableList() local g={} for i=1,#a do local vo=a[i] local an=tostring(vo.AniTrackID or '?') if not g[an] then g[an]={} end g[an][#g[an]+1]=tostring(vo.RepresentID or '?') end local s={} for an,l in pairs(g) do s[#s+1]='an'..an..'='..table.concat(l,',') end return table.concat(s,';') end) return tostring(ok)..'|'..tostring(v)",
-      // 4. 祁进(10)/阿幼朵(47) 相关：ForceIDList 含 10 或 47 的行
-      @"local ok,v=pcall(function() local a=TableManager.Instance.WeaponRepresentTable:GetTableList() local s={} for i=1,#a do local vo=a[i] local fl=vo.ForceIDList local hit=false if fl then for j=1,#fl do if fl[j]==10 or fl[j]==47 then hit=true end end end if hit then s[#s+1]=tostring(vo.RepresentID or '?')..':an'..tostring(vo.AniTrackID or '?')..':fx'..tostring(vo.FxIndex or '?')..':suit'..tostring(vo.SuitID or '?') end end return table.concat(s,';') end) return tostring(ok)..'|'..tostring(v)",
-      // 5. 当前 Track ID
-      @"local ok,v=pcall(function() return 'track='..tostring(FitOnData.GetMainCharacterFitOnWeaponTrackRepresent()) end) return tostring(ok)..'|'..tostring(v)"
+      // 1. 6 个候选：祁进/阿幼朵 100xxx、祁进复刻 200010、两个对照
+      @"local ok,v=pcall(function() "
+       "local ids={100010,100047,200010,100001,200006,100026} "
+       "local s={} "
+       "local _,orig=pcall(function() return FitOnData.GetMainCharacterFitOnWeaponTrackRepresent() end) "
+       "for _,id in ipairs(ids) do "
+       "local a=pcall(function() FitOnData.MainCharacterFitOnWeaponTrackRepresent(id) end) "
+       "local b,g=pcall(function() return FitOnData.GetMainCharacterFitOnWeaponTrackRepresent() end) "
+       "s[#s+1]=tostring(id)..':call'..tostring(a)..':get'..tostring(g) "
+       "end "
+       "if orig then pcall(function() FitOnData.MainCharacterFitOnWeaponTrackRepresent(orig) end) end "
+       "return 'orig='..tostring(orig)..'|'..table.concat(s,';') end) return tostring(ok)..'|'..tostring(v)",
+      // 2. UISuperWeaponTab 里 ic3 的 200xxx 全集（真特效图标段）
+      @"local s={} for k,v in pairs(UISuperWeaponTab or {}) do if v.nIconIdx==3 then s[#s+1]=tostring(k) end end table.sort(s) return 'ic3='..tostring(#s)..':'..table.concat(s,',')",
+      // 3. 当前 Track ID 与当前外装
+      @"local ok,v=pcall(function() return 'track='..tostring(FitOnData.GetMainCharacterFitOnWeaponTrackRepresent()) end) return tostring(ok)..'|'..tostring(v)",
+      // 4. FitOnData 里 Track/Represent 相关函数名
+      @"local s={} for k,v in pairs(FitOnData or {}) do local t=tostring(k) if type(v)=='function' and (string.find(t,'Track') or string.find(t,'Weapon')) then s[#s+1]=t end end return table.concat(s,',')",
+      // 5. 场景
+      @"return 'maincity='..tostring(IsInUIMainCityScene and IsInUIMainCityScene())"
     ];
     for (NSString *code in tests) {
         NSString *content = @"(nil)";
@@ -1158,7 +1177,7 @@ static NSArray *XKEFallbackFx200(void) {
         XKELog(@"%@", line);
     }
     [UIPasteboard generalPasteboard].string = out;
-    xkeStatus.text = @"特效轨道对照已复制→粘贴发我";
+    xkeStatus.text = @"轨道诊断结果已复制→粘贴发我";
 }
 
 - (void)cat0:(id)s { [self reloadCat:0]; }
@@ -1542,7 +1561,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v86 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
+    XKELog(@"v87 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -1606,7 +1625,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v86 注入 ===");
+    XKELog(@"=== XKE v87 注入 ===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
