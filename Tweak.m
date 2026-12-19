@@ -1035,7 +1035,7 @@ static NSDictionary *XKESuperNames(void) {
     [xkeWardBox addSubview:tip];
     UIButton *lp = [UIButton buttonWithType:UIButtonTypeSystem];
     [lp setFrame:CGRectMake(pw-86, 66, 78, 26)];
-    [lp setTitle:@"函数码" forState:UIControlStateNormal];
+    [lp setTitle:@"槽位表" forState:UIControlStateNormal];
     [lp setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
     [lp setBackgroundColor:[UIColor colorWithRed:0.48 green:0.25 blue:0.68 alpha:1]];
     [[lp layer] setCornerRadius:6];
@@ -1081,35 +1081,33 @@ static NSDictionary *XKESuperNames(void) {
     if (xkeWardBox && !XKEHitContains(p, [xkeWardBox frame])) [self close:nil];
 }
 - (void)luaProbe:(id)s {
-    // ★ v100 只读：dump 已知函数字节码；绝不碰 SceneObject/userdata 遍历
+    // ★ v101 只读：FitOnInfo 槽位表与 KAPPEARANCE_CONST（不碰 SceneObject）
     NSMutableString *out = [NSMutableString string];
-    [out appendFormat:@"=== 函数字节码 v100 ===\nbase=0x%lx\n", (unsigned long)XKEBase()];
-    NSArray *fns = @[
-      @"FitOnData.MainCharacterFitOnWeaponTrackRepresent",
-      @"FitOnData.GetMainCharacterFitOnWeaponTrackRepresent",
-      @"Lua2CS.MainCharacterFitOnWeaponTrackRepresent",
-      @"Lua2CS.FitOnAniTrackWeaponRepresent",
-      @"FitOnData.MainCharacterFitOnWeaponRepresent",
-      @"UILoadHelper.LoadExteiorHeadIcon",
-      @"UILoadHelper.LoadPlayerIcon",
-      @"Scene.GetSceneObject",
-      @"Scene.GetSceneObjectCount",
-      @"Scene.GetSceneObjectByIndexInScene"
+    [out appendFormat:@"=== 槽位表探测 v101 ===\nbase=0x%lx\n", (unsigned long)XKEBase()];
+    NSArray *tests = @[
+      // 1. KAPPEARANCE_CONST 全部常量
+      @"local ok,v=pcall(function() local t=DummyJX3MClient and DummyJX3MClient.KAPPEARANCE_CONST if not t then return 'NOCONST' end local s={} for k,x in pairs(t) do s[#s+1]=tostring(k)..'='..tostring(x) end return table.concat(s,',') end) return tostring(ok)..'|'..tostring(v)",
+      // 2. GetMainCharacterFitOnInfo 返回值类型与内容（数组则列各项）
+      @"local ok,v=pcall(function() local a,r=pcall(function() return FitOnData.GetMainCharacterFitOnInfo() end) if not a then return 'ERR' end if type(r)~='table' then return 'type='..type(r)..' val='..tostring(r) end local s={} local n=0 for k,x in pairs(r) do if n<40 then s[#s+1]=tostring(k)..'='..tostring(x); n=n+1 end end return 'n='..tostring(#r)..'|'..table.concat(s,',') end) return tostring(ok)..'|'..tostring(v)",
+      // 3. 前置条件当前值
+      @"local ok,v=pcall(function() local s={} local a,x=pcall(function() return UserData.GetLocalCaptainCardPlayer() end) s[#s+1]='captain='..tostring(a and x or 'NA') local b,y=pcall(function() return PlayerData.IsMainCtrl() end) s[#s+1]='isMainCtrl='..tostring(b and y or 'NA') local c,z=pcall(function() return PractiseData.IsPractiseStage() end) s[#s+1]='practise='..tostring(c and z or 'NA') return table.concat(s,',') end) return tostring(ok)..'|'..tostring(v)",
+      // 4. FitOnData 里全部 Get*/Main* 函数名
+      @"local s={} for k,v in pairs(FitOnData or {}) do local t=tostring(k) if type(v)=='function' and (string.find(t,'Get') or string.find(t,'Main')) then s[#s+1]=t end end return table.concat(s,',')",
+      // 5. Lua2CS 里 FitOn/Weapon/AniTrack 相关函数
+      @"local s={} for k,v in pairs(Lua2CS or {}) do local t=tostring(k) if string.find(t,'FitOn') or string.find(t,'Weapon') or string.find(t,'AniTrack') then s[#s+1]=t end end return table.concat(s,',')",
+      // 6. 当前状态
+      @"local ok,v=pcall(function() return 'fitTrack='..tostring(FitOnData.GetMainCharacterFitOnWeaponTrackRepresent())..'|nWR='..tostring(g_MainPlayer.nWeaponRepresentID)..'|battle='..tostring(IsInUIBattleScene and IsInUIBattleScene()) end) return tostring(ok)..'|'..tostring(v)"
     ];
-    for (NSString *fn in fns) {
-        NSString *code = [NSString stringWithFormat:
-          @"local ok,v=pcall(function() local f=%@ if type(f)~='function' then return 'NIL' end "
-           "local d=string.dump(f) if #d>900 then d=string.sub(d,1,900) end "
-           "local s={} for i=1,#d do s[#s+1]=string.format('%%02X',string.byte(d,i)) end "
-           "return 'len=%d;'..table.concat(s,'') end) return tostring(ok)..'|'..tostring(v)", fn, 900];
-        NSString *r = @"(nil)";
-        @try { r = XKEReadStr(XKERunLua(code)) ?: @"(非字符串)"; }
-        @catch (NSException *e) { r = [NSString stringWithFormat:@"异常 %@", [e reason]]; }
-        [out appendFormat:@"%@ -> %@\n", fn, r];
+    for (NSString *code in tests) {
+        NSString *content = @"(nil)";
+        @try { content = XKEReadStr(XKERunLua(code)) ?: @"(非字符串)"; }
+        @catch (NSException *e) { content = [NSString stringWithFormat:@"异常 %@", [e reason]]; }
+        NSString *line = [NSString stringWithFormat:@"%@ -> %@\n", code, content];
+        [out appendString:line];
+        XKELog(@"%@", line);
     }
     [UIPasteboard generalPasteboard].string = out;
-    XKELog(@"%@", out);
-    xkeStatus.text = @"函数字节码已复制到剪贴板";
+    xkeStatus.text = @"槽位表已复制到剪贴板";
 }
 
 - (void)cat0:(id)s { [self reloadCat:0]; }
@@ -1493,7 +1491,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v100 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
+    XKELog(@"v101 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -1557,7 +1555,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v100 注入 ===");
+    XKELog(@"=== XKE v101 注入 ===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
