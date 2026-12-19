@@ -1,4 +1,4 @@
-//
+﻿//
 //  XKE v17 — 指尖江湖 iOS：侠客一键切换 + 本地装扮浏览器（单 dylib）
 //  ============================================================================
 //  基址 = _dyld_get_image_header(0)（__TEXT vmaddr 0x100000000 + ASLR slide）
@@ -1072,22 +1072,22 @@ static NSDictionary *XKESuperNames(void) {
     if (xkeWardBox && !XKEHitContains(p, [xkeWardBox frame])) [self close:nil];
 }
 - (void)luaProbe:(id)s {
-    // ★ v92 只读：查 CardPlayer 的 AniTrack 字段与获取方式
+    // ★ v64 战斗图专用只读探测：只列字段/函数名，不调用任何改图函数
     NSMutableString *out = [NSMutableString string];
-    [out appendFormat:@"=== 侠客字段探测 v92 ===\nbase=0x%lx\n", (unsigned long)XKEBase()];
+    [out appendFormat:@"=== 战斗图头像探测 v64 ===\nbase=0x%lx\n", (unsigned long)XKEBase()];
     NSArray *tests = @[
-      // 1. Lua2CSData.GetCardPlayerByKind 各 kind 的返回与字段
-      @"local ok,v=pcall(function() local s={} for _,k in ipairs({1,10,47}) do local a,cp=pcall(function() return Lua2CSData.GetCardPlayerByKind(k) end) if a and cp then local b,id=pcall(function() return cp.AniTrackWeaponRepresentId end) s[#s+1]='k'..tostring(k)..':ok:'..tostring(b and id or 'NA') else s[#s+1]='k'..tostring(k)..':nil' end end return table.concat(s,';') end) return tostring(ok)..'|'..tostring(v)",
-      // 2. LocalUserInfo.GetCardPlayerByKindEx
-      @"local ok,v=pcall(function() local s={} for _,k in ipairs({1,10,47}) do local a,cp=pcall(function() return LocalUserInfo.GetCardPlayerByKindEx(k) end) if a and cp then local b,id=pcall(function() return cp.AniTrackWeaponRepresentId end) s[#s+1]='k'..tostring(k)..':ok:'..tostring(b and id or 'NA') else s[#s+1]='k'..tostring(k)..':nil' end end return table.concat(s,';') end) return tostring(ok)..'|'..tostring(v)",
-      // 3. Lua2CSData.GetCardPlayerList 前 5 个的字段
-      @"local ok,v=pcall(function() local a,l=pcall(function() return Lua2CSData.GetCardPlayerList() end) if not a or not l then return 'NOLIST' end local s={} local n=0 for k,cp in pairs(l) do if n<5 then local b,id=pcall(function() return cp.AniTrackWeaponRepresentId end) s[#s+1]=tostring(k)..'='..tostring(b and id or 'NA') n=n+1 end end return table.concat(s,',') end) return tostring(ok)..'|'..tostring(v)",
-      // 4. 当前 FitOn 记录
-      @"local ok,v=pcall(function() return 'fitTrack='..tostring(FitOnData.GetMainCharacterFitOnWeaponTrackRepresent())..'|fitRep='..tostring(FitOnData.GetMainCharacterFitOnWeaponRepresent()) end) return tostring(ok)..'|'..tostring(v)",
-      // 5. g_MainPlayer 可用字段（只取已知名）
-      @"local ok,v=pcall(function() local p=g_MainPlayer local s={} local ns={'dwID','ID','kind','Kind','nWeaponRepresentID','AniTrackWeaponRepresentId'} for _,n in ipairs(ns) do local a,x=pcall(function() return p[n] end) s[#s+1]=n..'='..tostring(a and x or 'NA') end return table.concat(s,',') end) return tostring(ok)..'|'..tostring(v)",
-      // 6. 场景
-      @"return 'maincity='..tostring(IsInUIMainCityScene and IsInUIMainCityScene())"
+      // 1. 注册表里所有带 nPortraitID 的实例（含索引、当前值）
+      @"local ok,reg=pcall(function() return debug.getregistry() end) if not ok then return 'no debug' end local s={} for k,o in pairs(reg) do if type(o)=='table' and (rawget(o,'nPortraitID') or o.nPortraitID) then s[#s+1]=tostring(k)..'{p='..tostring(o.nPortraitID)..',e='..tostring(o.nExteriorID)..',f='..tostring(o.nCaptainForceID)..',u='..tostring(o.UserID)..'}' end end return 'portrait:'..table.concat(s,' ; ')",
+      // 2. 带 UpdatePortraitIcon/UpdateHeadIcon/UpdateHead 的实例（列出方法与字段）
+      @"local ok,reg=pcall(function() return debug.getregistry() end) if not ok then return 'no debug' end local s={} local n=0 for k,o in pairs(reg) do if type(o)=='table' then local hit=false for k2,v2 in pairs(o) do local t=tostring(k2) if string.find(t,'pdatePortrait') or string.find(t,'pdateHead') or string.find(t,'pdateSide') or t=='OnExteriorChanged' then hit=true break end end if hit then local a={} local m=0 for k2,v2 in pairs(o) do if m<20 then a[#a+1]=tostring(k2)..':'..type(v2); m=m+1 end end s[#s+1]=tostring(k)..'{'..table.concat(a,',')..'}' n=n+1 end end if n>12 then break end end return 'refreshers:'..table.concat(s,' ; ')",
+      // 3. 当前场景/地图信息
+      @"return 'scene='..tostring(IsInUIMainCityScene and IsInUIMainCityScene())..'|g_MainPlayer='..tostring(g_MainPlayer)",
+      // 4. LocalUserInfo 里头像相关字段
+      @"local s={} for k,v in pairs(LocalUserInfo or {}) do local t=tostring(k) if string.find(t,'ortrait') or string.find(t,'Head') or string.find(t,'con') then s[#s+1]=t..'='..tostring(v) end end return 'LocalUserInfo:'..table.concat(s,',')",
+      // 5. UIBaseUserPortrait 类表字段值（战斗图可能不同）
+      @"local s={} for k,v in pairs(UIBaseUserPortrait or {}) do if type(v)~='function' then s[#s+1]=tostring(k)..'='..tostring(v) end end return 'classFields:'..table.concat(s,',')",
+      // 6. 注册表里所有 table 数量与带头像控件名的
+      @"local ok,reg=pcall(function() return debug.getregistry() end) if not ok then return 'no debug' end local n=0 local s={} for k,o in pairs(reg) do if type(o)=='table' then n=n+1 for k2,v2 in pairs(o) do local t=tostring(k2) if string.find(t,'ortraitIcon') or string.find(t,'eadIcon') or string.find(t,'priteHead') then s[#s+1]=tostring(k)..'.'..t end end end end return 'tables='..n..'|iconKeys:'..table.concat(s,',')"
     ];
     for (NSString *code in tests) {
         NSString *content = @"(nil)";
@@ -1098,7 +1098,7 @@ static NSDictionary *XKESuperNames(void) {
         XKELog(@"%@", line);
     }
     [UIPasteboard generalPasteboard].string = out;
-    xkeStatus.text = @"侠客字段已复制→粘贴发我";
+    xkeStatus.text = @"战斗图头像探测已复制→粘贴发我";
 }
 
 - (void)cat0:(id)s { [self reloadCat:0]; }
@@ -1264,20 +1264,9 @@ static NSDictionary *XKESuperNames(void) {
         BOOL isFx = [d[@"func"] isEqualToString:@"FX"];
         NSString *lua = isFx
           ? [NSString stringWithFormat:
-              // ★ v93：v92 对照证明原生穿戴唯一差异是 g_MainPlayer.nWeaponRepresentID
-              //   没穿=34（普通）/ 穿了=200034（超武），FitOnData 与 CardPlayer 字段都不变
-              @"local ok=pcall(function() "
-               "FitOnData.MainCharacterFitOnWeaponTrackRepresent(%d) "
-               "pcall(function() g_MainPlayer.nWeaponRepresentID=%d end) "
-               "UIHelper.PushEvent(UIEventType.ChangeWeaponTrackRepresent,0,0) "
-               "end) return tostring(ok)", iid,iid]
+              @"FitOnData.MainCharacterFitOnWeaponTrackRepresent(%d); UIHelper.PushEvent(UIEventType.ChangeWeaponTrackRepresent,0,0); return 'FX'", iid]
           : [NSString stringWithFormat:
-              // 外观组同理：设主角字段 + 原有 FitOn
-              @"local ok=pcall(function() "
-               "FitOnData.MainCharacterFitOnWeaponRepresent(%d) "
-               "pcall(function() g_MainPlayer.nWeaponRepresentID=%d end) "
-               "UIHelper.PushEvent(UIEventType.ChangeWeaponRepresent,0,0) "
-               "end) return tostring(ok)", iid,iid];
+              @"FitOnData.MainCharacterFitOnWeaponRepresent(%d); UIHelper.PushEvent(UIEventType.ChangeWeaponRepresent,0,0); return 'EX'", iid];
         @try { XKERunLua(lua); } @catch (NSException *e) { XKELog(@"超武装备异常: %@", [e reason]); }
         xkeStatus.text = [NSString stringWithFormat:@"已装备%@ %d", isFx ? @"特效" : @"外观", iid];
     } else {
@@ -1493,7 +1482,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v93 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
+    XKELog(@"v66 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -1557,7 +1546,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v93 注入 ===");
+    XKELog(@"=== XKE v66 注入 ===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
