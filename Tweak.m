@@ -51,6 +51,30 @@ static const uintptr_t RVA_LUA_GET_INSTANCE   = 0x41B2F18;   // Lua.get_Instance
 
 #pragma mark - ===== 基础辅助 =====
 static uintptr_t XKEBase(void) { return (uintptr_t)_dyld_get_image_header(0); }
+
+// ★ v127 根源 hook：GetFxPath_s (RVA 0x42FD910) 的 index 参数恒为 1
+//   完整解码确认：+136 LDP w21,w20,[sp,#8] → x20=fxID(参数1), x21=index(参数2)
+//   +172 MOV x0,x20 ; +176 MOV x1,x21 ; +184 BL GetFxPath(fxID,index)
+//   把 +176 改为 MOV x1,#1 → GetFxPath(fxID,1) = 超武 SW01 路径，游戏自己取，零时机依赖
+#import <mach/mach.h>
+static volatile int32_t gXKEFxHookActive = 0;   // 仅日志标记
+static bool XKEInstallFxPathHook(void) {
+    uintptr_t base = XKEBase();
+    uintptr_t page = (base + 0x42FD910) & ~0xFFFULL;
+    uint32_t *p16 = (uint32_t *)(base + 0x42FD910 + 176);
+    uint32_t orig = *p16;
+    if (orig != 0xAA1503E1) { NSLog(@"XKE hook: skip, insn=%08X", orig); return false; }
+    kern_return_t kr = vm_protect(mach_task_self(), (vm_address_t)page, 0x1000, 0,
+                                  VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY);
+    if (kr != KERN_SUCCESS) { NSLog(@"XKE hook: vm_protect failed %d", kr); return false; }
+    *p16 = 0xD2800021;   // MOV x1, #1
+    __builtin___clear_cache((char *)(base + 0x42FD910), (char *)(base + 0x42FD910 + 0x400));
+    vm_protect(mach_task_self(), (vm_address_t)page, 0x1000, 0,
+               VM_PROT_READ | VM_PROT_EXECUTE);
+    gXKEFxHookActive = (*p16 == 0xD2800021) ? 1 : 0;
+    NSLog(@"XKE hook: installed=%d", gXKEFxHookActive);
+    return gXKEFxHookActive == 1;
+}
 // 坐标空间辅助（定义在文件末尾，先声明）
 static CGSize XKERealSizeLocal(void);
 static UIWindowScene *XKERealSceneLocal(void);
@@ -1403,7 +1427,7 @@ static const int kXKEFi200[] = {
         // ★ v123：30 秒 / 0.06 秒高频，开超武轨道
         if (isFx) {
             gXKEFxGen++;
-            XKEFxRefreshTick(gXKEFxGen, iid, 500);
+            XKEFxRefreshTick(gXKEFxGen, iid, 500);   // hook 失败时的兜底
             XKELog(@"启动持续刷 gen=%d id=%d", gXKEFxGen, iid);
         }
         xkeStatus.text = [NSString stringWithFormat:@"已装备%@ %d", isFx ? @"特效" : @"外观", iid];
@@ -1620,7 +1644,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v125 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
+    XKELog(@"v127 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -1684,8 +1708,9 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v125 注入 ===");
+    XKELog(@"=== XKE v127 注入 ===");
     XKESetupVolumeListener();
+    XKEInstallFxPathHook();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         @try { XKEBuildUI(); }
