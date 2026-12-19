@@ -1,4 +1,4 @@
-//
+﻿//
 //  XKE v17 — 指尖江湖 iOS：侠客一键切换 + 本地装扮浏览器（单 dylib）
 //  ============================================================================
 //  基址 = _dyld_get_image_header(0)（__TEXT vmaddr 0x100000000 + ASLR slide）
@@ -865,94 +865,32 @@ static NSDictionary *XKESuperNames(void) {
     };
     return m;
 }
-// ★ v84 运行时表为主，以下 v83 硬编码仅作兜底（v82 探测：WeaponRepresentTable 共 329 条，
-//   FxIndex 分布 0:274 / 1:37 / 2:18，只有 FxIndex!=0 的 55 条是真超武特效）
-//   FxIndex=1 (AniTrackID=2) 的 100xxx 共 37 个 —— 超武特效
-//   FxIndex=2 (AniTrackID=3) 的 200xxx 共 18 个 —— 复刻特效
-//   FxIndex=0 的是普通武器，传 MainCharacterFitOnWeaponTrackRepresent 会显示默认特效
-//   （这正是祁进/阿幼朵等侠客"超武特效里夹杂普通特效"的根因）
-static const int kXKESuperFx100[] = {
-    100001,100002,100003,100004,100005,100006,100007,100008,
-    100010,100011,100012,100015,100016,100017,100019,100020,
-    100021,100023,100024,100026,100027,100028,100029,100030,
-    100031,100032,100033,100034,100035,100036,100037,100038,
-    100039,100040,100045,100047,100050
-};
-static const int kXKESuperFx200[] = {
-    200006,200008,200010,200011,200012,200015,200017,200019,
-    200023,200024,200027,200028,200029,200033,200034,200036,
-    200037,200039
-};
-static const int kXKESuperFx100Count = sizeof(kXKESuperFx100)/sizeof(kXKESuperFx100[0]);
-static const int kXKESuperFx200Count = sizeof(kXKESuperFx200)/sizeof(kXKESuperFx200[0]);
-// ★ v84：运行时从游戏自己的表读真特效 ID（自动适配练功关 / 战斗地图差异）
-//   只读 Lua 查询 + XKEReadStr，不改任何游戏状态；v68~v82 探测已验证该模式稳定
-static NSArray *XKERuntimeSuperFxIDs(int lo, int hi) {
-    NSString *lua = [NSString stringWithFormat:
-      @"local ok,v=pcall(function() "
-       "local a=TableManager.Instance.WeaponRepresentTable:GetTableList() "
-       "local s={} for i=1,#a do local vo=a[i] "
-       "local rid=vo.RepresentID or vo.nID or 0 "
-       "if (vo.FxIndex or 0)~=0 and rid>=%d and rid<=%d then s[#s+1]=tostring(rid) end end "
-       "return table.concat(s,',') end) return tostring(ok)..'|'..tostring(v)", lo, hi];
-    NSString *r = nil;
-    @try { r = XKEReadStr(XKERunLua(lua)); }
-    @catch (NSException *e) { XKELog(@"特效表读取异常: %@", [e reason]); return nil; }
-    NSArray *p = r ? [r componentsSeparatedByString:@"|"] : nil;
-    if (p.count < 2 || ![p[0] isEqualToString:@"true"]) return nil;
-    NSMutableArray *out = [NSMutableArray array];
-    for (NSString *t in [p[1] componentsSeparatedByString:@","]) {
-        int v = [t intValue];
-        if (v > 0) [out addObject:@(v)];
-    }
-    return out.count ? out : nil;
-}
-static NSArray *XKEFallbackFx100(void) {
-    NSMutableArray *a = [NSMutableArray array];
-    for (int i = 0; i < kXKESuperFx100Count; i++) [a addObject:@(kXKESuperFx100[i])];
-    return a;
-}
-static NSArray *XKEFallbackFx200(void) {
-    NSMutableArray *a = [NSMutableArray array];
-    for (int i = 0; i < kXKESuperFx200Count; i++) [a addObject:@(kXKESuperFx200[i])];
-    return a;
-}
-
-
-// ★ v86：四组统一只用游戏真实表里 FxIndex!=0 的 55 个条目
-//   v85 证实真特效集合是外观集合的子集（37/50、18/38）；
-//   多出来的 33 个 FxIndex=0 条目是普通武器，正是"特效里夹杂普通特效"的来源
-//   外观组与特效组共用同一份真实集合，仅调用的函数不同：
-//     外观组 -> MainCharacterFitOnWeaponRepresent(id)
-//     特效组 -> MainCharacterFitOnWeaponTrackRepresent(id)
+// ★ 四个组：每组一个 ID 段 + 一个函数（外观=Represent / 特效=TrackRepresent）
+//   超武外观 100001~100050(50) / 复刻外观 200001~200039(38,缺200038)
+//   超武特效 100001~100050(50) / 复刻特效 200001~200039(38,缺200038)
+//   名字按 50 侠客表(PLAYER_FORCE_ID) 依序号套用，100010=祁进 已验证
 - (NSArray *)superWeaponItems {
     NSDictionary *nameMap = XKESuperNames();
     NSMutableArray *items = [NSMutableArray array];
-    // 运行时读当前场景的真特效集合（自动适配练功关/战斗地图），失败用硬编码兜底
-    NSArray *fx100 = XKERuntimeSuperFxIDs(100000, 199999);
-    NSArray *fx200 = XKERuntimeSuperFxIDs(200000, 299999);
-    XKELog(@"特效表: 100段=%lu条 200段=%lu条 来源=%@",
-           (unsigned long)fx100.count, (unsigned long)fx200.count,
-           fx100 ? @"运行时表" : @"硬编码兜底");
-    if (!fx100) fx100 = XKEFallbackFx100();
-    if (!fx200) fx200 = XKEFallbackFx200();
-    XKELog(@"真实超武条目: %@", [fx100 componentsJoinedByString:@","]);
-    XKELog(@"真实复刻条目: %@", [fx200 componentsJoinedByString:@","]);
-    NSArray *groups = @[@"超武外观", @"超武特效", @"复刻外观", @"复刻特效"];
-    NSArray *sets   = @[fx100,        fx100,        fx200,        fx200];
-    NSArray *funcs  = @[@"EX",        @"FX",        @"EX",        @"FX"];
+    struct { const char *grp; int base; int count; const char *fn; } defs[] = {
+        {"超武外观", 100000, 50, "EX"},
+        {"复刻外观", 200000, 39, "EX"},
+        {"超武特效", 100000, 50, "FX"},
+        {"复刻特效", 200000, 39, "FX"},
+    };
     for (int d = 0; d < 4; d++) {
-        for (NSNumber *num in sets[d]) {
-            int iid = [num intValue];
-            int seq = (iid >= 200000) ? (iid - 200000) : (iid - 100000);
+        for (int seq = 1; seq <= defs[d].count; seq++) {
+            if (defs[d].base == 200000 && seq == 38) continue;   // 200038 不存在
+            int iid = defs[d].base + seq;
             NSString *nm = nameMap[@(iid)] ?: XKEForceName(seq);
             NSString *sub = [NSString stringWithFormat:@"ID%d · 序号%d", iid, seq];
             [items addObject:@{@"id":@(iid), @"name":nm,
-                               @"group":groups[d], @"sub":sub, @"cat":@3,
-                               @"sort":@(seq), @"func":funcs[d]}];
+                               @"group":[NSString stringWithUTF8String:defs[d].grp],
+                               @"sub":sub, @"cat":@3, @"sort":@(seq),
+                               @"func":[NSString stringWithUTF8String:defs[d].fn]}];
         }
     }
-    XKELog(@"超武四组共 %lu 条（外观组已删多出来的普通武器）", (unsigned long)items.count);
+    XKELog(@"超武四组共 %lu 条", (unsigned long)items.count);
     return items;
 }
 - (void)reloadCat:(int)c {
@@ -977,7 +915,7 @@ static NSArray *XKEFallbackFx200(void) {
             return [x compare:y];
         }];
     } else if (c == 3) {
-        // ★ 超武四组顺序：超武外观(50) / 超武特效 / 复刻外观(38) / 复刻特效
+        // ★ 超武四组顺序：超武外观(50) / 超武特效(50) / 复刻外观(38) / 复刻特效(38)
         NSArray *order = @[@"超武外观", @"超武特效", @"复刻外观", @"复刻特效"];
         keys = [keys sortedArrayUsingComparator:^NSComparisonResult(NSString *x, NSString *y) {
             NSUInteger ix = [order indexOfObject:x], iy = [order indexOfObject:y];
@@ -1089,21 +1027,12 @@ static NSArray *XKEFallbackFx200(void) {
         [cb addTarget:self action:sels[i] forControlEvents:UIControlEventTouchUpInside];
         [xkeWardBox addSubview:cb];
     }
-    // ★ 临时诊断按钮（用完即删）
-    UILabel *tip = [[UILabel alloc] initWithFrame:CGRectMake(10, 70, pw-100, 20)];
+    // ★ 探查功能已移除
+    UILabel *tip = [[UILabel alloc] initWithFrame:CGRectMake(10, 70, pw-20, 20)];
     [tip setText:@"点组名折叠 · 点击试穿，切场景会还原"];
     [tip setTextColor:[UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1]];
     [tip setFont:[UIFont systemFontOfSize:9]];
     [xkeWardBox addSubview:tip];
-    UIButton *lp = [UIButton buttonWithType:UIButtonTypeSystem];
-    [lp setFrame:CGRectMake(pw-86, 66, 78, 26)];
-    [lp setTitle:@"技能轨道" forState:UIControlStateNormal];
-    [lp setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
-    [lp setBackgroundColor:[UIColor colorWithRed:0.48 green:0.25 blue:0.68 alpha:1]];
-    [[lp layer] setCornerRadius:6];
-    [[lp titleLabel] setFont:[UIFont boldSystemFontOfSize:10]];
-    [lp addTarget:self action:@selector(luaProbe:) forControlEvents:UIControlEventTouchUpInside];
-    [xkeWardBox addSubview:lp];
 
     UITableView *tv = [[UITableView alloc] initWithFrame:CGRectMake(8, 94, pw-16, ph-142)
                                                      style:UITableViewStylePlain];
@@ -1143,24 +1072,22 @@ static NSArray *XKEFallbackFx200(void) {
     if (xkeWardBox && !XKEHitContains(p, [xkeWardBox frame])) [self close:nil];
 }
 - (void)luaProbe:(id)s {
-    // ★ v89 只读：查剑冲阴阳(11005) 的技能动作/轨道配置
+    // ★ v64 战斗图专用只读探测：只列字段/函数名，不调用任何改图函数
     NSMutableString *out = [NSMutableString string];
-    [out appendFormat:@"=== 技能轨道探测 v89 ===\nbase=0x%lx\n", (unsigned long)XKEBase()];
+    [out appendFormat:@"=== 战斗图头像探测 v64 ===\nbase=0x%lx\n", (unsigned long)XKEBase()];
     NSArray *tests = @[
-      // 1. UISkillActionTab 含 11005 键的项 + 表规模
-      @"local ok,v=pcall(function() local t=UISkillActionTab or {} local s={} local n=0 for k,x in pairs(t) do if tostring(k)=='11005' or tostring(k)=='7374' or tostring(k)=='1100502' then s[#s+1]=tostring(k)..'='..tostring(x) end n=n+1 if n>4000 then break end end return 'n='..tostring(n)..'|'..table.concat(s,',') end) return tostring(ok)..'|'..tostring(v)",
-      // 2. UIActionTab 含 11005 键的项
-      @"local ok,v=pcall(function() local t=UIActionTab or {} local s={} for k,x in pairs(t) do if tostring(k)=='11005' or tostring(k)=='7374' then s[#s+1]=tostring(k)..'='..tostring(x) end end return table.concat(s,',') end) return tostring(ok)..'|'..tostring(v)",
-      // 3. UISkillActionPrefabTab / UISkillCastType 里含 11005
-      @"local ok,v=pcall(function() local s={} for _,t in pairs({UISkillActionPrefabTab,UISkillActionTab,UIActionTab,UISkillActionType,SkillActionType}) do if type(t)=='table' then for k,x in pairs(t) do local ks=tostring(k) if ks=='11005' or string.find(tostring(x),'11005') then s[#s+1]=ks..'='..tostring(x) end end end end return table.concat(s,',') end) return tostring(ok)..'|'..tostring(v)",
-      // 4. SkillData 里 11005 相关键与字段（只键名/type）
-      @"local ok,v=pcall(function() local t=SkillData or {} local s={} for k,x in pairs(t) do local ks=tostring(k) if ks=='11005' or string.find(ks,'11005') then s[#s+1]=ks..':'..type(x) end end return table.concat(s,',') end) return tostring(ok)..'|'..tostring(v)",
-      // 5. WeaponRepresentTable 里 100010/200010 的关键字段（用 . 访问，不 pairs）
-      @"local ok,v=pcall(function() local a=TableManager.Instance.WeaponRepresentTable:GetTableList() local s={} for i=1,#a do local vo=a[i] local rid=vo.RepresentID if rid==100010 or rid==200010 then s[#s+1]=tostring(rid)..':an'..tostring(vo.AniTrackID)..':fx'..tostring(vo.FxIndex)..':suit'..tostring(vo.SuitID)..':bhit'..tostring(vo.BehitAniTrackID)..':RH'..tostring(vo.S_weRH)..':LH'..tostring(vo.S_weLH)..':Orn'..tostring(vo.Ornament) end end return table.concat(s,';') end) return tostring(ok)..'|'..tostring(v)",
-      // 6. UISkillActionTab 前 10 项的值（看结构）
-      @"local ok,v=pcall(function() local t=UISkillActionTab or {} local s={} local n=0 for k,x in pairs(t) do if n<10 then s[#s+1]=tostring(k)..'='..tostring(x) n=n+1 end end return table.concat(s,',') end) return tostring(ok)..'|'..tostring(v)",
-      // 7. 场景
-      @"return 'maincity='..tostring(IsInUIMainCityScene and IsInUIMainCityScene())"
+      // 1. 注册表里所有带 nPortraitID 的实例（含索引、当前值）
+      @"local ok,reg=pcall(function() return debug.getregistry() end) if not ok then return 'no debug' end local s={} for k,o in pairs(reg) do if type(o)=='table' and (rawget(o,'nPortraitID') or o.nPortraitID) then s[#s+1]=tostring(k)..'{p='..tostring(o.nPortraitID)..',e='..tostring(o.nExteriorID)..',f='..tostring(o.nCaptainForceID)..',u='..tostring(o.UserID)..'}' end end return 'portrait:'..table.concat(s,' ; ')",
+      // 2. 带 UpdatePortraitIcon/UpdateHeadIcon/UpdateHead 的实例（列出方法与字段）
+      @"local ok,reg=pcall(function() return debug.getregistry() end) if not ok then return 'no debug' end local s={} local n=0 for k,o in pairs(reg) do if type(o)=='table' then local hit=false for k2,v2 in pairs(o) do local t=tostring(k2) if string.find(t,'pdatePortrait') or string.find(t,'pdateHead') or string.find(t,'pdateSide') or t=='OnExteriorChanged' then hit=true break end end if hit then local a={} local m=0 for k2,v2 in pairs(o) do if m<20 then a[#a+1]=tostring(k2)..':'..type(v2); m=m+1 end end s[#s+1]=tostring(k)..'{'..table.concat(a,',')..'}' n=n+1 end end if n>12 then break end end return 'refreshers:'..table.concat(s,' ; ')",
+      // 3. 当前场景/地图信息
+      @"return 'scene='..tostring(IsInUIMainCityScene and IsInUIMainCityScene())..'|g_MainPlayer='..tostring(g_MainPlayer)",
+      // 4. LocalUserInfo 里头像相关字段
+      @"local s={} for k,v in pairs(LocalUserInfo or {}) do local t=tostring(k) if string.find(t,'ortrait') or string.find(t,'Head') or string.find(t,'con') then s[#s+1]=t..'='..tostring(v) end end return 'LocalUserInfo:'..table.concat(s,',')",
+      // 5. UIBaseUserPortrait 类表字段值（战斗图可能不同）
+      @"local s={} for k,v in pairs(UIBaseUserPortrait or {}) do if type(v)~='function' then s[#s+1]=tostring(k)..'='..tostring(v) end end return 'classFields:'..table.concat(s,',')",
+      // 6. 注册表里所有 table 数量与带头像控件名的
+      @"local ok,reg=pcall(function() return debug.getregistry() end) if not ok then return 'no debug' end local n=0 local s={} for k,o in pairs(reg) do if type(o)=='table' then n=n+1 for k2,v2 in pairs(o) do local t=tostring(k2) if string.find(t,'ortraitIcon') or string.find(t,'eadIcon') or string.find(t,'priteHead') then s[#s+1]=tostring(k)..'.'..t end end end end return 'tables='..n..'|iconKeys:'..table.concat(s,',')"
     ];
     for (NSString *code in tests) {
         NSString *content = @"(nil)";
@@ -1171,7 +1098,7 @@ static NSArray *XKEFallbackFx200(void) {
         XKELog(@"%@", line);
     }
     [UIPasteboard generalPasteboard].string = out;
-    xkeStatus.text = @"技能轨道已复制→粘贴发我";
+    xkeStatus.text = @"战斗图头像探测已复制→粘贴发我";
 }
 
 - (void)cat0:(id)s { [self reloadCat:0]; }
@@ -1555,7 +1482,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v89 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
+    XKELog(@"v66 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -1619,7 +1546,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v89 注入 ===");
+    XKELog(@"=== XKE v66 注入 ===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
