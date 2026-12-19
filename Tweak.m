@@ -919,31 +919,16 @@ static NSArray *XKEFallbackFx200(void) {
 }
 
 
-// ★ 四个组：每组一个 ID 集合 + 一个函数（外观=Represent / 特效=TrackRepresent）
-//   超武外观 100001~100050(50) / 复刻外观 200001~200039(38,缺200038)
-//   超武特效/复刻特效：运行时从 WeaponRepresentTable 读 FxIndex!=0（v84）
-//   名字按 50 侠客表(PLAYER_FORCE_ID) 依序号套用，100010=祁进 已验证
+// ★ v86：四组统一只用游戏真实表里 FxIndex!=0 的 55 个条目
+//   v85 证实真特效集合是外观集合的子集（37/50、18/38）；
+//   多出来的 33 个 FxIndex=0 条目是普通武器，正是"特效里夹杂普通特效"的来源
+//   外观组与特效组共用同一份真实集合，仅调用的函数不同：
+//     外观组 -> MainCharacterFitOnWeaponRepresent(id)
+//     特效组 -> MainCharacterFitOnWeaponTrackRepresent(id)
 - (NSArray *)superWeaponItems {
     NSDictionary *nameMap = XKESuperNames();
     NSMutableArray *items = [NSMutableArray array];
-    // 外观组仍按完整 ID 段（UISuperWeaponTab 88 条全是 bSuperWeapon=true）
-    struct { const char *grp; int base; int count; const char *fn; } defs[] = {
-        {"超武外观", 100000, 50, "EX"},
-        {"复刻外观", 200000, 39, "EX"},
-    };
-    for (int d = 0; d < 2; d++) {
-        for (int seq = 1; seq <= defs[d].count; seq++) {
-            if (defs[d].base == 200000 && seq == 38) continue;   // 200038 不存在
-            int iid = defs[d].base + seq;
-            NSString *nm = nameMap[@(iid)] ?: XKEForceName(seq);
-            NSString *sub = [NSString stringWithFormat:@"ID%d · 序号%d", iid, seq];
-            [items addObject:@{@"id":@(iid), @"name":nm,
-                               @"group":[NSString stringWithUTF8String:defs[d].grp],
-                               @"sub":sub, @"cat":@3, @"sort":@(seq),
-                               @"func":[NSString stringWithUTF8String:defs[d].fn]}];
-        }
-    }
-    // ★ 特效组：运行时读当前场景的真特效集合（FxIndex!=0），读不到才用硬编码兜底
+    // 运行时读当前场景的真特效集合（自动适配练功关/战斗地图），失败用硬编码兜底
     NSArray *fx100 = XKERuntimeSuperFxIDs(100000, 199999);
     NSArray *fx200 = XKERuntimeSuperFxIDs(200000, 299999);
     XKELog(@"特效表: 100段=%lu条 200段=%lu条 来源=%@",
@@ -951,23 +936,23 @@ static NSArray *XKEFallbackFx200(void) {
            fx100 ? @"运行时表" : @"硬编码兜底");
     if (!fx100) fx100 = XKEFallbackFx100();
     if (!fx200) fx200 = XKEFallbackFx200();
-    XKELog(@"超武特效集合: %@", [fx100 componentsJoinedByString:@","]);
-    XKELog(@"复刻特效集合: %@", [fx200 componentsJoinedByString:@","]);
-    NSArray *groups = @[@"超武特效", @"复刻特效"];
-    NSArray *sets = @[fx100, fx200];
-    for (int d = 0; d < 2; d++) {
+    XKELog(@"真实超武条目: %@", [fx100 componentsJoinedByString:@","]);
+    XKELog(@"真实复刻条目: %@", [fx200 componentsJoinedByString:@","]);
+    NSArray *groups = @[@"超武外观", @"超武特效", @"复刻外观", @"复刻特效"];
+    NSArray *sets   = @[fx100,        fx100,        fx200,        fx200];
+    NSArray *funcs  = @[@"EX",        @"FX",        @"EX",        @"FX"];
+    for (int d = 0; d < 4; d++) {
         for (NSNumber *num in sets[d]) {
             int iid = [num intValue];
             int seq = (iid >= 200000) ? (iid - 200000) : (iid - 100000);
             NSString *nm = nameMap[@(iid)] ?: XKEForceName(seq);
             NSString *sub = [NSString stringWithFormat:@"ID%d · 序号%d", iid, seq];
             [items addObject:@{@"id":@(iid), @"name":nm,
-                               @"group":groups[d],
-                               @"sub":sub, @"cat":@3, @"sort":@(seq),
-                               @"func":@"FX"}];
+                               @"group":groups[d], @"sub":sub, @"cat":@3,
+                               @"sort":@(seq), @"func":funcs[d]}];
         }
     }
-    XKELog(@"超武四组共 %lu 条（特效按运行时 FxIndex 表过滤）", (unsigned long)items.count);
+    XKELog(@"超武四组共 %lu 条（外观组已删多出来的普通武器）", (unsigned long)items.count);
     return items;
 }
 - (void)reloadCat:(int)c {
@@ -1104,21 +1089,12 @@ static NSArray *XKEFallbackFx200(void) {
         [cb addTarget:self action:sels[i] forControlEvents:UIControlEventTouchUpInside];
         [xkeWardBox addSubview:cb];
     }
-    // ★ 临时只读探测按钮（特效轨道对照，用完即删）
-    UILabel *tip = [[UILabel alloc] initWithFrame:CGRectMake(10, 70, pw-100, 20)];
+    // ★ 探查功能已移除
+    UILabel *tip = [[UILabel alloc] initWithFrame:CGRectMake(10, 70, pw-20, 20)];
     [tip setText:@"点组名折叠 · 点击试穿，切场景会还原"];
     [tip setTextColor:[UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1]];
     [tip setFont:[UIFont systemFontOfSize:9]];
     [xkeWardBox addSubview:tip];
-    UIButton *lp = [UIButton buttonWithType:UIButtonTypeSystem];
-    [lp setFrame:CGRectMake(pw-86, 66, 78, 26)];
-    [lp setTitle:@"特效轨道" forState:UIControlStateNormal];
-    [lp setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
-    [lp setBackgroundColor:[UIColor colorWithRed:0.48 green:0.25 blue:0.68 alpha:1]];
-    [[lp layer] setCornerRadius:6];
-    [[lp titleLabel] setFont:[UIFont boldSystemFontOfSize:10]];
-    [lp addTarget:self action:@selector(luaProbe:) forControlEvents:UIControlEventTouchUpInside];
-    [xkeWardBox addSubview:lp];
 
     UITableView *tv = [[UITableView alloc] initWithFrame:CGRectMake(8, 94, pw-16, ph-142)
                                                      style:UITableViewStylePlain];
@@ -1566,7 +1542,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v85 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
+    XKELog(@"v86 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -1630,7 +1606,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v85 注入 ===");
+    XKELog(@"=== XKE v86 注入 ===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
