@@ -295,8 +295,7 @@ static void *XKERunLua(NSString *code) {
     XKEFnRunLua f = (XKEFnRunLua)(XKEBase() + RVA_RUN_LUA_STRING);
     return f(str, NULL);   // 静态方法隐藏 MethodInfo*
 }
-// ★ v117：恢复 v115 已验证成功逻辑（30s/0.5s），保留补全模板表
-//   切图自停判据仅记录日志、不用于停止（v116 常驻失败疑似判据误判）
+// ★ v120：读回去重——已是目标 ID 的实例不再重建，避免反复 CreateWeapon 互相覆盖
 static int gXKEFxGen = 0;
 static NSArray *XKEPersistentTemplates(void) {
     return @[@15270,@15515,@15526,@18562,@19548,@12583,@14544,@14546,@16944,
@@ -307,28 +306,25 @@ static NSArray *XKEPersistentTemplates(void) {
 }
 static void XKEFxRefreshTick(int gen, int iid, int n) {
     if (gen != gXKEFxGen || n <= 0) return;
-    NSString *diag = @"";
-    @try {
-        NSString *d = XKEReadStr(XKERunLua(
-          @"return 'dwID='..tostring(KScene and KScene.dwID or 'NA')..'|battle='..tostring(IsInUIBattleScene and IsInUIBattleScene())"));
-        if (d) diag = d;
-    } @catch (NSException *e) {}
     NSString *lua = [NSString stringWithFormat:
       @"local tp={%@} local id=%d local hit={} "
        "for _,t in ipairs(tp) do "
        "local a,so=pcall(function() return Scene.GetSceneObjectByTemplateID(t) end) "
        "if a and so then "
+       "local b,cur=pcall(function() return AppearanceData.GetAppearanceID(so,2) end) "
+       "if not (b and cur==id) then "
        "pcall(function() so:UpdateWeaponTrackRepresent(id) end) "
        "pcall(function() so:UpdateWeaponRepresent(id) end) "
        "hit[#hit+1]=tostring(t) "
+       "end "
        "end end return table.concat(hit,',')",
       [XKEPersistentTemplates() componentsJoinedByString:@","], iid];
     @try {
         void *rv = XKERunLua(lua);
         NSString *rs = XKEReadStr(rv);
-        if (rs && rs.length) XKELog(@"刷物件 gen=%d n=%d %@ hit=%@", gen, n, diag, rs);
+        if (rs && rs.length) XKELog(@"刷物件 gen=%d n=%d hit=%@", gen, n, rs);
     } @catch (NSException *e) { XKELog(@"刷物件异常: %@", [e reason]); }
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         XKEFxRefreshTick(gen, iid, n - 1);
     });
 }
@@ -1356,10 +1352,10 @@ static const int kXKEFi200[] = {
             NSString *rs = XKEReadStr(rv);
             if (rs && isFx) XKELog(@"超武装备 v117: %@", rs);
         } @catch (NSException *e) { XKELog(@"超武装备异常: %@", [e reason]); }
-        // ★ v117：v115 已成功参数（30 秒 / 0.5 秒）
+        // ★ v120：30 秒 / 0.25 秒，读回去重
         if (isFx) {
             gXKEFxGen++;
-            XKEFxRefreshTick(gXKEFxGen, iid, 60);
+            XKEFxRefreshTick(gXKEFxGen, iid, 120);
             XKELog(@"启动持续刷 gen=%d id=%d", gXKEFxGen, iid);
         }
         xkeStatus.text = [NSString stringWithFormat:@"已装备%@ %d", isFx ? @"特效" : @"外观", iid];
@@ -1576,7 +1572,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v119 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
+    XKELog(@"v120 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -1640,7 +1636,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v119 注入 ===");
+    XKELog(@"=== XKE v120 注入 ===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
