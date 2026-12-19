@@ -918,23 +918,34 @@ static NSDictionary *XKESuperNames(void) {
     };
     return m;
 }
-// ★ 四个组：每组一个 ID 段 + 一个函数（外观=Represent / 特效=TrackRepresent）
-//   超武外观 100001~100050(50) / 复刻外观 200001~200039(38,缺200038)
-//   超武特效 100001~100050(50) / 复刻特效 200001~200039(38,缺200038)
-//   名字按 50 侠客表(PLAYER_FORCE_ID) 依序号套用，100010=祁进 已验证
+// ★ v118：恢复 v86「少的那版」——四组统一用 FxIndex!=0 的真实条目
+//   超武外观/特效：37 个 100xxx；复刻外观/特效：18 个 200xxx，且去掉前 5 个序号
+static const int kXKEFi100[] = {
+    100001,100002,100003,100004,100005,100006,100007,100008,
+    100010,100011,100012,100015,100016,100017,100019,100020,
+    100021,100023,100024,100026,100027,100028,100029,100030,
+    100031,100032,100033,100034,100035,100036,100037,100038,
+    100039,100040,100045,100047,100050
+};
+static const int kXKEFi200[] = {
+    200006,200008,200010,200011,200012,200015,200017,200019,
+    200023,200024,200027,200028,200029,200033,200034,200036,
+    200037,200039
+};
 - (NSArray *)superWeaponItems {
     NSDictionary *nameMap = XKESuperNames();
     NSMutableArray *items = [NSMutableArray array];
-    struct { const char *grp; int base; int count; const char *fn; } defs[] = {
-        {"超武外观", 100000, 50, "EX"},
-        {"复刻外观", 200000, 39, "EX"},
-        {"超武特效", 100000, 50, "FX"},
-        {"复刻特效", 200000, 39, "FX"},
+    struct { const char *grp; const int *ids; int count; const char *fn; } defs[] = {
+        {"超武外观", kXKEFi100, (int)(sizeof(kXKEFi100)/sizeof(kXKEFi100[0])), "EX"},
+        {"超武特效", kXKEFi100, (int)(sizeof(kXKEFi100)/sizeof(kXKEFi100[0])), "FX"},
+        {"复刻外观", kXKEFi200, (int)(sizeof(kXKEFi200)/sizeof(kXKEFi200[0])), "EX"},
+        {"复刻特效", kXKEFi200, (int)(sizeof(kXKEFi200)/sizeof(kXKEFi200[0])), "FX"},
     };
     for (int d = 0; d < 4; d++) {
-        for (int seq = 1; seq <= defs[d].count; seq++) {
-            if (defs[d].base == 200000 && seq == 38) continue;   // 200038 不存在
-            int iid = defs[d].base + seq;
+        for (int j = 0; j < defs[d].count; j++) {
+            int iid = defs[d].ids[j];
+            int seq = (iid >= 200000) ? (iid - 200000) : (iid - 100000);
+            if (iid >= 200000 && seq <= 5) continue;   // 复刻去掉前 5 个
             NSString *nm = nameMap[@(iid)] ?: XKEForceName(seq);
             NSString *sub = [NSString stringWithFormat:@"ID%d · 序号%d", iid, seq];
             [items addObject:@{@"id":@(iid), @"name":nm,
@@ -968,7 +979,7 @@ static NSDictionary *XKESuperNames(void) {
             return [x compare:y];
         }];
     } else if (c == 3) {
-        // ★ 超武四组顺序：超武外观(50) / 超武特效(50) / 复刻外观(38) / 复刻特效(38)
+        // ★ 超武四组顺序：超武外观(37) / 超武特效(37) / 复刻外观(18) / 复刻特效(18)
         NSArray *order = @[@"超武外观", @"超武特效", @"复刻外观", @"复刻特效"];
         keys = [keys sortedArrayUsingComparator:^NSComparisonResult(NSString *x, NSString *y) {
             NSUInteger ix = [order indexOfObject:x], iy = [order indexOfObject:y];
@@ -1263,18 +1274,20 @@ static NSDictionary *XKESuperNames(void) {
         c.backgroundColor = [UIColor colorWithWhite:0.13 alpha:1];
         return c;
     }
-    c.textLabel.text = [NSString stringWithFormat:@"%d  %@", [d[@"id"] intValue], d[@"name"]];
-    c.textLabel.textColor = [UIColor whiteColor];
-    c.textLabel.font = [UIFont systemFontOfSize:12];
-    NSString *sub = d[@"sub"] ?: @"点击试穿";
     if (self.cat == 1 && [d[@"variant"] intValue] > 0) {
+        // ★ v118：展开行精简为「款名 套名」，去掉 ID 数字与副标题
         int gi = [d[@"gi"] intValue];
         NSArray *nm = XKEChengYiNames();
         NSString *vn = (gi >= 0 && gi < (int)nm.count) ? nm[gi]
                      : [NSString stringWithFormat:@"第%d套", [d[@"variant"] intValue]];
-        sub = [NSString stringWithFormat:@"%@ %@", d[@"name"], vn];
+        c.textLabel.text = [NSString stringWithFormat:@"%@ %@", d[@"name"], vn];
+        c.detailTextLabel.text = @"点击试穿";
+    } else {
+        c.textLabel.text = [NSString stringWithFormat:@"%d  %@", [d[@"id"] intValue], d[@"name"]];
+        c.detailTextLabel.text = d[@"sub"] ?: @"点击试穿";
     }
-    c.detailTextLabel.text = sub;
+    c.textLabel.textColor = [UIColor whiteColor];
+    c.textLabel.font = [UIFont systemFontOfSize:12];
     c.detailTextLabel.textColor = [UIColor colorWithRed:0.95 green:0.78 blue:0.25 alpha:1];
     c.detailTextLabel.font = [UIFont systemFontOfSize:9];
     c.backgroundColor = [UIColor colorWithWhite:0.13 alpha:1];
@@ -1547,7 +1560,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v117 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
+    XKELog(@"v118 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -1611,7 +1624,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v117 注入 ===");
+    XKELog(@"=== XKE v118 注入 ===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
