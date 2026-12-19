@@ -865,20 +865,40 @@ static NSDictionary *XKESuperNames(void) {
     };
     return m;
 }
-// ★ 四个组：每组一个 ID 段 + 一个函数（外观=Represent / 特效=TrackRepresent）
+// ★ v83：按游戏真实表过滤（v82 探测：WeaponRepresentTable 共 329 条，
+//   FxIndex 分布 0:274 / 1:37 / 2:18，只有 FxIndex!=0 的 55 条是真超武特效）
+//   FxIndex=1 (AniTrackID=2) 的 100xxx 共 37 个 —— 超武特效
+//   FxIndex=2 (AniTrackID=3) 的 200xxx 共 18 个 —— 复刻特效
+//   FxIndex=0 的是普通武器，传 MainCharacterFitOnWeaponTrackRepresent 会显示默认特效
+//   （这正是祁进/阿幼朵等侠客"超武特效里夹杂普通特效"的根因）
+static const int kXKESuperFx100[] = {
+    100001,100002,100003,100004,100005,100006,100007,100008,
+    100010,100011,100012,100015,100016,100017,100019,100020,
+    100021,100023,100024,100026,100027,100028,100029,100030,
+    100031,100032,100033,100034,100035,100036,100037,100038,
+    100039,100040,100045,100047,100050
+};
+static const int kXKESuperFx200[] = {
+    200006,200008,200010,200011,200012,200015,200017,200019,
+    200023,200024,200027,200028,200029,200033,200034,200036,
+    200037,200039
+};
+static const int kXKESuperFx100Count = sizeof(kXKESuperFx100)/sizeof(kXKESuperFx100[0]);
+static const int kXKESuperFx200Count = sizeof(kXKESuperFx200)/sizeof(kXKESuperFx200[0]);
+
+// ★ 四个组：每组一个 ID 集合 + 一个函数（外观=Represent / 特效=TrackRepresent）
 //   超武外观 100001~100050(50) / 复刻外观 200001~200039(38,缺200038)
-//   超武特效 100001~100050(50) / 复刻特效 200001~200039(38,缺200038)
+//   超武特效 仅 FxIndex=1 的 37 个 / 复刻特效 仅 FxIndex=2 的 18 个
 //   名字按 50 侠客表(PLAYER_FORCE_ID) 依序号套用，100010=祁进 已验证
 - (NSArray *)superWeaponItems {
     NSDictionary *nameMap = XKESuperNames();
     NSMutableArray *items = [NSMutableArray array];
+    // 外观组仍按完整 ID 段（UISuperWeaponTab 88 条全是 bSuperWeapon=true）
     struct { const char *grp; int base; int count; const char *fn; } defs[] = {
         {"超武外观", 100000, 50, "EX"},
         {"复刻外观", 200000, 39, "EX"},
-        {"超武特效", 100000, 50, "FX"},
-        {"复刻特效", 200000, 39, "FX"},
     };
-    for (int d = 0; d < 4; d++) {
+    for (int d = 0; d < 2; d++) {
         for (int seq = 1; seq <= defs[d].count; seq++) {
             if (defs[d].base == 200000 && seq == 38) continue;   // 200038 不存在
             int iid = defs[d].base + seq;
@@ -890,7 +910,24 @@ static NSDictionary *XKESuperNames(void) {
                                @"func":[NSString stringWithUTF8String:defs[d].fn]}];
         }
     }
-    XKELog(@"超武四组共 %lu 条", (unsigned long)items.count);
+    // 特效组：只列游戏真实表里 FxIndex!=0 的 ID
+    struct { const char *grp; const int *ids; int count; const char *fn; } fxdefs[] = {
+        {"超武特效", kXKESuperFx100, kXKESuperFx100Count, "FX"},
+        {"复刻特效", kXKESuperFx200, kXKESuperFx200Count, "FX"},
+    };
+    for (int d = 0; d < 2; d++) {
+        for (int j = 0; j < fxdefs[d].count; j++) {
+            int iid = fxdefs[d].ids[j];
+            int seq = (iid >= 200000) ? (iid - 200000) : (iid - 100000);
+            NSString *nm = nameMap[@(iid)] ?: XKEForceName(seq);
+            NSString *sub = [NSString stringWithFormat:@"ID%d · 序号%d", iid, seq];
+            [items addObject:@{@"id":@(iid), @"name":nm,
+                               @"group":[NSString stringWithUTF8String:fxdefs[d].grp],
+                               @"sub":sub, @"cat":@3, @"sort":@(seq),
+                               @"func":[NSString stringWithUTF8String:fxdefs[d].fn]}];
+        }
+    }
+    XKELog(@"超武四组共 %lu 条（特效已按 FxIndex 过滤）", (unsigned long)items.count);
     return items;
 }
 - (void)reloadCat:(int)c {
@@ -915,7 +952,7 @@ static NSDictionary *XKESuperNames(void) {
             return [x compare:y];
         }];
     } else if (c == 3) {
-        // ★ 超武四组顺序：超武外观(50) / 超武特效(50) / 复刻外观(38) / 复刻特效(38)
+        // ★ 超武四组顺序：超武外观(50) / 超武特效(37) / 复刻外观(38) / 复刻特效(18)
         NSArray *order = @[@"超武外观", @"超武特效", @"复刻外观", @"复刻特效"];
         keys = [keys sortedArrayUsingComparator:^NSComparisonResult(NSString *x, NSString *y) {
             NSUInteger ix = [order indexOfObject:x], iy = [order indexOfObject:y];
@@ -1027,21 +1064,12 @@ static NSDictionary *XKESuperNames(void) {
         [cb addTarget:self action:sels[i] forControlEvents:UIControlEventTouchUpInside];
         [xkeWardBox addSubview:cb];
     }
-    // ★ 临时只读探测按钮（超武特效全集，用完即删）
-    UILabel *tip = [[UILabel alloc] initWithFrame:CGRectMake(10, 70, pw-100, 20)];
+    // ★ 探查功能已移除
+    UILabel *tip = [[UILabel alloc] initWithFrame:CGRectMake(10, 70, pw-20, 20)];
     [tip setText:@"点组名折叠 · 点击试穿，切场景会还原"];
     [tip setTextColor:[UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1]];
     [tip setFont:[UIFont systemFontOfSize:9]];
     [xkeWardBox addSubview:tip];
-    UIButton *lp = [UIButton buttonWithType:UIButtonTypeSystem];
-    [lp setFrame:CGRectMake(pw-86, 66, 78, 26)];
-    [lp setTitle:@"特效索引" forState:UIControlStateNormal];
-    [lp setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
-    [lp setBackgroundColor:[UIColor colorWithRed:0.48 green:0.25 blue:0.68 alpha:1]];
-    [[lp layer] setCornerRadius:6];
-    [[lp titleLabel] setFont:[UIFont boldSystemFontOfSize:10]];
-    [lp addTarget:self action:@selector(luaProbe:) forControlEvents:UIControlEventTouchUpInside];
-    [xkeWardBox addSubview:lp];
 
     UITableView *tv = [[UITableView alloc] initWithFrame:CGRectMake(8, 94, pw-16, ph-142)
                                                      style:UITableViewStylePlain];
@@ -1491,7 +1519,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v82 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
+    XKELog(@"v83 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -1555,7 +1583,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v82 注入 ===");
+    XKELog(@"=== XKE v83 注入 ===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
