@@ -1091,12 +1091,21 @@ static const int kXKEFi200[] = {
         [cb addTarget:self action:sels[i] forControlEvents:UIControlEventTouchUpInside];
         [xkeWardBox addSubview:cb];
     }
-    // ★ 探查功能已移除
-    UILabel *tip = [[UILabel alloc] initWithFrame:CGRectMake(10, 70, pw-20, 20)];
+    // ★ 临时只读探测按钮（函数覆盖，用完即删）
+    UILabel *tip = [[UILabel alloc] initWithFrame:CGRectMake(10, 70, pw-100, 20)];
     [tip setText:@"点组名折叠 · 点击试穿，切场景会还原"];
     [tip setTextColor:[UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1]];
     [tip setFont:[UIFont systemFontOfSize:9]];
     [xkeWardBox addSubview:tip];
+    UIButton *lp = [UIButton buttonWithType:UIButtonTypeSystem];
+    [lp setFrame:CGRectMake(pw-86, 66, 78, 26)];
+    [lp setTitle:@"函数覆盖" forState:UIControlStateNormal];
+    [lp setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    [lp setBackgroundColor:[UIColor colorWithRed:0.48 green:0.25 blue:0.68 alpha:1]];
+    [[lp layer] setCornerRadius:6];
+    [[lp titleLabel] setFont:[UIFont boldSystemFontOfSize:10]];
+    [lp addTarget:self action:@selector(luaProbe:) forControlEvents:UIControlEventTouchUpInside];
+    [xkeWardBox addSubview:lp];
 
     UITableView *tv = [[UITableView alloc] initWithFrame:CGRectMake(8, 94, pw-16, ph-142)
                                                      style:UITableViewStylePlain];
@@ -1136,7 +1145,33 @@ static const int kXKEFi200[] = {
     if (xkeWardBox && !XKEHitContains(p, [xkeWardBox frame])) [self close:nil];
 }
 - (void)luaProbe:(id)s {
-    // 探测入口已移除
+    // ★ v128 只读/可逆：测 AppearanceData.GetFxPath 表字段能否覆盖
+    NSMutableString *out = [NSMutableString string];
+    [out appendFormat:@"=== 函数覆盖 v128 ===\nbase=0x%lx\n", (unsigned long)XKEBase()];
+    NSArray *tests = @[
+      // 1. 表元信息
+      @"local t=AppearanceData local r={} local a,mt=pcall(function() return getmetatable(t) end) r[#r+1]='meta='..tostring(a and mt or 'NA') local b,ni=pcall(function() return rawget(t,'GetFxPath') end) r[#r+1]='raw='..tostring(b and ni or 'NA') return table.concat(r,',')",
+      // 2. 尝试覆盖并立即读回，再恢复
+      @"local t=AppearanceData local old=t.GetFxPath local r={} local a=pcall(function() t.GetFxPath=function(f,i) return old(f,1) end end) r[#r+1]='write='..tostring(a) local b,v=pcall(function() return t.GetFxPath(1,0) end) r[#r+1]='after='..tostring(b and v or 'ERR') pcall(function() t.GetFxPath=old end) local c,w=pcall(function() return t.GetFxPath(1,0) end) r[#r+1]='restored='..tostring(c and w or 'ERR') return table.concat(r,',')",
+      // 3. 覆盖是否影响 C# 侧（用 GetFxPath_s 桥接另取一次，走 C# 静态）
+      @"local t=AppearanceData local old=t.GetFxPath local r={} pcall(function() t.GetFxPath=function(f,i) return old(f,1) end end) local b,v=pcall(function() return AppearanceData.GetFxPath(1,0) end) r[#r+1]='viaTable='..tostring(b and v or 'ERR') pcall(function() t.GetFxPath=old end) return table.concat(r,',')",
+      // 4. Scene.Dispatcher 与 EventDispatcher 可达性
+      @"local r={} local a,d=pcall(function() return Scene.Dispatcher end) r[#r+1]='disp='..tostring(a and d or 'NA') local b,f=pcall(function() return Scene.get_Dispatcher() end) r[#r+1]='getDisp='..tostring(b and f or 'NA') return table.concat(r,',')",
+      // 5. GetIndex/GetFxPath 对照
+      @"local r={} for _,ix in ipairs({0,1}) do local a,x=pcall(function() return AppearanceData.GetFxPath(1,ix) end) r[#r+1]='ix'..tostring(ix)..'='..tostring(a and x or 'ERR') end local b,y=pcall(function() return AppearanceData.GetIndex(15270,0) end) r[#r+1]='GetIndex='..tostring(b and y or 'ERR') return table.concat(r,',')",
+      // 6. 当前状态
+      @"local ok,v=pcall(function() return 'fitTrack='..tostring(FitOnData.GetMainCharacterFitOnWeaponTrackRepresent())..'|battle='..tostring(IsInUIBattleScene and IsInUIBattleScene()) end) return tostring(ok)..'|'..tostring(v)"
+    ];
+    for (NSString *code in tests) {
+        NSString *content = @"(nil)";
+        @try { content = XKEReadStr(XKERunLua(code)) ?: @"(非字符串)"; }
+        @catch (NSException *e) { content = [NSString stringWithFormat:@"异常 %@", [e reason]]; }
+        NSString *line = [NSString stringWithFormat:@"%@ -> %@\n", code, content];
+        [out appendString:line];
+        XKELog(@"%@", line);
+    }
+    [UIPasteboard generalPasteboard].string = out;
+    xkeStatus.text = @"函数覆盖已复制到剪贴板";
 }
 
 - (void)cat0:(id)s { [self reloadCat:0]; }
@@ -1576,7 +1611,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v119 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
+    XKELog(@"v128 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -1640,7 +1675,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v119 注入 ===");
+    XKELog(@"=== XKE v128 注入 ===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
