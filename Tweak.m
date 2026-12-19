@@ -1145,22 +1145,22 @@ static const int kXKEFi200[] = {
     if (xkeWardBox && !XKEHitContains(p, [xkeWardBox frame])) [self close:nil];
 }
 - (void)luaProbe:(id)s {
-    // ★ v128 只读/可逆：测 AppearanceData.GetFxPath 表字段能否覆盖
+    // ★ v129 只读：两条根源候选的可行性证据
     NSMutableString *out = [NSMutableString string];
-    [out appendFormat:@"=== 函数覆盖 v128 ===\nbase=0x%lx\n", (unsigned long)XKEBase()];
+    [out appendFormat:@"=== 根源探测 v129 ===\nbase=0x%lx\n", (unsigned long)XKEBase()];
     NSArray *tests = @[
-      // 1. 表元信息
-      @"local t=AppearanceData local r={} local a,mt=pcall(function() return getmetatable(t) end) r[#r+1]='meta='..tostring(a and mt or 'NA') local b,ni=pcall(function() return rawget(t,'GetFxPath') end) r[#r+1]='raw='..tostring(b and ni or 'NA') return table.concat(r,',')",
-      // 2. 尝试覆盖并立即读回，再恢复
-      @"local t=AppearanceData local old=t.GetFxPath local r={} local a=pcall(function() t.GetFxPath=function(f,i) return old(f,1) end end) r[#r+1]='write='..tostring(a) local b,v=pcall(function() return t.GetFxPath(1,0) end) r[#r+1]='after='..tostring(b and v or 'ERR') pcall(function() t.GetFxPath=old end) local c,w=pcall(function() return t.GetFxPath(1,0) end) r[#r+1]='restored='..tostring(c and w or 'ERR') return table.concat(r,',')",
-      // 3. 覆盖是否影响 C# 侧（用 GetFxPath_s 桥接另取一次，走 C# 静态）
-      @"local t=AppearanceData local old=t.GetFxPath local r={} pcall(function() t.GetFxPath=function(f,i) return old(f,1) end end) local b,v=pcall(function() return AppearanceData.GetFxPath(1,0) end) r[#r+1]='viaTable='..tostring(b and v or 'ERR') pcall(function() t.GetFxPath=old end) return table.concat(r,',')",
-      // 4. Scene.Dispatcher 与 EventDispatcher 可达性
-      @"local r={} local a,d=pcall(function() return Scene.Dispatcher end) r[#r+1]='disp='..tostring(a and d or 'NA') local b,f=pcall(function() return Scene.get_Dispatcher() end) r[#r+1]='getDisp='..tostring(b and f or 'NA') return table.concat(r,',')",
-      // 5. GetIndex/GetFxPath 对照
-      @"local r={} for _,ix in ipairs({0,1}) do local a,x=pcall(function() return AppearanceData.GetFxPath(1,ix) end) r[#r+1]='ix'..tostring(ix)..'='..tostring(a and x or 'ERR') end local b,y=pcall(function() return AppearanceData.GetIndex(15270,0) end) r[#r+1]='GetIndex='..tostring(b and y or 'ERR') return table.concat(r,',')",
-      // 6. 当前状态
-      @"local ok,v=pcall(function() return 'fitTrack='..tostring(FitOnData.GetMainCharacterFitOnWeaponTrackRepresent())..'|battle='..tostring(IsInUIBattleScene and IsInUIBattleScene()) end) return tostring(ok)..'|'..tostring(v)"
+      // 1. IFix / WrappersManagerImpl 是否 Lua 可达
+      @"local s={} for k,v in pairs(_G) do local t=tostring(k) if string.find(t,'IFix') or string.find(t,'Wrapper') or string.find(t,'WrappersManager') or string.find(t,'ILFix') then s[#s+1]=t..':'..type(v) end end return table.concat(s,',')",
+      // 2. Lua 侧 CreateEffectByAniTag 相关全局函数（Lua2CS / Lua / _G）
+      @"local s={} for _,t in pairs({Lua2CS,Lua2CSData,Lua,_G}) do if type(t)=='table' then for k,v in pairs(t) do local ks=tostring(k) if string.find(ks,'CreateEffect') or string.find(ks,'FxTag') or string.find(ks,'AniTag') then s[#s+1]=ks..':'..type(v) end end end end return table.concat(s,',')",
+      // 3. Lua_Lua / LuaState 相关（setItem / get_luaState / doString）
+      @"local s={} for k,v in pairs(_G) do local t=tostring(k) if t=='Lua' or string.find(t,'LuaState') or string.find(t,'LuaDebug') then s[#s+1]=t..':'..type(v) end end local a,x=pcall(function() return Lua and Lua.setItem end) s[#s+1]='setItem='..tostring(a and x or 'NA') local b,y=pcall(function() return Lua and Lua.get_luaState end) s[#s+1]='luaState='..tostring(b and y or 'NA') return table.concat(s,',')",
+      // 4. LuaDebugReflectionHelper 可达性 + 方法名
+      @"local s={} local t=_G.LuaDebugReflectionHelper if type(t)=='table' then for k,v in pairs(t) do s[#s+1]=tostring(k)..':'..type(v) end else s[#s+1]='NA' end return table.concat(s,',')",
+      // 5. FxTagTable / FxStructTableVo 读取（可达性）
+      @"local ok,v=pcall(function() local t=TableManager.Instance.FxTagTable if not t then return 'NOTABLE' end local a=t:GetTableList() local s={} for i=1,math.min(#a,5) do local vo=a[i] local b,id=pcall(function() return vo.ID end) local c,df=pcall(function() return vo.Default end) s[#s+1]=tostring(b and id or '?')..'='..tostring(c and df or '?') end return 'n='..tostring(#a)..'|'..table.concat(s,',') end) return tostring(ok)..'|'..tostring(v)",
+      // 6. IsPatched/GetPatch 是否以全局表或可读对象出现
+      @"local s={} for k,v in pairs(_G) do local t=tostring(k) if string.find(t,'Patched') or string.find(t,'GetPatch') then s[#s+1]=t..':'..type(v) end end local a,x=pcall(function() return debug.getregistry() end) s[#s+1]='registry='..tostring(a and type(x) or 'NA') return table.concat(s,',')"
     ];
     for (NSString *code in tests) {
         NSString *content = @"(nil)";
@@ -1171,7 +1171,7 @@ static const int kXKEFi200[] = {
         XKELog(@"%@", line);
     }
     [UIPasteboard generalPasteboard].string = out;
-    xkeStatus.text = @"函数覆盖已复制到剪贴板";
+    xkeStatus.text = @"根源探测已复制到剪贴板";
 }
 
 - (void)cat0:(id)s { [self reloadCat:0]; }
