@@ -1091,12 +1091,21 @@ static const int kXKEFi200[] = {
         [cb addTarget:self action:sels[i] forControlEvents:UIControlEventTouchUpInside];
         [xkeWardBox addSubview:cb];
     }
-    // ★ 探查功能已移除
-    UILabel *tip = [[UILabel alloc] initWithFrame:CGRectMake(10, 70, pw-20, 20)];
+    // ★ 临时只读探测按钮（练功伪装，用完即删）
+    UILabel *tip = [[UILabel alloc] initWithFrame:CGRectMake(10, 70, pw-100, 20)];
     [tip setText:@"点组名折叠 · 点击试穿，切场景会还原"];
     [tip setTextColor:[UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1]];
     [tip setFont:[UIFont systemFontOfSize:9]];
     [xkeWardBox addSubview:tip];
+    UIButton *lp = [UIButton buttonWithType:UIButtonTypeSystem];
+    [lp setFrame:CGRectMake(pw-86, 66, 78, 26)];
+    [lp setTitle:@"练功伪装" forState:UIControlStateNormal];
+    [lp setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    [lp setBackgroundColor:[UIColor colorWithRed:0.48 green:0.25 blue:0.68 alpha:1]];
+    [[lp layer] setCornerRadius:6];
+    [[lp titleLabel] setFont:[UIFont boldSystemFontOfSize:10]];
+    [lp addTarget:self action:@selector(luaProbe:) forControlEvents:UIControlEventTouchUpInside];
+    [xkeWardBox addSubview:lp];
 
     UITableView *tv = [[UITableView alloc] initWithFrame:CGRectMake(8, 94, pw-16, ph-142)
                                                      style:UITableViewStylePlain];
@@ -1136,7 +1145,33 @@ static const int kXKEFi200[] = {
     if (xkeWardBox && !XKEHitContains(p, [xkeWardBox frame])) [self close:nil];
 }
 - (void)luaProbe:(id)s {
-    // 探测入口已移除
+    // ★ v137 只读/可逆：伪装练功关的可行性
+    NSMutableString *out = [NSMutableString string];
+    [out appendFormat:@"=== 练功伪装 v137 ===\nbase=0x%lx\n", (unsigned long)XKEBase()];
+    NSArray *tests = @[
+      // 1. PractiseData 表结构与 IsPractiseStage 值
+      @"local t=PractiseData local r={} r[#r+1]='type='..type(t) if type(t)=='table' then local n=0 for k,v in pairs(t) do if n<30 then r[#r+1]=tostring(k)..':'..type(v); n=n+1 end end end local a,x=pcall(function() return PractiseData.IsPractiseStage() end) r[#r+1]='isStage='..tostring(a and x or 'ERR') return table.concat(r,',')",
+      // 2. IsPractiseStage 覆盖可逆性（写 true→读回→恢复）
+      @"local t=PractiseData local r={} local a,old=pcall(function() return t.IsPractiseStage() end) r[#r+1]='old='..tostring(a and old or 'ERR') local b=pcall(function() t.IsPractiseStage=function() return true end end) r[#r+1]='write='..tostring(b) local c,x=pcall(function() return t.IsPractiseStage() end) r[#r+1]='after='..tostring(c and x or 'ERR') pcall(function() t.IsPractiseStage=old end) return table.concat(r,',')",
+      // 3. 场景判定函数当前值
+      @"local r={} for _,n in ipairs({'IsInUIMainCityScene','IsInUIBattleScene','IsInDungeonScene','IsInCanMatchScene','SetSceneID'}) do local f=_G[n] if type(f)=='function' then local a,x=pcall(function() return f() end) r[#r+1]=n..'='..tostring(a and x or 'ERR') else r[#r+1]=n..'=NA' end end return table.concat(r,',')",
+      // 4. FitOnData.MainCharacterFitOnWeaponTrackRepresent 字节码常量（确认 IsPractiseStage 分支）
+      @"local ok,v=pcall(function() local d=string.dump(FitOnData.MainCharacterFitOnWeaponTrackRepresent) local n=math.min(#d,1200) local s={} for i=1,n do s[#s+1]=string.format('%02X',string.byte(d,i)) end return 'len='..tostring(#d)..'|'..table.concat(s,'') end) return tostring(ok)..'|'..tostring(v)",
+      // 5. PractiseLogic / PractiseData / FitOnData 相关全局
+      @"local s={} local n=0 for k,v in pairs(_G) do local t=tostring(k) if string.find(t,'Practise') or string.find(t,'Trial') or string.find(t,'FitOn') then s[#s+1]=t..':'..type(v); n=n+1 if n>=30 then break end end end return table.concat(s,',')",
+      // 6. IsPractiseStage 覆盖后调 FitOnData.MainCharacterFitOnWeaponTrackRepresent 是否不同（可逆）
+      @"local t=PractiseData local r={} local old=t.IsPractiseStage pcall(function() t.IsPractiseStage=function() return true end end) local a,x=pcall(function() FitOnData.MainCharacterFitOnWeaponTrackRepresent(100010) end) r[#r+1]='call='..tostring(a)..':'..tostring(x) local b,y=pcall(function() return FitOnData.GetMainCharacterFitOnWeaponTrackRepresent() end) r[#r+1]='fit='..tostring(b and y or 'ERR') pcall(function() t.IsPractiseStage=old end) pcall(function() FitOnData.MainCharacterFitOnWeaponTrackRepresent(0) end) return table.concat(r,',')"
+    ];
+    for (NSString *code in tests) {
+        NSString *content = @"(nil)";
+        @try { content = XKEReadStr(XKERunLua(code)) ?: @"(非字符串)"; }
+        @catch (NSException *e) { content = [NSString stringWithFormat:@"异常 %@", [e reason]]; }
+        NSString *line = [NSString stringWithFormat:@"%@ -> %@\n", code, content];
+        [out appendString:line];
+        XKELog(@"%@", line);
+    }
+    [UIPasteboard generalPasteboard].string = out;
+    xkeStatus.text = @"练功伪装已复制到剪贴板";
 }
 
 - (void)cat0:(id)s { [self reloadCat:0]; }
@@ -1576,7 +1611,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v119 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
+    XKELog(@"v137 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -1640,7 +1675,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v119 注入 ===");
+    XKELog(@"=== XKE v137 注入 ===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
