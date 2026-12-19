@@ -295,23 +295,26 @@ static void *XKERunLua(NSString *code) {
     XKEFnRunLua f = (XKEFnRunLua)(XKEBase() + RVA_RUN_LUA_STRING);
     return f(str, NULL);   // 静态方法隐藏 MethodInfo*
 }
-// ★ v116 最终：常驻刷新（0.8s）+ 切图自停 + 点新行换代 + 补全模板表
+// ★ v117：恢复 v115 已验证成功逻辑（30s/0.5s），保留补全模板表
+//   切图自停判据仅记录日志、不用于停止（v116 常驻失败疑似判据误判）
 static int gXKEFxGen = 0;
-static NSString *gXKEFxScene = nil;   // 启动时的场景 dwID（切图自停用）
 static NSArray *XKEPersistentTemplates(void) {
-    // v107 NpcTable 实测：剑气/圣蝎/平台/小蝎子/剑冲 等持续物件模板，全量补全
     return @[@15270,@15515,@15526,@18562,@19548,@12583,@14544,@14546,@16944,
              @20509,@22068,@22087,@22205,@11349,@11354,@11355,@11356,
              @12520,@13245,@13709,@13717,@14218,@19609,@20220,@20251,
              @21319,@21578,@21594,@22064,@22986,@23010,@22932,@22628,
              @22352];
 }
-static void XKEFxRefreshTick(int gen, int iid) {
-    if (gen != gXKEFxGen) return;   // 点新行自动停旧循环
+static void XKEFxRefreshTick(int gen, int iid, int n) {
+    if (gen != gXKEFxGen || n <= 0) return;
+    NSString *diag = @"";
+    @try {
+        NSString *d = XKEReadStr(XKERunLua(
+          @"return 'dwID='..tostring(KScene and KScene.dwID or 'NA')..'|battle='..tostring(IsInUIBattleScene and IsInUIBattleScene())"));
+        if (d) diag = d;
+    } @catch (NSException *e) {}
     NSString *lua = [NSString stringWithFormat:
-      @"local cur=tostring(KScene and KScene.dwID or 'NA') "
-       "if cur~='%@' or not (IsInUIBattleScene and IsInUIBattleScene()) then return 'STOP' end "
-       "local tp={%@} local id=%d local hit={} "
+      @"local tp={%@} local id=%d local hit={} "
        "for _,t in ipairs(tp) do "
        "local a,so=pcall(function() return Scene.GetSceneObjectByTemplateID(t) end) "
        "if a and so then "
@@ -319,17 +322,14 @@ static void XKEFxRefreshTick(int gen, int iid) {
        "pcall(function() so:UpdateWeaponRepresent(id) end) "
        "hit[#hit+1]=tostring(t) "
        "end end return table.concat(hit,',')",
-      gXKEFxScene ?: @"NA",
       [XKEPersistentTemplates() componentsJoinedByString:@","], iid];
-    NSString *rs = nil;
     @try {
         void *rv = XKERunLua(lua);
-        rs = XKEReadStr(rv);
+        NSString *rs = XKEReadStr(rv);
+        if (rs && rs.length) XKELog(@"刷物件 gen=%d n=%d %@ hit=%@", gen, n, diag, rs);
     } @catch (NSException *e) { XKELog(@"刷物件异常: %@", [e reason]); }
-    if ([rs isEqualToString:@"STOP"]) { XKELog(@"刷新停止（切图）gen=%d", gen); return; }
-    if (rs && rs.length) XKELog(@"刷物件 gen=%d hit=%@", gen, rs);
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        XKEFxRefreshTick(gen, iid);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        XKEFxRefreshTick(gen, iid, n - 1);
     });
 }
 
@@ -1325,15 +1325,13 @@ static NSDictionary *XKESuperNames(void) {
         @try {
             void *rv = XKERunLua(lua);
             NSString *rs = XKEReadStr(rv);
-            if (rs && isFx) XKELog(@"超武装备 v116: %@", rs);
+            if (rs && isFx) XKELog(@"超武装备 v117: %@", rs);
         } @catch (NSException *e) { XKELog(@"超武装备异常: %@", [e reason]); }
-        // ★ v116：常驻刷新，切图自停、点新行换代
+        // ★ v117：v115 已成功参数（30 秒 / 0.5 秒）
         if (isFx) {
             gXKEFxGen++;
-            NSString *sid = XKEReadStr(XKERunLua(@"return tostring(KScene and KScene.dwID or 'NA')"));
-            gXKEFxScene = sid ?: @"NA";
-            XKEFxRefreshTick(gXKEFxGen, iid);
-            XKELog(@"启动常驻刷 gen=%d id=%d scene=%@", gXKEFxGen, iid, gXKEFxScene);
+            XKEFxRefreshTick(gXKEFxGen, iid, 60);
+            XKELog(@"启动持续刷 gen=%d id=%d", gXKEFxGen, iid);
         }
         xkeStatus.text = [NSString stringWithFormat:@"已装备%@ %d", isFx ? @"特效" : @"外观", iid];
     } else {
@@ -1549,7 +1547,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v116 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
+    XKELog(@"v117 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -1613,7 +1611,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v116 注入 ===");
+    XKELog(@"=== XKE v117 注入 ===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
