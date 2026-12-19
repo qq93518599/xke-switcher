@@ -1035,7 +1035,7 @@ static NSDictionary *XKESuperNames(void) {
     [xkeWardBox addSubview:tip];
     UIButton *lp = [UIButton buttonWithType:UIButtonTypeSystem];
     [lp setFrame:CGRectMake(pw-86, 66, 78, 26)];
-    [lp setTitle:@"外观数据" forState:UIControlStateNormal];
+    [lp setTitle:@"物件表" forState:UIControlStateNormal];
     [lp setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
     [lp setBackgroundColor:[UIColor colorWithRed:0.48 green:0.25 blue:0.68 alpha:1]];
     [[lp layer] setCornerRadius:6];
@@ -1081,20 +1081,20 @@ static NSDictionary *XKESuperNames(void) {
     if (xkeWardBox && !XKEHitContains(p, [xkeWardBox frame])) [self close:nil];
 }
 - (void)luaProbe:(id)s {
-    // ★ v106 只读：AppearanceData 全局表与函数签名
+    // ★ v107 只读：NpcTable 里持续物件条目的静态标记（不碰 SceneObject）
     NSMutableString *out = [NSMutableString string];
-    [out appendFormat:@"=== 外观数据探测 v106 ===\nbase=0x%lx\n", (unsigned long)XKEBase()];
+    [out appendFormat:@"=== 物件表探测 v107 ===\nbase=0x%lx\n", (unsigned long)XKEBase()];
     NSArray *tests = @[
-      // 1. _G 里 AppearanceData 相关全局
-      @"local s={} for k,v in pairs(_G) do local t=tostring(k) if string.find(t,'Appearance') or string.find(t,'AniTrack') or string.find(t,'FxPath') then s[#s+1]=t..':'..type(v) end end return table.concat(s,',')",
-      // 2. AppearanceData 表结构与 TYPE 枚举
-      @"local ok,v=pcall(function() local t=AppearanceData if not t then return 'NILTABLE' end local s={} local n=0 for k,x in pairs(t) do if n<40 then s[#s+1]=tostring(k)..':'..type(x)..'='..tostring(x); n=n+1 end end return table.concat(s,',') end) return tostring(ok)..'|'..tostring(v)",
-      // 3. 函数签名（nparams/what）与 upvalue
-      @"local ok,v=pcall(function() local t=AppearanceData if not t then return 'NIL' end local s={} for _,n in ipairs({'UpdateTrack','Update','GetAppearanceID','GetIndex','GetFxPath','GetModelPath'}) do local f=t[n] if type(f)=='function' then local a,i=pcall(function() return debug.getinfo(f,'u') end) s[#s+1]=n..':nparams='..tostring(a and i and i.nparams or 'NA') else s[#s+1]=n..'='..tostring(f) end end return table.concat(s,',') end) return tostring(ok)..'|'..tostring(v)",
-      // 4. 主角/队长 CardPlayer 上 AppearanceData 相关字段
-      @"local ok,v=pcall(function() local a,cp=pcall(function() return UserData.GetLocalCaptainCardPlayer() end) if not a or not cp then return 'NIL' end local s={} local ns={'AppearanceData','appearanceData','Model','model','Property','ID','kind'} for _,n in ipairs(ns) do local b,x=pcall(function() return cp[n] end) s[#s+1]=n..'='..tostring(b and x or 'NA') end return table.concat(s,',') end) return tostring(ok)..'|'..tostring(v)",
-      // 5. Scene 上带 Appearance/Model 的函数
-      @"local ok,v=pcall(function() local t=Scene or {} local s={} for k,x in pairs(t) do local ks=tostring(k) if string.find(ks,'Appearance') or string.find(ks,'Model') or string.find(ks,'Track') then s[#s+1]=ks..':'..type(x) end end return table.concat(s,',') end) return tostring(ok)..'|'..tostring(v)",
+      // 1. NpcTable 里名字含 剑气/蝎/平台/剑冲 的条目与静态标记（最多40）
+      @"local ok,v=pcall(function() local t=TableManager.Instance.NpcTable local a=t:GetTableList() local s={} local n=0 for i=1,#a do local vo=a[i] local nm=tostring(vo.Name or '') if string.find(nm,'剑气') or string.find(nm,'蝎') or string.find(nm,'平台') or string.find(nm,'剑冲') then s[#s+1]=tostring(vo.TemplateID)..'='..nm..':flag'..tostring(vo.ObjectStaticFlag or '?')..':act'..tostring(vo.ActionID or '?')..':main'..tostring(vo.MainObject or '?'); n=n+1 if n>=40 then break end end end return 'n='..tostring(#a)..'|'..table.concat(s,';') end) return tostring(ok)..'|'..tostring(v)",
+      // 2. ObjectStaticFlag 取值分布（看 GetModelByOwner 16384 有多少）
+      @"local ok,v=pcall(function() local a=TableManager.Instance.NpcTable:GetTableList() local g={} for i=1,#a do local f=tostring(a[i].ObjectStaticFlag or '?') g[f]=(g[f] or 0)+1 end local s={} for f,n in pairs(g) do s[#s+1]=f..':'..tostring(n) end return table.concat(s,',') end) return tostring(ok)..'|'..tostring(v)",
+      // 3. 带 GetModelByOwner(16384) 或 16777216 的条目（最多20，看名字规律）
+      @"local ok,v=pcall(function() local a=TableManager.Instance.NpcTable:GetTableList() local s={} local n=0 for i=1,#a do local vo=a[i] local f=vo.ObjectStaticFlag or 0 if (f % 32768)>=16384 or f>=16777216 then s[#s+1]=tostring(vo.TemplateID)..'='..tostring(vo.Name)..':f'..tostring(f); n=n+1 if n>=20 then break end end end return table.concat(s,';') end) return tostring(ok)..'|'..tostring(v)",
+      // 4. Lua2CSData.GetNpcTableVo 可用性 + 几个已知 ID
+      @"local ok,v=pcall(function() local s={} for _,id in ipairs({2589,1965,1203,3512}) do local a,x=pcall(function() return Lua2CSData.GetNpcTableVo(id) end) if a and x then local b,f=pcall(function() return x.ObjectStaticFlag end) s[#s+1]=tostring(id)..':ok:f'..tostring(b and f or 'NA') else s[#s+1]=tostring(id)..':nil' end end return table.concat(s,',') end) return tostring(ok)..'|'..tostring(v)",
+      // 5. NpcTableVo 字段名（取一条，只键名/type，安全）
+      @"local ok,v=pcall(function() local a=TableManager.Instance.NpcTable:GetTableList() local vo=a[1] local s={} local n=0 for k,x in pairs(vo) do if n<50 then s[#s+1]=tostring(k); n=n+1 end end return table.concat(s,',') end) return tostring(ok)..'|'..tostring(v)",
       // 6. 当前状态
       @"local ok,v=pcall(function() return 'fitTrack='..tostring(FitOnData.GetMainCharacterFitOnWeaponTrackRepresent())..'|nWR='..tostring(g_MainPlayer.nWeaponRepresentID)..'|battle='..tostring(IsInUIBattleScene and IsInUIBattleScene()) end) return tostring(ok)..'|'..tostring(v)"
     ];
@@ -1107,7 +1107,7 @@ static NSDictionary *XKESuperNames(void) {
         XKELog(@"%@", line);
     }
     [UIPasteboard generalPasteboard].string = out;
-    xkeStatus.text = @"外观数据已复制到剪贴板";
+    xkeStatus.text = @"物件表已复制到剪贴板";
 }
 
 - (void)cat0:(id)s { [self reloadCat:0]; }
@@ -1514,7 +1514,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v106 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
+    XKELog(@"v107 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -1578,7 +1578,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v106 注入 ===");
+    XKELog(@"=== XKE v107 注入 ===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
