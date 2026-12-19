@@ -1,4 +1,4 @@
-﻿//
+//
 //  XKE v17 — 指尖江湖 iOS：侠客一键切换 + 本地装扮浏览器（单 dylib）
 //  ============================================================================
 //  基址 = _dyld_get_image_header(0)（__TEXT vmaddr 0x100000000 + ASLR slide）
@@ -1098,7 +1098,7 @@ static NSDictionary *XKESuperNames(void) {
         XKELog(@"%@", line);
     }
     [UIPasteboard generalPasteboard].string = out;
-    xkeStatus.text = @"轨道对比已复制→粘贴发我";
+    xkeStatus.text = @"探测入口已移除";
 }
 
 - (void)cat0:(id)s { [self reloadCat:0]; }
