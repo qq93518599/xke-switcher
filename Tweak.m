@@ -1069,7 +1069,7 @@ static NSDictionary *XKESuperNames(void) {
     [xkeWardBox addSubview:tip];
     UIButton *lp = [UIButton buttonWithType:UIButtonTypeSystem];
     [lp setFrame:CGRectMake(pw-86, 66, 78, 26)];
-    [lp setTitle:@"队长头像" forState:UIControlStateNormal];
+    [lp setTitle:@"队长脚本" forState:UIControlStateNormal];
     [lp setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
     [lp setBackgroundColor:[UIColor colorWithRed:0.48 green:0.25 blue:0.68 alpha:1]];
     [[lp layer] setCornerRadius:6];
@@ -1115,20 +1115,20 @@ static NSDictionary *XKESuperNames(void) {
     if (xkeWardBox && !XKEHitContains(p, [xkeWardBox frame])) [self close:nil];
 }
 - (void)luaProbe:(id)s {
-    // ★ v77 只读：dump 战斗中切侠客 View (含 ReqChangeCaptainInBattle) 的字节码
+    // ★ v78 只读：dump scriptPortrait.OnInit / imgLeader / 队伍头像控件引用
     NSMutableString *out = [NSMutableString string];
-    [out appendFormat:@"=== 战斗队长头像字节码 v77 ===\nbase=0x%lx\n", (unsigned long)XKEBase()];
+    [out appendFormat:@"=== 队长头像脚本 v78 ===\nbase=0x%lx\n", (unsigned long)XKEBase()];
     NSArray *tests = @[
-      // 1. 找到该 View 并列字段名（只 tostring 键名/type）
-      @"local ok,v=pcall(function() local reg=debug.getregistry() local s={} for k,o in pairs(reg) do if type(o)=='table' and o.ReqChangeCaptainInBattle then local a={} local m=0 for k2,v2 in pairs(o) do if m<40 then a[#a+1]=tostring(k2)..':'..type(v2); m=m+1 end end s[#s+1]=tostring(k)..'{'..table.concat(a,',')..'}' end end return table.concat(s,' ; ') end) return tostring(ok)..'|'..tostring(v)",
-      // 2. dump 其 UpdateHead hex
-      @"local ok,v=pcall(function() local reg=debug.getregistry() for k,o in pairs(reg) do if type(o)=='table' and o.ReqChangeCaptainInBattle and type(o.UpdateHead)=='function' then local d=string.dump(o.UpdateHead) local s={} for i=1,#d do s[#s+1]=string.format('%02X',string.byte(d,i)) end return tostring(k)..'='..table.concat(s,'') end end return 'NONE' end) return tostring(ok)..'|'..tostring(v)",
-      // 3. dump 其 UpdateInfo hex
-      @"local ok,v=pcall(function() local reg=debug.getregistry() for k,o in pairs(reg) do if type(o)=='table' and o.ReqChangeCaptainInBattle and type(o.UpdateInfo)=='function' then local d=string.dump(o.UpdateInfo) local s={} for i=1,#d do s[#s+1]=string.format('%02X',string.byte(d,i)) end return tostring(k)..'='..table.concat(s,'') end end return 'NONE' end) return tostring(ok)..'|'..tostring(v)",
-      // 4. dump 其 UpdateStatus hex
-      @"local ok,v=pcall(function() local reg=debug.getregistry() for k,o in pairs(reg) do if type(o)=='table' and o.ReqChangeCaptainInBattle and type(o.UpdateStatus)=='function' then local d=string.dump(o.UpdateStatus) local s={} for i=1,#d do s[#s+1]=string.format('%02X',string.byte(d,i)) end return tostring(k)..'='..table.concat(s,'') end end return 'NONE' end) return tostring(ok)..'|'..tostring(v)",
-      // 5. 6082 控件绑定表字段名（只键名/type）
-      @"local ok,v=pcall(function() local reg=debug.getregistry() for k,o in pairs(reg) do if type(o)=='table' and o.imgHero and o.tbHead then local a={} local m=0 for k2,v2 in pairs(o) do if m<40 then a[#a+1]=tostring(k2)..':'..type(v2); m=m+1 end end return tostring(k)..'{'..table.concat(a,',')..'}' end end return 'NONE' end) return tostring(ok)..'|'..tostring(v)",
+      // 1. 找带 imgLeader/tbWidgetHero 的实例及其 scriptPortrait 字段
+      @"local ok,v=pcall(function() local reg=debug.getregistry() local s={} local n=0 for k,o in pairs(reg) do if type(o)=='table' and (o.imgLeader or o.tbWidgetHero or o.tbHead) then local a={} local m=0 for k2,v2 in pairs(o) do if m<35 then a[#a+1]=tostring(k2)..':'..type(v2); m=m+1 end end s[#s+1]=tostring(k)..'{'..table.concat(a,',')..'}' n=n+1 if n>=10 then break end end end return table.concat(s,' ; ') end) return tostring(ok)..'|'..tostring(v)",
+      // 2. dump 第一个带 imgLeader 实例的 scriptPortrait.OnInit hex
+      @"local ok,v=pcall(function() local reg=debug.getregistry() for k,o in pairs(reg) do if type(o)=='table' and o.imgLeader and type(o.scriptPortrait)=='table' and type(o.scriptPortrait.OnInit)=='function' then local d=string.dump(o.scriptPortrait.OnInit) local s={} for i=1,#d do s[#s+1]=string.format('%02X',string.byte(d,i)) end return tostring(k)..'='..table.concat(s,'') end end return 'NONE' end) return tostring(ok)..'|'..tostring(v)",
+      // 3. 全局找 scriptPortrait 表并 dump OnInit
+      @"local ok,v=pcall(function() local s={} for k,o in pairs(_G) do if type(o)=='table' and type(o.OnInit)=='function' and (o.imgLeader or o.imgHeroHead) then local d=string.dump(o.OnInit) local a={} for i=1,#d do a[#a+1]=string.format('%02X',string.byte(d,i)) end s[#s+1]=tostring(k)..'='..table.concat(a,'') end end return table.concat(s,';') end) return tostring(ok)..'|'..tostring(v)",
+      // 4. dump 2036.UpdateInfo / Update 的 hex（确认 imgLeader 数据来源）
+      @"local ok,v=pcall(function() local reg=debug.getregistry() for k,o in pairs(reg) do if type(o)=='table' and o.ReqChangeCaptainInBattle and type(o.UpdateInfo)=='function' and type(o.imgLeader)=='nil' then local d=string.dump(o.UpdateInfo) local a={} for i=1,#d do a[#a+1]=string.format('%02X',string.byte(d,i)) end return tostring(k)..'='..table.concat(a,'') end end return 'NONE' end) return tostring(ok)..'|'..tostring(v)",
+      // 5. 带 scriptPortrait 字段的实例名（只键名/type）
+      @"local ok,v=pcall(function() local reg=debug.getregistry() local s={} local n=0 for k,o in pairs(reg) do if type(o)=='table' and o.scriptPortrait then local a={} local m=0 for k2,v2 in pairs(o) do if m<25 then a[#a+1]=tostring(k2)..':'..type(v2); m=m+1 end end s[#s+1]=tostring(k)..'{'..table.concat(a,',')..'}' n=n+1 if n>=8 then break end end end return table.concat(s,' ; ') end) return tostring(ok)..'|'..tostring(v)",
       // 6. 场景
       @"return 'maincity='..tostring(IsInUIMainCityScene and IsInUIMainCityScene())"
     ];
@@ -1141,7 +1141,7 @@ static NSDictionary *XKESuperNames(void) {
         XKELog(@"%@", line);
     }
     [UIPasteboard generalPasteboard].string = out;
-    xkeStatus.text = @"队长头像字节码已复制→粘贴发我";
+    xkeStatus.text = @"队长脚本已复制→粘贴发我";
 }
 
 - (void)cat0:(id)s { [self reloadCat:0]; }
@@ -1528,7 +1528,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v77 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
+    XKELog(@"v78 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -1592,7 +1592,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v77 注入 ===");
+    XKELog(@"=== XKE v78 注入 ===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
