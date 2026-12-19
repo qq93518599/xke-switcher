@@ -1027,12 +1027,21 @@ static NSDictionary *XKESuperNames(void) {
         [cb addTarget:self action:sels[i] forControlEvents:UIControlEventTouchUpInside];
         [xkeWardBox addSubview:cb];
     }
-    // ★ 探查功能已移除
-    UILabel *tip = [[UILabel alloc] initWithFrame:CGRectMake(10, 70, pw-20, 20)];
+    // ★ 临时只读探测按钮（场上物件，用完即删）
+    UILabel *tip = [[UILabel alloc] initWithFrame:CGRectMake(10, 70, pw-100, 20)];
     [tip setText:@"点组名折叠 · 点击试穿，切场景会还原"];
     [tip setTextColor:[UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1]];
     [tip setFont:[UIFont systemFontOfSize:9]];
     [xkeWardBox addSubview:tip];
+    UIButton *lp = [UIButton buttonWithType:UIButtonTypeSystem];
+    [lp setFrame:CGRectMake(pw-86, 66, 78, 26)];
+    [lp setTitle:@"场上物件" forState:UIControlStateNormal];
+    [lp setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    [lp setBackgroundColor:[UIColor colorWithRed:0.48 green:0.25 blue:0.68 alpha:1]];
+    [[lp layer] setCornerRadius:6];
+    [[lp titleLabel] setFont:[UIFont boldSystemFontOfSize:10]];
+    [lp addTarget:self action:@selector(luaProbe:) forControlEvents:UIControlEventTouchUpInside];
+    [xkeWardBox addSubview:lp];
 
     UITableView *tv = [[UITableView alloc] initWithFrame:CGRectMake(8, 94, pw-16, ph-142)
                                                      style:UITableViewStylePlain];
@@ -1072,7 +1081,33 @@ static NSDictionary *XKESuperNames(void) {
     if (xkeWardBox && !XKEHitContains(p, [xkeWardBox frame])) [self close:nil];
 }
 - (void)luaProbe:(id)s {
-    // 探测入口已移除
+    // ★ v97 只读：枚举场上 SceneObject 的轨道/雇主字段
+    NSMutableString *out = [NSMutableString string];
+    [out appendFormat:@"=== 场上物件探测 v97 ===\nbase=0x%lx\n", (unsigned long)XKEBase()];
+    NSArray *tests = @[
+      // 1. 场景对象管理相关的 Lua 全局/函数
+      @"local s={} for k,v in pairs(_G) do local t=tostring(k) if string.find(t,'Scene') or string.find(t,'GetSceneObject') then s[#s+1]=t..':'..type(v) end end return table.concat(s,',')",
+      // 2. Lua2CS / Lua2CSData 里 GetSceneObject* 函数
+      @"local s={} for _,t in pairs({Lua2CS,Lua2CSData,KSceneObject,SceneObjectEvent}) do if type(t)=='table' then for k,v in pairs(t) do local ks=tostring(k) if string.find(ks,'SceneObject') then s[#s+1]=ks..':'..type(v) end end end end return table.concat(s,',')",
+      // 3. 尝试 GetSceneObjectCount / GetSceneObject 系列（多种调用形式）
+      @"local ok,v=pcall(function() local s={} local fns={'GetSceneObjectCount','GetSceneObject','GetSceneObjectByIndexInScene','GetSceneObjectByUserID','GetSceneObjectByLogicID','GetSceneObjectByTemplateID'} for _,n in ipairs(fns) do local a,x=pcall(function() return Lua2CS[n] end) s[#s+1]=n..'='..tostring(a and x or 'NA') end return table.concat(s,',') end) return tostring(ok)..'|'..tostring(v)",
+      // 4. KSceneObject 表结构（键名/type）
+      @"local ok,v=pcall(function() local t=KSceneObject or {} local s={} local n=0 for k,x in pairs(t) do if n<30 then s[#s+1]=tostring(k)..':'..type(x); n=n+1 end end return table.concat(s,',') end) return tostring(ok)..'|'..tostring(v)",
+      // 5. 主角若有 Property/SceneObject 时的轨道字段（多种取法）
+      @"local ok,v=pcall(function() local p=g_MainPlayer local s={} local ns={'Property','SObject','sobject','m_Property'} for _,n in ipairs(ns) do local a,x=pcall(function() return p[n] end) if a and x then local e,y=pcall(function() return x.AniTrackID end) local f,z=pcall(function() return x.EmployerAniTrackID end) local g,w=pcall(function() return x.EmployerWeaponID end) s[#s+1]=n..':ani='..tostring(e and y or 'NA')..':empAni='..tostring(f and z or 'NA')..':empW='..tostring(g and w or 'NA') end end return table.concat(s,';') end) return tostring(ok)..'|'..tostring(v)",
+      // 6. 当前状态
+      @"local ok,v=pcall(function() return 'fitTrack='..tostring(FitOnData.GetMainCharacterFitOnWeaponTrackRepresent())..'|nWR='..tostring(g_MainPlayer.nWeaponRepresentID)..'|maincity='..tostring(IsInUIMainCityScene and IsInUIMainCityScene()) end) return tostring(ok)..'|'..tostring(v)"
+    ];
+    for (NSString *code in tests) {
+        NSString *content = @"(nil)";
+        @try { content = XKEReadStr(XKERunLua(code)) ?: @"(非字符串)"; }
+        @catch (NSException *e) { content = [NSString stringWithFormat:@"异常 %@", [e reason]]; }
+        NSString *line = [NSString stringWithFormat:@"%@ -> %@\n", code, content];
+        [out appendString:line];
+        XKELog(@"%@", line);
+    }
+    [UIPasteboard generalPasteboard].string = out;
+    xkeStatus.text = @"场上物件已复制→粘贴发我";
 }
 
 - (void)cat0:(id)s { [self reloadCat:0]; }
@@ -1489,7 +1524,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v96 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
+    XKELog(@"v97 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -1553,7 +1588,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v96 注入 ===");
+    XKELog(@"=== XKE v97 注入 ===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
