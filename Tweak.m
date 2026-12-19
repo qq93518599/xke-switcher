@@ -1035,7 +1035,7 @@ static NSDictionary *XKESuperNames(void) {
     [xkeWardBox addSubview:tip];
     UIButton *lp = [UIButton buttonWithType:UIButtonTypeSystem];
     [lp setFrame:CGRectMake(pw-86, 66, 78, 26)];
-    [lp setTitle:@"场上物件" forState:UIControlStateNormal];
+    [lp setTitle:@"场景表" forState:UIControlStateNormal];
     [lp setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
     [lp setBackgroundColor:[UIColor colorWithRed:0.48 green:0.25 blue:0.68 alpha:1]];
     [[lp layer] setCornerRadius:6];
@@ -1081,22 +1081,22 @@ static NSDictionary *XKESuperNames(void) {
     if (xkeWardBox && !XKEHitContains(p, [xkeWardBox frame])) [self close:nil];
 }
 - (void)luaProbe:(id)s {
-    // ★ v97 只读：枚举场上 SceneObject 的轨道/雇主字段
+    // ★ v98 只读：查 Scene/KScene 全局表与场上物件轨道字段
     NSMutableString *out = [NSMutableString string];
-    [out appendFormat:@"=== 场上物件探测 v97 ===\nbase=0x%lx\n", (unsigned long)XKEBase()];
+    [out appendFormat:@"=== 场景表探测 v98 ===\nbase=0x%lx\n", (unsigned long)XKEBase()];
     NSArray *tests = @[
-      // 1. 场景对象管理相关的 Lua 全局/函数
-      @"local s={} for k,v in pairs(_G) do local t=tostring(k) if string.find(t,'Scene') or string.find(t,'GetSceneObject') then s[#s+1]=t..':'..type(v) end end return table.concat(s,',')",
-      // 2. Lua2CS / Lua2CSData 里 GetSceneObject* 函数
-      @"local s={} for _,t in pairs({Lua2CS,Lua2CSData,KSceneObject,SceneObjectEvent}) do if type(t)=='table' then for k,v in pairs(t) do local ks=tostring(k) if string.find(ks,'SceneObject') then s[#s+1]=ks..':'..type(v) end end end end return table.concat(s,',')",
-      // 3. 尝试 GetSceneObjectCount / GetSceneObject 系列（多种调用形式）
-      @"local ok,v=pcall(function() local s={} local fns={'GetSceneObjectCount','GetSceneObject','GetSceneObjectByIndexInScene','GetSceneObjectByUserID','GetSceneObjectByLogicID','GetSceneObjectByTemplateID'} for _,n in ipairs(fns) do local a,x=pcall(function() return Lua2CS[n] end) s[#s+1]=n..'='..tostring(a and x or 'NA') end return table.concat(s,',') end) return tostring(ok)..'|'..tostring(v)",
-      // 4. KSceneObject 表结构（键名/type）
-      @"local ok,v=pcall(function() local t=KSceneObject or {} local s={} local n=0 for k,x in pairs(t) do if n<30 then s[#s+1]=tostring(k)..':'..type(x); n=n+1 end end return table.concat(s,',') end) return tostring(ok)..'|'..tostring(v)",
-      // 5. 主角若有 Property/SceneObject 时的轨道字段（多种取法）
-      @"local ok,v=pcall(function() local p=g_MainPlayer local s={} local ns={'Property','SObject','sobject','m_Property'} for _,n in ipairs(ns) do local a,x=pcall(function() return p[n] end) if a and x then local e,y=pcall(function() return x.AniTrackID end) local f,z=pcall(function() return x.EmployerAniTrackID end) local g,w=pcall(function() return x.EmployerWeaponID end) s[#s+1]=n..':ani='..tostring(e and y or 'NA')..':empAni='..tostring(f and z or 'NA')..':empW='..tostring(g and w or 'NA') end end return table.concat(s,';') end) return tostring(ok)..'|'..tostring(v)",
+      // 1. Scene / KScene 表里的全部键（含 GetSceneObject*）
+      @"local ok,v=pcall(function() local s={} for _,nm in ipairs({'Scene','KScene','SceneObjectMgr','KGSceneProgressMgr'}) do local t=_G[nm] if type(t)=='table' then local a={} local n=0 for k,x in pairs(t) do if n<60 then a[#a+1]=tostring(k)..':'..type(x); n=n+1 end end s[#s+1]=nm..'{'..table.concat(a,',')..'}' else s[#s+1]=nm..'=NA' end end return table.concat(s,' ; ') end) return tostring(ok)..'|'..tostring(v)",
+      // 2. 各全局表上 GetSceneObject* 函数存在性
+      @"local ok,v=pcall(function() local s={} local fns={'GetSceneObjectCount','GetSceneObject','GetSceneObjectByIndexInScene','GetSceneObjectByUserID','GetSceneObjectByLogicID','GetSceneObjectByTemplateID','GetSceneObjectMgr','GetSceneObjectFromGCByIndexInScene'} for _,nm in ipairs({'Scene','KScene','Lua2CS','Lua2CSData','KSceneObject'}) do local t=_G[nm] if type(t)=='table' then for _,n in ipairs(fns) do local a,x=pcall(function() return t[n] end) if a and x then s[#s+1]=nm..'.'..n..'='..type(x) end end end end return table.concat(s,',') end) return tostring(ok)..'|'..tostring(v)",
+      // 3. 尝试 GetSceneObjectCount（多种宿主/参数），读回数量
+      @"local ok,v=pcall(function() local s={} for _,nm in ipairs({'Scene','KScene','Lua2CS'}) do local t=_G[nm] if type(t)=='table' and type(t.GetSceneObjectCount)=='function' then local a,x=pcall(function() return t.GetSceneObjectCount() end) s[#s+1]=nm..':count='..tostring(a and x or 'ERR') end end return table.concat(s,',') end) return tostring(ok)..'|'..tostring(v)",
+      // 4. SceneObjectType 枚举值（用于 GetSceneObjectCount 参数）
+      @"local ok,v=pcall(function() local t=SceneObjectType or {} local s={} for k,x in pairs(t) do s[#s+1]=tostring(k)..'='..tostring(x) end return table.concat(s,',') end) return tostring(ok)..'|'..tostring(v)",
+      // 5. Scene/KScene 上带 Property/AniTrack 的字段
+      @"local ok,v=pcall(function() local s={} for _,nm in ipairs({'Scene','KScene'}) do local t=_G[nm] if type(t)=='table' then for k,x in pairs(t) do local ks=tostring(k) if string.find(ks,'AniTrack') or string.find(ks,'Property') or string.find(ks,'WeaponTrack') then s[#s+1]=nm..'.'..ks..':'..type(x) end end end end return table.concat(s,',') end) return tostring(ok)..'|'..tostring(v)",
       // 6. 当前状态
-      @"local ok,v=pcall(function() return 'fitTrack='..tostring(FitOnData.GetMainCharacterFitOnWeaponTrackRepresent())..'|nWR='..tostring(g_MainPlayer.nWeaponRepresentID)..'|maincity='..tostring(IsInUIMainCityScene and IsInUIMainCityScene()) end) return tostring(ok)..'|'..tostring(v)"
+      @"local ok,v=pcall(function() return 'fitTrack='..tostring(FitOnData.GetMainCharacterFitOnWeaponTrackRepresent())..'|nWR='..tostring(g_MainPlayer.nWeaponRepresentID)..'|battle='..tostring(IsInUIBattleScene and IsInUIBattleScene()) end) return tostring(ok)..'|'..tostring(v)"
     ];
     for (NSString *code in tests) {
         NSString *content = @"(nil)";
@@ -1107,7 +1107,7 @@ static NSDictionary *XKESuperNames(void) {
         XKELog(@"%@", line);
     }
     [UIPasteboard generalPasteboard].string = out;
-    xkeStatus.text = @"场上物件已复制→粘贴发我";
+    xkeStatus.text = @"场景表已复制→粘贴发我";
 }
 
 - (void)cat0:(id)s { [self reloadCat:0]; }
@@ -1524,7 +1524,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v97 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
+    XKELog(@"v98 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -1588,7 +1588,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v97 注入 ===");
+    XKELog(@"=== XKE v98 注入 ===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
