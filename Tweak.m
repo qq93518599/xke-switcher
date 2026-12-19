@@ -1085,12 +1085,11 @@ static NSDictionary *XKESuperNames(void) {
     NSMutableString *out = [NSMutableString string];
     [out appendFormat:@"=== 头像 Lua 脚本路径探测 v68 ===\nbase=0x%lx\n", (unsigned long)XKEBase()];
     NSArray *tests = @[
-      // UIPreloadLuaScriptsTableVo 仅含 nID 与 szScriptPath；只筛路径名
-      @"local ok,v=pcall(function() local t=TableManager.Instance.UiPreloadLuaTable local a=t:GetTableList() local s={} for i=1,#a do local p=tostring(a[i].szScriptPath or '') local q=string.lower(p) if string.find(q,'head') or string.find(q,'portrait') or string.find(q,'user') or string.find(q,'main') or string.find(q,'role') then s[#s+1]=tostring(a[i].nID)..'='..p end end return table.concat(s,';') end) return tostring(ok)..'|'..tostring(v)",
-      // LuaBind 中脚本预加载入口是否存在（只读符号名）
+      @"local ok,v=pcall(function() local t=TableManager.Instance.UiPreloadLuaTable local a=t:GetTableList() return 'count='..tostring(#a) end) return tostring(ok)..'|'..tostring(v)",
+      @"local ok,v=pcall(function() local t=TableManager.Instance.UiPreloadLuaTable local a=t:GetTableList() local s={} local n=math.min(#a,20) for i=1,n do local p=tostring(a[i].szScriptPath or '') if #p>160 then p=string.sub(p,1,160) end s[#s+1]=tostring(a[i].nID)..'='..p end return table.concat(s,';') end) return tostring(ok)..'|'..tostring(v)",
+      @"local ok,v=pcall(function() local t=TableManager.Instance.UiPreloadLuaTable local a=t:GetTableList() local s={} local n=0 for i=1,#a do local p=tostring(a[i].szScriptPath or '') local q=string.lower(p) if string.find(q,'head') or string.find(q,'portrait') or string.find(q,'user') or string.find(q,'main') or string.find(q,'role') then if #p>160 then p=string.sub(p,1,160) end s[#s+1]=tostring(a[i].nID)..'='..p; n=n+1; if n>=20 then break end end end return table.concat(s,';') end) return tostring(ok)..'|'..tostring(v)",
       @"return 'LuaBind='..tostring(LuaBind)..'|Preload='..tostring(LuaBind and LuaBind.PreloadUILuaScripts)..'|Reload='..tostring(LuaBind and LuaBind.ReloadUILuaScripts)",
-      // 已知 HUD 视图实例名（只读）
-      @"local s={} for k,v in pairs(_G) do if type(v)=='table' and v.instance and type(v.instance)=='table' and v.instance.view then s[#s+1]=tostring(k)..'='..tostring(v.instance.view) end end return table.concat(s,',')"
+      @"local s={} for k,v in pairs(_G) do if type(v)=='table' and v.instance and type(v.instance)=='table' and v.instance.view then s[#s+1]=tostring(k) end end return table.concat(s,',')"
     ];
     for (NSString *code in tests) {
         NSString *content = @"(nil)";
@@ -1485,7 +1484,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v68 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
+    XKELog(@"v69 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -1549,7 +1548,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v68 注入 ===");
+    XKELog(@"=== XKE v69 注入 ===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
