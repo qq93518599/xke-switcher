@@ -333,37 +333,43 @@ static void XKERefreshPortrait(int32_t pid) {
     @try { XKERunLua(lua); }
     @catch (NSException *e) { XKELog(@"头像刷新异常: %@", [e reason]); }
 }
-// ★ 战斗图：字节码证明 OnExteriorChanged 用 exteriorID 调
-//   UILoadHelper.LoadExteriorHeadIcon(imgHeroHead, exteriorID)
-//   只按 imgHeroHead 字段找真实头像实例，不遍历任意 userdata
-// ★ v76：字节码证明战斗 HUD 用 imgHeroHead + UILoadHelper.LoadUserPortrait
-//   控件绑定表特征：table 且含 imgHeroHead + this/gameObject（v75 的 3317 等）
+// ★ v80：v79 字节码证明真实函数名是 LoadExteiorHeadIcon（游戏自己拼成 Exteior）
+//   LoadPlayerIcon 按 forceID 查 CardPlayer.exteriorID 并用 SetUVOffset 从图集切图
+//   战斗 HUD 控件：imgLeader(4276/4314) / imgHero(4318) / imgHeroHead(3317 等)
 static void XKERefreshBattlePortrait(int32_t exteriorID, int32_t pid) {
     NSString *lua = [NSString stringWithFormat:
       @"local ok=pcall(function() "
        "local reg=debug.getregistry() "
        "for k,o in pairs(reg) do "
-       "if type(o)=='table' and o.imgHeroHead and (o.this or o.gameObject) then "
-       "if UILoadHelper and UILoadHelper.LoadUserPortrait then "
-       "pcall(function() UILoadHelper:LoadUserPortrait(o.imgHeroHead,%d) end) "
-       "pcall(function() UILoadHelper.LoadUserPortrait(o.imgHeroHead,%d) end) "
+       "if type(o)=='table' and (o.imgLeader or o.imgHero or o.imgHeroHead) then "
+       "local imgs={} if o.imgLeader then imgs[#imgs+1]=o.imgLeader end "
+       "if o.imgHero then imgs[#imgs+1]=o.imgHero end "
+       "if o.imgHeroHead then imgs[#imgs+1]=o.imgHeroHead end "
+       "for _,img in pairs(imgs) do "
+       "if UILoadHelper and UILoadHelper.LoadExteiorHeadIcon then "
+       "pcall(function() UILoadHelper:LoadExteiorHeadIcon(img,%d) end) "
+       "pcall(function() UILoadHelper.LoadExteiorHeadIcon(img,%d) end) "
        "end "
-       "if UILoadHelper and UILoadHelper.LoadExteriorHeadIcon then "
-       "pcall(function() UILoadHelper:LoadExteriorHeadIcon(o.imgHeroHead,%d) end) "
+       "if UILoadHelper and UILoadHelper.LoadUserPortrait then "
+       "pcall(function() UILoadHelper:LoadUserPortrait(img,%d) end) "
+       "pcall(function() UILoadHelper.LoadUserPortrait(img,%d) end) "
        "end "
        "if UILoadHelper and UILoadHelper.LoadPlayerIcon then "
-       "pcall(function() UILoadHelper:LoadPlayerIcon(o.imgHeroHead,%d) end) "
+       "pcall(function() UILoadHelper:LoadPlayerIcon(img,%d) end) "
+       "pcall(function() UILoadHelper.LoadPlayerIcon(img,%d) end) "
+       "end "
        "end "
        "end end "
        "for k,o in pairs(reg) do "
-       "if type(o)=='table' and (o.UpdateHeadImage or o.UpdateHead or o.UpdateHeadIcon or o.UpdateSideHead) then "
+       "if type(o)=='table' and (o.UpdateHeadImage or o.UpdateHead or o.UpdateHeadIcon or o.UpdateSideHead or o.UpdateInfo) then "
        "if o.UpdateHeadImage then pcall(function() o:UpdateHeadImage() end) end "
        "if o.UpdateHead then pcall(function() o:UpdateHead() end) end "
        "if o.UpdateHeadIcon then pcall(function() o:UpdateHeadIcon() end) end "
        "if o.UpdateSideHead then pcall(function() o:UpdateSideHead() end) end "
        "if o.UpdateInfo then pcall(function() o:UpdateInfo() end) end "
        "end end "
-       "end) return tostring(ok)", pid,pid,exteriorID,pid];
+       "end) return tostring(ok)",
+      exteriorID,exteriorID,pid,pid,pid,pid];
     @try { XKERunLua(lua); }
     @catch (NSException *e) { XKELog(@"战斗头像刷新异常: %@", [e reason]); }
 }
@@ -1061,21 +1067,12 @@ static NSDictionary *XKESuperNames(void) {
         [cb addTarget:self action:sels[i] forControlEvents:UIControlEventTouchUpInside];
         [xkeWardBox addSubview:cb];
     }
-    // ★ 临时只读探测按钮（用完即删）
-    UILabel *tip = [[UILabel alloc] initWithFrame:CGRectMake(10, 70, pw-100, 20)];
+    // ★ 探查功能已移除
+    UILabel *tip = [[UILabel alloc] initWithFrame:CGRectMake(10, 70, pw-20, 20)];
     [tip setText:@"点组名折叠 · 点击试穿，切场景会还原"];
     [tip setTextColor:[UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1]];
     [tip setFont:[UIFont systemFontOfSize:9]];
     [xkeWardBox addSubview:tip];
-    UIButton *lp = [UIButton buttonWithType:UIButtonTypeSystem];
-    [lp setFrame:CGRectMake(pw-86, 66, 78, 26)];
-    [lp setTitle:@"加载函数" forState:UIControlStateNormal];
-    [lp setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
-    [lp setBackgroundColor:[UIColor colorWithRed:0.48 green:0.25 blue:0.68 alpha:1]];
-    [[lp layer] setCornerRadius:6];
-    [[lp titleLabel] setFont:[UIFont boldSystemFontOfSize:10]];
-    [lp addTarget:self action:@selector(luaProbe:) forControlEvents:UIControlEventTouchUpInside];
-    [xkeWardBox addSubview:lp];
 
     UITableView *tv = [[UITableView alloc] initWithFrame:CGRectMake(8, 94, pw-16, ph-142)
                                                      style:UITableViewStylePlain];
@@ -1120,7 +1117,7 @@ static NSDictionary *XKESuperNames(void) {
     [out appendFormat:@"=== 加载函数字节码 v79 ===\nbase=0x%lx\n", (unsigned long)XKEBase()];
     NSArray *fns = @[@"UILoadHelper.LoadPlayerIcon",
                      @"UILoadHelper.LoadUserPortrait",
-                     @"UILoadHelper.LoadExteriorHeadIcon",
+                     @"UILoadHelper.LoadExteiorHeadIcon",
                      @"UILoadHelper.LoadImg",
                      @"UICommon.SetArmorTab",
                      @"TabHelper.GetUICard"];
@@ -1527,7 +1524,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v79 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
+    XKELog(@"v80 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -1591,7 +1588,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v79 注入 ===");
+    XKELog(@"=== XKE v80 注入 ===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
