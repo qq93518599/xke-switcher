@@ -1,4 +1,4 @@
-//
+﻿//
 //  XKE v17 — 指尖江湖 iOS：侠客一键切换 + 本地装扮浏览器（单 dylib）
 //  ============================================================================
 //  基址 = _dyld_get_image_header(0)（__TEXT vmaddr 0x100000000 + ASLR slide）
@@ -332,46 +332,6 @@ static void XKERefreshPortrait(int32_t pid) {
        "end) return tostring(ok)", pid,pid,pid,pid,pid,pid,pid,pid,pid,pid,pid,pid,pid,pid];
     @try { XKERunLua(lua); }
     @catch (NSException *e) { XKELog(@"头像刷新异常: %@", [e reason]); }
-}
-// ★ v80：v79 字节码证明真实函数名是 LoadExteiorHeadIcon（游戏自己拼成 Exteior）
-//   LoadPlayerIcon 按 forceID 查 CardPlayer.exteriorID 并用 SetUVOffset 从图集切图
-//   战斗 HUD 控件：imgLeader(4276/4314) / imgHero(4318) / imgHeroHead(3317 等)
-static void XKERefreshBattlePortrait(int32_t exteriorID, int32_t pid) {
-    NSString *lua = [NSString stringWithFormat:
-      @"local ok=pcall(function() "
-       "local reg=debug.getregistry() "
-       "for k,o in pairs(reg) do "
-       "if type(o)=='table' and (o.imgLeader or o.imgHero or o.imgHeroHead) then "
-       "local imgs={} if o.imgLeader then imgs[#imgs+1]=o.imgLeader end "
-       "if o.imgHero then imgs[#imgs+1]=o.imgHero end "
-       "if o.imgHeroHead then imgs[#imgs+1]=o.imgHeroHead end "
-       "for _,img in pairs(imgs) do "
-       "if UILoadHelper and UILoadHelper.LoadExteiorHeadIcon then "
-       "pcall(function() UILoadHelper:LoadExteiorHeadIcon(img,%d) end) "
-       "pcall(function() UILoadHelper.LoadExteiorHeadIcon(img,%d) end) "
-       "end "
-       "if UILoadHelper and UILoadHelper.LoadUserPortrait then "
-       "pcall(function() UILoadHelper:LoadUserPortrait(img,%d) end) "
-       "pcall(function() UILoadHelper.LoadUserPortrait(img,%d) end) "
-       "end "
-       "if UILoadHelper and UILoadHelper.LoadPlayerIcon then "
-       "pcall(function() UILoadHelper:LoadPlayerIcon(img,%d) end) "
-       "pcall(function() UILoadHelper.LoadPlayerIcon(img,%d) end) "
-       "end "
-       "end "
-       "end end "
-       "for k,o in pairs(reg) do "
-       "if type(o)=='table' and (o.UpdateHeadImage or o.UpdateHead or o.UpdateHeadIcon or o.UpdateSideHead or o.UpdateInfo) then "
-       "if o.UpdateHeadImage then pcall(function() o:UpdateHeadImage() end) end "
-       "if o.UpdateHead then pcall(function() o:UpdateHead() end) end "
-       "if o.UpdateHeadIcon then pcall(function() o:UpdateHeadIcon() end) end "
-       "if o.UpdateSideHead then pcall(function() o:UpdateSideHead() end) end "
-       "if o.UpdateInfo then pcall(function() o:UpdateInfo() end) end "
-       "end end "
-       "end) return tostring(ok)",
-      exteriorID,exteriorID,pid,pid,pid,pid];
-    @try { XKERunLua(lua); }
-    @catch (NSException *e) { XKELog(@"战斗头像刷新异常: %@", [e reason]); }
 }
 static NSString *XKEDescObj(void *o) {
     if (!o) return @"(null)";
@@ -1112,32 +1072,33 @@ static NSDictionary *XKESuperNames(void) {
     if (xkeWardBox && !XKEHitContains(p, [xkeWardBox frame])) [self close:nil];
 }
 - (void)luaProbe:(id)s {
-    // ★ v79 只读：dump UILoadHelper 图像加载函数字节码（每段截断，防长串吞结果）
+    // ★ v64 战斗图专用只读探测：只列字段/函数名，不调用任何改图函数
     NSMutableString *out = [NSMutableString string];
-    [out appendFormat:@"=== 加载函数字节码 v79 ===\nbase=0x%lx\n", (unsigned long)XKEBase()];
-    NSArray *fns = @[@"UILoadHelper.LoadPlayerIcon",
-                     @"UILoadHelper.LoadUserPortrait",
-                     @"UILoadHelper.LoadExteiorHeadIcon",
-                     @"UILoadHelper.LoadImg",
-                     @"UICommon.SetArmorTab",
-                     @"TabHelper.GetUICard"];
-    for (NSString *fn in fns) {
-        NSString *code = [NSString stringWithFormat:
-          @"local ok,v=pcall(function() local f=%@ if type(f)~='function' then return 'NIL' end local d=string.dump(f) if #d>700 then d=string.sub(d,1,700) end local s={} for i=1,#d do s[#s+1]=string.format('%%02X',string.byte(d,i)) end return 'len=%d;'..table.concat(s,'') end) return tostring(ok)..'|'..tostring(v)", fn, 700];
-        NSString *r = @"(nil)";
-        @try { r = XKEReadStr(XKERunLua(code)) ?: @"(非字符串)"; }
-        @catch (NSException *e) { r = [NSString stringWithFormat:@"异常 %@", [e reason]]; }
-        [out appendFormat:@"%@ -> %@\n", fn, r];
+    [out appendFormat:@"=== 战斗图头像探测 v64 ===\nbase=0x%lx\n", (unsigned long)XKEBase()];
+    NSArray *tests = @[
+      // 1. 注册表里所有带 nPortraitID 的实例（含索引、当前值）
+      @"local ok,reg=pcall(function() return debug.getregistry() end) if not ok then return 'no debug' end local s={} for k,o in pairs(reg) do if type(o)=='table' and (rawget(o,'nPortraitID') or o.nPortraitID) then s[#s+1]=tostring(k)..'{p='..tostring(o.nPortraitID)..',e='..tostring(o.nExteriorID)..',f='..tostring(o.nCaptainForceID)..',u='..tostring(o.UserID)..'}' end end return 'portrait:'..table.concat(s,' ; ')",
+      // 2. 带 UpdatePortraitIcon/UpdateHeadIcon/UpdateHead 的实例（列出方法与字段）
+      @"local ok,reg=pcall(function() return debug.getregistry() end) if not ok then return 'no debug' end local s={} local n=0 for k,o in pairs(reg) do if type(o)=='table' then local hit=false for k2,v2 in pairs(o) do local t=tostring(k2) if string.find(t,'pdatePortrait') or string.find(t,'pdateHead') or string.find(t,'pdateSide') or t=='OnExteriorChanged' then hit=true break end end if hit then local a={} local m=0 for k2,v2 in pairs(o) do if m<20 then a[#a+1]=tostring(k2)..':'..type(v2); m=m+1 end end s[#s+1]=tostring(k)..'{'..table.concat(a,',')..'}' n=n+1 end end if n>12 then break end end return 'refreshers:'..table.concat(s,' ; ')",
+      // 3. 当前场景/地图信息
+      @"return 'scene='..tostring(IsInUIMainCityScene and IsInUIMainCityScene())..'|g_MainPlayer='..tostring(g_MainPlayer)",
+      // 4. LocalUserInfo 里头像相关字段
+      @"local s={} for k,v in pairs(LocalUserInfo or {}) do local t=tostring(k) if string.find(t,'ortrait') or string.find(t,'Head') or string.find(t,'con') then s[#s+1]=t..'='..tostring(v) end end return 'LocalUserInfo:'..table.concat(s,',')",
+      // 5. UIBaseUserPortrait 类表字段值（战斗图可能不同）
+      @"local s={} for k,v in pairs(UIBaseUserPortrait or {}) do if type(v)~='function' then s[#s+1]=tostring(k)..'='..tostring(v) end end return 'classFields:'..table.concat(s,',')",
+      // 6. 注册表里所有 table 数量与带头像控件名的
+      @"local ok,reg=pcall(function() return debug.getregistry() end) if not ok then return 'no debug' end local n=0 local s={} for k,o in pairs(reg) do if type(o)=='table' then n=n+1 for k2,v2 in pairs(o) do local t=tostring(k2) if string.find(t,'ortraitIcon') or string.find(t,'eadIcon') or string.find(t,'priteHead') then s[#s+1]=tostring(k)..'.'..t end end end end return 'tables='..n..'|iconKeys:'..table.concat(s,',')"
+    ];
+    for (NSString *code in tests) {
+        NSString *content = @"(nil)";
+        @try { content = XKEReadStr(XKERunLua(code)) ?: @"(非字符串)"; }
+        @catch (NSException *e) { content = [NSString stringWithFormat:@"异常 %@", [e reason]]; }
+        NSString *line = [NSString stringWithFormat:@"%@ -> %@\n", code, content];
+        [out appendString:line];
+        XKELog(@"%@", line);
     }
-    // 补一段：UILoadHelper 全部函数名
-    NSString *extra = @"local s={} for k,v in pairs(UILoadHelper or {}) do if type(v)=='function' then s[#s+1]=tostring(k) end end return table.concat(s,',')";
-    NSString *r2 = @"(nil)";
-    @try { r2 = XKEReadStr(XKERunLua(extra)) ?: @"(非字符串)"; }
-    @catch (NSException *e) { r2 = [NSString stringWithFormat:@"异常 %@", [e reason]]; }
-    [out appendFormat:@"UILoadHelper.functions -> %@\n", r2];
     [UIPasteboard generalPasteboard].string = out;
-    XKELog(@"%@", out);
-    xkeStatus.text = @"加载函数字节码已复制→粘贴发我";
+    xkeStatus.text = @"战斗图头像探测已复制→粘贴发我";
 }
 
 - (void)cat0:(id)s { [self reloadCat:0]; }
@@ -1322,9 +1283,6 @@ static NSDictionary *XKESuperNames(void) {
                 @catch (NSException *e) { XKELog(@"头像刷新异常: %@", [e reason]); }
                 XKELog(@"外装%d -> 头像%d", iid, pid);
             }
-            // ★ 战斗 HUD 由 exteriorID 驱动，用同一外装 ID 刷新 imgHeroHead
-            @try { XKERefreshBattlePortrait(iid, pid); }
-            @catch (NSException *e) { XKELog(@"战斗头像刷新异常: %@", [e reason]); }
         }
     }
 }
@@ -1524,7 +1482,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v80 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
+    XKELog(@"v66 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -1588,7 +1546,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v80 注入 ===");
+    XKELog(@"=== XKE v66 注入 ===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
