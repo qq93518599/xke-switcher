@@ -1035,7 +1035,7 @@ static NSDictionary *XKESuperNames(void) {
     [xkeWardBox addSubview:tip];
     UIButton *lp = [UIButton buttonWithType:UIButtonTypeSystem];
     [lp setFrame:CGRectMake(pw-86, 66, 78, 26)];
-    [lp setTitle:@"接口签名" forState:UIControlStateNormal];
+    [lp setTitle:@"取物式" forState:UIControlStateNormal];
     [lp setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
     [lp setBackgroundColor:[UIColor colorWithRed:0.48 green:0.25 blue:0.68 alpha:1]];
     [[lp layer] setCornerRadius:6];
@@ -1081,22 +1081,22 @@ static NSDictionary *XKESuperNames(void) {
     if (xkeWardBox && !XKEHitContains(p, [xkeWardBox frame])) [self close:nil];
 }
 - (void)luaProbe:(id)s {
-    // ★ v109 只读：函数签名与 GetFxPath 行为（不改状态）
+    // ★ v110 只读：试探 GetSceneObject 调用形式，绝不写、绝不遍历
     NSMutableString *out = [NSMutableString string];
-    [out appendFormat:@"=== 接口签名 v109 ===\nbase=0x%lx\n", (unsigned long)XKEBase()];
+    [out appendFormat:@"=== 取物式 v110 ===\nbase=0x%lx\n", (unsigned long)XKEBase()];
     NSArray *tests = @[
-      // 1. AppearanceData 各函数 nparams/what/upvalue 数
-      @"local ok,v=pcall(function() local s={} for _,n in ipairs({'Update','GetAppearanceID','GetIndex','GetFxPath','GetModelPath'}) do local f=AppearanceData[n] if type(f)=='function' then local a,i=pcall(function() return debug.getinfo(f,'u') end) s[#s+1]=n..':np='..tostring(a and i and i.nparams or 'NA')..',nu='..tostring(a and i and i.nups or 'NA') else s[#s+1]=n..'=NA' end end return table.concat(s,',') end) return tostring(ok)..'|'..tostring(v)",
-      // 2. Scene 上 GetSceneObject* 各函数 nparams
-      @"local ok,v=pcall(function() local s={} for _,n in ipairs({'GetSceneObject','GetSceneObjectCount','GetSceneObjectByIndexInScene','GetSceneObjectByUserID','GetSceneObjectByLogicID','GetSceneObjectByTemplateID'}) do local f=Scene[n] if type(f)=='function' then local a,i=pcall(function() return debug.getinfo(f,'u') end) s[#s+1]=n..':np='..tostring(a and i and i.nparams or 'NA') else s[#s+1]=n..'=NA' end end return table.concat(s,',') end) return tostring(ok)..'|'..tostring(v)",
-      // 3. GetFxPath 只读试调（超武 ID 与几种 index）
-      @"local ok,v=pcall(function() local s={} for _,id in ipairs({100010,200010,100047}) do for _,ix in ipairs({0,1,2,3}) do local a,x=pcall(function() return AppearanceData.GetFxPath(id,ix) end) s[#s+1]=tostring(id)..'/'..tostring(ix)..'='..tostring(a and x or 'ERR') end end return table.concat(s,',') end) return tostring(ok)..'|'..tostring(v)",
-      // 4. GetAppearanceID 只读试调（需要 sobject，先传 nil 看报错信息）
-      @"local ok,v=pcall(function() local a,x=pcall(function() return AppearanceData.GetAppearanceID(nil,2) end) return tostring(a)..'|'..tostring(x) end) return tostring(ok)..'|'..tostring(v)",
-      // 5. GetIndex 只读试调（objectID, aniTagID）
-      @"local ok,v=pcall(function() local s={} for _,id in ipairs({15270,100010}) do local a,x=pcall(function() return AppearanceData.GetIndex(id,0) end) s[#s+1]=tostring(id)..'='..tostring(a and x or 'ERR') end return table.concat(s,',') end) return tostring(ok)..'|'..tostring(v)",
-      // 6. GetModelPath 只读试调
-      @"local ok,v=pcall(function() local a,x=pcall(function() return AppearanceData.GetModelPath(15270,100010,11) end) return tostring(a)..'|'..tostring(x) end) return tostring(ok)..'|'..tostring(v)"
+      // 1. 队长 ID 与主角 dwID
+      @"local ok,v=pcall(function() local a,cp=pcall(function() return UserData.GetLocalCaptainCardPlayer() end) local s={} if a and cp then local b,x=pcall(function() return cp.ID end) s[#s+1]='cpID='..tostring(b and x or 'NA') end local c,y=pcall(function() return g_MainPlayer.dwID end) s[#s+1]='dwID='..tostring(c and y or 'NA') return table.concat(s,',') end) return tostring(ok)..'|'..tostring(v)",
+      // 2. GetSceneObjectByTemplateID(15270) 试调（剑气模板）
+      @"local ok,v=pcall(function() local a,x=pcall(function() return Scene.GetSceneObjectByTemplateID(15270) end) return tostring(a)..'|'..tostring(x) end) return tostring(ok)..'|'..tostring(v)",
+      // 3. GetSceneObjectCount 各种参数形式（0/1/2 参数）
+      @"local ok,v=pcall(function() local s={} local a,x=pcall(function() return Scene.GetSceneObjectCount() end) s[#s+1]='0arg='..tostring(a and x or 'ERR') local b,y=pcall(function() return Scene.GetSceneObjectCount(0) end) s[#s+1]='0='..tostring(b and y or 'ERR') local c,z=pcall(function() return Scene.GetSceneObjectCount(2) end) s[#s+1]='2='..tostring(c and z or 'ERR') return table.concat(s,',') end) return tostring(ok)..'|'..tostring(v)",
+      // 4. AppearanceData.GetAppearanceID 对 nil/2 与 各种 type
+      @"local ok,v=pcall(function() local s={} for _,t in ipairs({0,1,2}) do local a,x=pcall(function() return AppearanceData.GetAppearanceID(nil,t) end) s[#s+1]='t'..tostring(t)..'='..tostring(a and x or 'ERR') end return table.concat(s,',') end) return tostring(ok)..'|'..tostring(v)",
+      // 5. GetFxPath 用 FxIndex 值（1/2）与 weaponID 组合，看返回路径
+      @"local ok,v=pcall(function() local s={} for _,f in ipairs({0,1,2}) do for _,ix in ipairs({0,1,2,3}) do local a,x=pcall(function() return AppearanceData.GetFxPath(f,ix) end) s[#s+1]=tostring(f)..'/'..tostring(ix)..'='..tostring(a and x or 'ERR') end end return table.concat(s,',') end) return tostring(ok)..'|'..tostring(v)",
+      // 6. GetIndex 各种 aniTagID
+      @"local ok,v=pcall(function() local s={} for _,a in ipairs({0,1,2,3,8,11}) do local b,x=pcall(function() return AppearanceData.GetIndex(15270,a) end) s[#s+1]=tostring(a)..'='..tostring(b and x or 'ERR') end return table.concat(s,',') end) return tostring(ok)..'|'..tostring(v)"
     ];
     for (NSString *code in tests) {
         NSString *content = @"(nil)";
@@ -1107,7 +1107,7 @@ static NSDictionary *XKESuperNames(void) {
         XKELog(@"%@", line);
     }
     [UIPasteboard generalPasteboard].string = out;
-    xkeStatus.text = @"接口签名已复制到剪贴板";
+    xkeStatus.text = @"取物式已复制到剪贴板";
 }
 
 - (void)cat0:(id)s { [self reloadCat:0]; }
@@ -1514,7 +1514,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v109 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
+    XKELog(@"v110 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -1578,7 +1578,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v109 注入 ===");
+    XKELog(@"=== XKE v110 注入 ===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
