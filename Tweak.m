@@ -1035,7 +1035,7 @@ static NSDictionary *XKESuperNames(void) {
     [xkeWardBox addSubview:tip];
     UIButton *lp = [UIButton buttonWithType:UIButtonTypeSystem];
     [lp setFrame:CGRectMake(pw-86, 66, 78, 26)];
-    [lp setTitle:@"旗标检查" forState:UIControlStateNormal];
+    [lp setTitle:@"接口签名" forState:UIControlStateNormal];
     [lp setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
     [lp setBackgroundColor:[UIColor colorWithRed:0.48 green:0.25 blue:0.68 alpha:1]];
     [[lp layer] setCornerRadius:6];
@@ -1081,22 +1081,22 @@ static NSDictionary *XKESuperNames(void) {
     if (xkeWardBox && !XKEHitContains(p, [xkeWardBox frame])) [self close:nil];
 }
 - (void)luaProbe:(id)s {
-    // ★ v108 只读：确认剑气条目的字段可访问/可写性（不改状态）
+    // ★ v109 只读：函数签名与 GetFxPath 行为（不改状态）
     NSMutableString *out = [NSMutableString string];
-    [out appendFormat:@"=== 旗标检查 v108 ===\nbase=0x%lx\n", (unsigned long)XKEBase()];
+    [out appendFormat:@"=== 接口签名 v109 ===\nbase=0x%lx\n", (unsigned long)XKEBase()];
     NSArray *tests = @[
-      // 1. GetNpcTableVo(TemplateID) 对剑气条目
-      @"local ok,v=pcall(function() local s={} for _,id in ipairs({15270,15515,15526,12583,11349}) do local a,x=pcall(function() return Lua2CSData.GetNpcTableVo(id) end) if a and x then local b,n=pcall(function() return x.Name end) local c,f=pcall(function() return x.ObjectStaticFlag end) s[#s+1]=tostring(id)..'='..tostring(b and n or 'NA')..':f'..tostring(c and f or 'NA') else s[#s+1]=tostring(id)..':nil' end end return table.concat(s,',') end) return tostring(ok)..'|'..tostring(v)",
-      // 2. 从 GetTableList 里找 15270，试字段读取（用 . 访问，不 pairs）
-      @"local ok,v=pcall(function() local a=TableManager.Instance.NpcTable:GetTableList() for i=1,#a do local vo=a[i] if vo.TemplateID==15270 then local s={} local ns={'TemplateID','Name','ObjectStaticFlag','ActionID','MainObject','Model','LeftWeapon','RightWeapon','NpcType','nForceID','Species','Type','bMirror'} for _,n in ipairs(ns) do local b,x=pcall(function() return vo[n] end) s[#s+1]=n..'='..tostring(b and x or 'NA') end return table.concat(s,',') end end return 'NOTFOUND' end) return tostring(ok)..'|'..tostring(v)",
-      // 3. 测试 ObjectStaticFlag 是否可写（写后立即读回；若不行会 pcall 吞掉）
-      @"local ok,v=pcall(function() local a=TableManager.Instance.NpcTable:GetTableList() for i=1,#a do local vo=a[i] if vo.TemplateID==15270 then local b,old=pcall(function() return vo.ObjectStaticFlag end) local c=pcall(function() vo.ObjectStaticFlag=(old or 0)+16384 end) local d,new=pcall(function() return vo.ObjectStaticFlag end) pcall(function() vo.ObjectStaticFlag=old end) return 'old='..tostring(old)..',write='..tostring(c)..',after='..tostring(new) end end return 'NOVO' end) return tostring(ok)..'|'..tostring(v)",
-      // 4. Lua 侧 GetFxPath / HasStaticFlag 可用性
-      @"local s={} for k,v in pairs(_G) do local t=tostring(k) if string.find(t,'GetFxPath') or string.find(t,'HasStaticFlag') or string.find(t,'NpcTableVo') then s[#s+1]=t..':'..type(v) end end local a,b=pcall(function() return Lua2CSData.GetNpcTableVo end) s[#s+1]='GetNpcTableVo='..tostring(a and b or 'NA') return table.concat(s,',')",
-      // 5. AppearanceData 全局表的方法（SLua 类，用 __index 试探）
-      @"local ok,v=pcall(function() local t=AppearanceData local s={} local fns={'UpdateTrack','Update','GetAppearanceID','GetIndex','GetFxPath','GetModelPath','SetTrack'} for _,n in ipairs(fns) do local a,x=pcall(function() return t[n] end) s[#s+1]=n..'='..tostring(a and x or 'NA') end return table.concat(s,',') end) return tostring(ok)..'|'..tostring(v)",
-      // 6. 当前状态
-      @"local ok,v=pcall(function() return 'fitTrack='..tostring(FitOnData.GetMainCharacterFitOnWeaponTrackRepresent())..'|battle='..tostring(IsInUIBattleScene and IsInUIBattleScene()) end) return tostring(ok)..'|'..tostring(v)"
+      // 1. AppearanceData 各函数 nparams/what/upvalue 数
+      @"local ok,v=pcall(function() local s={} for _,n in ipairs({'Update','GetAppearanceID','GetIndex','GetFxPath','GetModelPath'}) do local f=AppearanceData[n] if type(f)=='function' then local a,i=pcall(function() return debug.getinfo(f,'u') end) s[#s+1]=n..':np='..tostring(a and i and i.nparams or 'NA')..',nu='..tostring(a and i and i.nups or 'NA') else s[#s+1]=n..'=NA' end end return table.concat(s,',') end) return tostring(ok)..'|'..tostring(v)",
+      // 2. Scene 上 GetSceneObject* 各函数 nparams
+      @"local ok,v=pcall(function() local s={} for _,n in ipairs({'GetSceneObject','GetSceneObjectCount','GetSceneObjectByIndexInScene','GetSceneObjectByUserID','GetSceneObjectByLogicID','GetSceneObjectByTemplateID'}) do local f=Scene[n] if type(f)=='function' then local a,i=pcall(function() return debug.getinfo(f,'u') end) s[#s+1]=n..':np='..tostring(a and i and i.nparams or 'NA') else s[#s+1]=n..'=NA' end end return table.concat(s,',') end) return tostring(ok)..'|'..tostring(v)",
+      // 3. GetFxPath 只读试调（超武 ID 与几种 index）
+      @"local ok,v=pcall(function() local s={} for _,id in ipairs({100010,200010,100047}) do for _,ix in ipairs({0,1,2,3}) do local a,x=pcall(function() return AppearanceData.GetFxPath(id,ix) end) s[#s+1]=tostring(id)..'/'..tostring(ix)..'='..tostring(a and x or 'ERR') end end return table.concat(s,',') end) return tostring(ok)..'|'..tostring(v)",
+      // 4. GetAppearanceID 只读试调（需要 sobject，先传 nil 看报错信息）
+      @"local ok,v=pcall(function() local a,x=pcall(function() return AppearanceData.GetAppearanceID(nil,2) end) return tostring(a)..'|'..tostring(x) end) return tostring(ok)..'|'..tostring(v)",
+      // 5. GetIndex 只读试调（objectID, aniTagID）
+      @"local ok,v=pcall(function() local s={} for _,id in ipairs({15270,100010}) do local a,x=pcall(function() return AppearanceData.GetIndex(id,0) end) s[#s+1]=tostring(id)..'='..tostring(a and x or 'ERR') end return table.concat(s,',') end) return tostring(ok)..'|'..tostring(v)",
+      // 6. GetModelPath 只读试调
+      @"local ok,v=pcall(function() local a,x=pcall(function() return AppearanceData.GetModelPath(15270,100010,11) end) return tostring(a)..'|'..tostring(x) end) return tostring(ok)..'|'..tostring(v)"
     ];
     for (NSString *code in tests) {
         NSString *content = @"(nil)";
@@ -1107,7 +1107,7 @@ static NSDictionary *XKESuperNames(void) {
         XKELog(@"%@", line);
     }
     [UIPasteboard generalPasteboard].string = out;
-    xkeStatus.text = @"旗标检查已复制到剪贴板";
+    xkeStatus.text = @"接口签名已复制到剪贴板";
 }
 
 - (void)cat0:(id)s { [self reloadCat:0]; }
@@ -1514,7 +1514,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v108 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
+    XKELog(@"v109 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -1578,7 +1578,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v108 注入 ===");
+    XKELog(@"=== XKE v109 注入 ===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
