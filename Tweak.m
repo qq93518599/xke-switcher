@@ -57,6 +57,7 @@ static uintptr_t XKEBase(void) { return (uintptr_t)_dyld_get_image_header(0); }
 //   +172 MOV x0,x20 ; +176 MOV x1,x21 ; +184 BL GetFxPath(fxID,index)
 //   把 +176 改为 MOV x1,#1 → GetFxPath(fxID,1) = 超武 SW01 路径，游戏自己取，零时机依赖
 #import <mach/mach.h>
+#include <libkern/OSCacheControl.h>
 static volatile int32_t gXKEFxHookActive = 0;   // 仅日志标记
 static bool XKEInstallFxPathHook(void) {
     uintptr_t base = XKEBase();
@@ -68,7 +69,7 @@ static bool XKEInstallFxPathHook(void) {
                                   VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY);
     if (kr != KERN_SUCCESS) { NSLog(@"XKE hook: vm_protect failed %d", kr); return false; }
     *p16 = 0xD2800021;   // MOV x1, #1
-    __builtin___clear_cache((char *)(base + 0x42FD910), (char *)(base + 0x42FD910 + 0x400));
+    sys_icache_invalidate((char *)(base + 0x42FD910), 0x400);
     vm_protect(mach_task_self(), (vm_address_t)page, 0x1000, 0,
                VM_PROT_READ | VM_PROT_EXECUTE);
     gXKEFxHookActive = (*p16 == 0xD2800021) ? 1 : 0;
