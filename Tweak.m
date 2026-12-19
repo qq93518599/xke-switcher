@@ -1035,7 +1035,7 @@ static NSDictionary *XKESuperNames(void) {
     [xkeWardBox addSubview:tip];
     UIButton *lp = [UIButton buttonWithType:UIButtonTypeSystem];
     [lp setFrame:CGRectMake(pw-86, 66, 78, 26)];
-    [lp setTitle:@"持续物" forState:UIControlStateNormal];
+    [lp setTitle:@"物件轨道" forState:UIControlStateNormal];
     [lp setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
     [lp setBackgroundColor:[UIColor colorWithRed:0.48 green:0.25 blue:0.68 alpha:1]];
     [[lp layer] setCornerRadius:6];
@@ -1081,22 +1081,22 @@ static NSDictionary *XKESuperNames(void) {
     if (xkeWardBox && !XKEHitContains(p, [xkeWardBox frame])) [self close:nil];
 }
 - (void)luaProbe:(id)s {
-    // ★ v94 只读：查技能生成持续物件的轨道/雇主字段来源
+    // ★ v95 只读：主角/生成物件的 SceneObjectProperty 轨道字段
     NSMutableString *out = [NSMutableString string];
-    [out appendFormat:@"=== 持续物件探测 v94 ===\nbase=0x%lx\n", (unsigned long)XKEBase()];
+    [out appendFormat:@"=== 物件轨道探测 v95 ===\nbase=0x%lx\n", (unsigned long)XKEBase()];
     NSArray *tests = @[
-      // 1. Lua 侧能拿到哪些场景对象/属性相关的全局
-      @"local s={} for k,v in pairs(_G) do local t=tostring(k) if string.find(t,'SceneObject') or string.find(t,'CharacterBase') or string.find(t,'SObject') or string.find(t,'Nearby') or string.find(t,'Employer') then s[#s+1]=t..':'..type(v) end end return table.concat(s,',')",
-      // 2. Lua2CSData / Lua2CS 里带 AniTrack / Weapon / Employer 的函数
-      @"local s={} for _,t in pairs({Lua2CSData,Lua2CS}) do if type(t)=='table' then for k,v in pairs(t) do local ks=tostring(k) if string.find(ks,'AniTrack') or string.find(ks,'Employer') or string.find(ks,'WeaponRepresent') then s[#s+1]=ks..':'..type(v) end end end end return table.concat(s,',')",
-      // 3. g_MainPlayer 上的雇主/轨道/物件字段名（只列已知名，安全）
-      @"local ok,v=pcall(function() local p=g_MainPlayer local ns={'nWeaponRepresentID','AniTrackID','EmployerAniTrackID','EmployerWeaponID','EmployerID','WeaponID','ExteriorID','ForceID','dwID','m_Property','Property','SObject','sobject'} local s={} for _,n in ipairs(ns) do local a,x=pcall(function() return p[n] end) s[#s+1]=n..'='..tostring(a and x or 'NA') end return table.concat(s,',') end) return tostring(ok)..'|'..tostring(v)",
-      // 4. SkillTable 里 "蝎子/剑气/平台" 相关技能与 ID（看持续物件的技能ID规律）
-      @"local ok,v=pcall(function() local a=TableManager.Instance.SkillTable:GetTableList() local s={} local n=0 for i=1,#a do local vo=a[i] local nm=tostring(vo.SkillName or '') if string.find(nm,'蝎') or string.find(nm,'剑气') or string.find(nm,'平台') then s[#s+1]=tostring(vo.SkillID)..'='..nm; n=n+1 if n>=25 then break end end end return table.concat(s,';') end) return tostring(ok)..'|'..tostring(v)",
-      // 5. UISkillActionTab 里键的取值分布（技能动作ID段）
-      @"local ok,v=pcall(function() local t=UISkillActionTab or {} local g={} for k,x in pairs(t) do local ks=tostring(k) local seg=string.sub(ks,1,2) g[seg]=(g[seg] or 0)+1 end local s={} for a,b in pairs(g) do s[#s+1]=a..':'..tostring(b) end return table.concat(s,',') end) return tostring(ok)..'|'..tostring(v)",
-      // 6. 当前 FitOn 记录与场景
-      @"local ok,v=pcall(function() return 'fitTrack='..tostring(FitOnData.GetMainCharacterFitOnWeaponTrackRepresent())..'|maincity='..tostring(IsInUIMainCityScene and IsInUIMainCityScene()) end) return tostring(ok)..'|'..tostring(v)"
+      // 1. 找主角 SceneObjectProperty 对象（多种可能字段名，只取已知名）
+      @"local ok,v=pcall(function() local p=g_MainPlayer local ns={'Property','property','SObject','sobject','SceneObject','m_Property','Attribute','BaseAttribute'} local s={} for _,n in ipairs(ns) do local a,x=pcall(function() return p[n] end) s[#s+1]=n..'='..tostring(a and x or 'NA') end return table.concat(s,',') end) return tostring(ok)..'|'..tostring(v)",
+      // 2. 主角 Property 上的轨道/雇主字段
+      @"local ok,v=pcall(function() local p=g_MainPlayer local a,pr=pcall(function() return p.Property end) if not a or not pr then return 'NOPROP' end local ns={'AniTrackID','EmployerAniTrackID','WeaponID','EmployerWeaponID','EmployerID','ForceID','UserID','ExteriorID','GeneralExteriorID'} local s={} for _,n in ipairs(ns) do local b,x=pcall(function() return pr[n] end) s[#s+1]=n..'='..tostring(b and x or 'NA') end return table.concat(s,',') end) return tostring(ok)..'|'..tostring(v)",
+      // 3. SuitExternalRepresentTable 全部 Vo（ActionID+TrackIndex）
+      @"local ok,v=pcall(function() local t=TableManager.Instance.SuitExternalRepresentTable if not t then return 'NOTABLE' end local a=t:GetTableList() local s={} for i=1,#a do local vo=a[i] s[#s+1]=tostring(vo.ID or '?')..':act'..tostring(vo.ActionID or '?')..':tr'..tostring(vo.TrackIndex or '?')..':b'..tostring(vo.bOpenExtraEffect) end return 'n='..tostring(#a)..'|'..table.concat(s,';') end) return tostring(ok)..'|'..tostring(v)",
+      // 4. Lua 全局里 SceneObjectUtility / SceneObjectProperty 包装
+      @"local s={} for k,v in pairs(_G) do local t=tostring(k) if string.find(t,'SceneObjectUtility') or string.find(t,'SceneObjectProperty') or string.find(t,'UpdateWeaponTrack') or string.find(t,'EffectTable') or string.find(t,'SuitExternal') then s[#s+1]=t..':'..type(v) end end return table.concat(s,',')",
+      // 5. Lua2CS/Lua2CSData 里 Track/SceneObject 相关函数
+      @"local s={} for _,t in pairs({Lua2CS,Lua2CSData}) do if type(t)=='table' then for k,v in pairs(t) do local ks=tostring(k) if string.find(ks,'Track') or string.find(ks,'SceneObject') or string.find(ks,'Employer') then s[#s+1]=ks..':'..type(v) end end end end return table.concat(s,',')",
+      // 6. 当前 FitOn / 主角武器 / 场景
+      @"local ok,v=pcall(function() return 'fitTrack='..tostring(FitOnData.GetMainCharacterFitOnWeaponTrackRepresent())..'|nWR='..tostring(g_MainPlayer.nWeaponRepresentID)..'|maincity='..tostring(IsInUIMainCityScene and IsInUIMainCityScene()) end) return tostring(ok)..'|'..tostring(v)"
     ];
     for (NSString *code in tests) {
         NSString *content = @"(nil)";
@@ -1107,7 +1107,7 @@ static NSDictionary *XKESuperNames(void) {
         XKELog(@"%@", line);
     }
     [UIPasteboard generalPasteboard].string = out;
-    xkeStatus.text = @"持续物探测已复制→粘贴发我";
+    xkeStatus.text = @"物件轨道已复制→粘贴发我";
 }
 
 - (void)cat0:(id)s { [self reloadCat:0]; }
@@ -1491,7 +1491,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v94 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
+    XKELog(@"v95 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -1555,7 +1555,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v94 注入 ===");
+    XKELog(@"=== XKE v95 注入 ===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
