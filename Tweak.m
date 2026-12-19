@@ -1329,6 +1329,16 @@ static const int kXKEFi200[] = {
               @"local log={} "
                "local ok=pcall(function() "
                "FitOnData.MainCharacterFitOnWeaponTrackRepresent(%d) "
+                // ★ v121 治本：让施法者当前武器外观 = 超武条目，GetFxPath 才会取 FxIndex=1
+                "local c,cp=pcall(function() return UserData.GetLocalCaptainCardPlayer() end) "
+                "if c and cp then "
+                "local w0=pcall(function() return cp.weaponRepresentID end) "
+                "pcall(function() cp.weaponRepresentID=%d end) "
+                "pcall(function() cp:UpdateWeaponRepresent(%d) end) "
+                "pcall(function() cp:UpdateWeaponTrackRepresent(%d) end) "
+                "local w1=pcall(function() return cp.weaponRepresentID end) "
+                "log[#log+1]='caster='..tostring(w0)..'->'..tostring(w1) "
+                "else log[#log+1]='caster=nil' end "
                // 官方静态：对指定 SceneObject 刷资源；TYPE.AniTrack=2 / Weapon=0
                "local tp={15270,15515,15526,18562,19548,12583,14544,14546,16944,20509,22068,22087,22205} "
                "for _,t in ipairs(tp) do "
@@ -1344,7 +1354,7 @@ static const int kXKEFi200[] = {
                "if a and cp then pcall(function() cp.UpdateAniTrack(%d) end) end "
                "if Lua2CS and Lua2CS.MainCharacterFitOnWeaponTrackRepresent then pcall(function() Lua2CS.MainCharacterFitOnWeaponTrackRepresent(%d) end) end "
                "UIHelper.PushEvent(UIEventType.ChangeWeaponTrackRepresent,0,0) "
-               "end) return tostring(ok)..'|'..table.concat(log,';')", iid,iid,iid,iid,iid]
+               "end) return tostring(ok)..'|'..table.concat(log,';')", iid,iid,iid,iid,iid,iid,iid,iid,iid]
           : [NSString stringWithFormat:
               @"FitOnData.MainCharacterFitOnWeaponRepresent(%d); UIHelper.PushEvent(UIEventType.ChangeWeaponRepresent,0,0); return 'EX'", iid];
         @try {
@@ -1572,7 +1582,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v120 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
+    XKELog(@"v121 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -1636,7 +1646,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v120 注入 ===");
+    XKELog(@"=== XKE v121 注入 ===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
