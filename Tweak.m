@@ -205,7 +205,7 @@ static NSDictionary *XKEDecorateItem(int cat, int32_t id, void *vo) {
         int idx = *(int32_t *)((uint8_t *)vo + 0x48);
         group = bt;
         name = XKEGeneralName(py);
-        sub = [NSString stringWithFormat:@"款%d", idx];
+        sub = @"";   // ★ v119：成衣去掉"款N"副标题
         sortKey = idx * 1000 + id;
     } else {                  // 武器：侠客中文名 + 武器类型 + 款号 + 价格
         void *arr = *(void **)((uint8_t *)vo + 0x20);
@@ -1274,14 +1274,30 @@ static const int kXKEFi200[] = {
         c.backgroundColor = [UIColor colorWithWhite:0.13 alpha:1];
         return c;
     }
-    if (self.cat == 1 && [d[@"variant"] intValue] > 0) {
-        // ★ v118：展开行精简为「款名 套名」，去掉 ID 数字与副标题
-        int gi = [d[@"gi"] intValue];
-        NSArray *nm = XKEChengYiNames();
-        NSString *vn = (gi >= 0 && gi < (int)nm.count) ? nm[gi]
-                     : [NSString stringWithFormat:@"第%d套", [d[@"variant"] intValue]];
-        c.textLabel.text = [NSString stringWithFormat:@"%@ %@", d[@"name"], vn];
-        c.detailTextLabel.text = @"点击试穿";
+    if (self.cat == 1) {
+        // ★ v119：成衣所有行去掉 ID 数字与"款N"
+        NSString *sub = d[@"sub"];
+        if ([sub hasPrefix:@"款"]) sub = @"";
+        if ([d[@"variant"] intValue] > 0) {
+            int gi = [d[@"gi"] intValue];
+            NSArray *nm = XKEChengYiNames();
+            NSString *vn = (gi >= 0 && gi < (int)nm.count) ? nm[gi]
+                         : [NSString stringWithFormat:@"第%d套", [d[@"variant"] intValue]];
+            // 「款名 套名」：款名白，套名黄
+            NSString *full = [NSString stringWithFormat:@"%@ %@", d[@"name"], vn];
+            NSMutableAttributedString *as = [[NSMutableAttributedString alloc] initWithString:full];
+            UIColor *yellow = [UIColor colorWithRed:0.95 green:0.78 blue:0.25 alpha:1];
+            NSUInteger loc = [d[@"name"] length] + 1;
+            if (loc < full.length)
+                [as addAttribute:NSForegroundColorAttributeName value:yellow
+                           range:NSMakeRange(loc, full.length - loc)];
+            [as addAttribute:NSForegroundColorAttributeName value:[UIColor whiteColor]
+                        range:NSMakeRange(0, loc)];
+            c.textLabel.attributedText = as;
+        } else {
+            c.textLabel.text = d[@"name"] ?: @"?";
+        }
+        c.detailTextLabel.text = sub.length ? sub : @"点击试穿";
     } else {
         c.textLabel.text = [NSString stringWithFormat:@"%d  %@", [d[@"id"] intValue], d[@"name"]];
         c.detailTextLabel.text = d[@"sub"] ?: @"点击试穿";
@@ -1560,7 +1576,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v118 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
+    XKELog(@"v119 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -1624,7 +1640,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v118 注入 ===");
+    XKELog(@"=== XKE v119 注入 ===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
