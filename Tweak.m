@@ -1027,21 +1027,12 @@ static NSDictionary *XKESuperNames(void) {
         [cb addTarget:self action:sels[i] forControlEvents:UIControlEventTouchUpInside];
         [xkeWardBox addSubview:cb];
     }
-    // ★ 临时只读探测按钮（函数字节码，用完即删）
-    UILabel *tip = [[UILabel alloc] initWithFrame:CGRectMake(10, 70, pw-100, 20)];
+    // ★ 探查功能已移除
+    UILabel *tip = [[UILabel alloc] initWithFrame:CGRectMake(10, 70, pw-20, 20)];
     [tip setText:@"点组名折叠 · 点击试穿，切场景会还原"];
     [tip setTextColor:[UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1]];
     [tip setFont:[UIFont systemFontOfSize:9]];
     [xkeWardBox addSubview:tip];
-    UIButton *lp = [UIButton buttonWithType:UIButtonTypeSystem];
-    [lp setFrame:CGRectMake(pw-86, 66, 78, 26)];
-    [lp setTitle:@"槽位表" forState:UIControlStateNormal];
-    [lp setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
-    [lp setBackgroundColor:[UIColor colorWithRed:0.48 green:0.25 blue:0.68 alpha:1]];
-    [[lp layer] setCornerRadius:6];
-    [[lp titleLabel] setFont:[UIFont boldSystemFontOfSize:10]];
-    [lp addTarget:self action:@selector(luaProbe:) forControlEvents:UIControlEventTouchUpInside];
-    [xkeWardBox addSubview:lp];
 
     UITableView *tv = [[UITableView alloc] initWithFrame:CGRectMake(8, 94, pw-16, ph-142)
                                                      style:UITableViewStylePlain];
@@ -1081,33 +1072,7 @@ static NSDictionary *XKESuperNames(void) {
     if (xkeWardBox && !XKEHitContains(p, [xkeWardBox frame])) [self close:nil];
 }
 - (void)luaProbe:(id)s {
-    // ★ v101 只读：FitOnInfo 槽位表与 KAPPEARANCE_CONST（不碰 SceneObject）
-    NSMutableString *out = [NSMutableString string];
-    [out appendFormat:@"=== 槽位表探测 v101 ===\nbase=0x%lx\n", (unsigned long)XKEBase()];
-    NSArray *tests = @[
-      // 1. KAPPEARANCE_CONST 全部常量
-      @"local ok,v=pcall(function() local t=DummyJX3MClient and DummyJX3MClient.KAPPEARANCE_CONST if not t then return 'NOCONST' end local s={} for k,x in pairs(t) do s[#s+1]=tostring(k)..'='..tostring(x) end return table.concat(s,',') end) return tostring(ok)..'|'..tostring(v)",
-      // 2. GetMainCharacterFitOnInfo 返回值类型与内容（数组则列各项）
-      @"local ok,v=pcall(function() local a,r=pcall(function() return FitOnData.GetMainCharacterFitOnInfo() end) if not a then return 'ERR' end if type(r)~='table' then return 'type='..type(r)..' val='..tostring(r) end local s={} local n=0 for k,x in pairs(r) do if n<40 then s[#s+1]=tostring(k)..'='..tostring(x); n=n+1 end end return 'n='..tostring(#r)..'|'..table.concat(s,',') end) return tostring(ok)..'|'..tostring(v)",
-      // 3. 前置条件当前值
-      @"local ok,v=pcall(function() local s={} local a,x=pcall(function() return UserData.GetLocalCaptainCardPlayer() end) s[#s+1]='captain='..tostring(a and x or 'NA') local b,y=pcall(function() return PlayerData.IsMainCtrl() end) s[#s+1]='isMainCtrl='..tostring(b and y or 'NA') local c,z=pcall(function() return PractiseData.IsPractiseStage() end) s[#s+1]='practise='..tostring(c and z or 'NA') return table.concat(s,',') end) return tostring(ok)..'|'..tostring(v)",
-      // 4. FitOnData 里全部 Get*/Main* 函数名
-      @"local s={} for k,v in pairs(FitOnData or {}) do local t=tostring(k) if type(v)=='function' and (string.find(t,'Get') or string.find(t,'Main')) then s[#s+1]=t end end return table.concat(s,',')",
-      // 5. Lua2CS 里 FitOn/Weapon/AniTrack 相关函数
-      @"local s={} for k,v in pairs(Lua2CS or {}) do local t=tostring(k) if string.find(t,'FitOn') or string.find(t,'Weapon') or string.find(t,'AniTrack') then s[#s+1]=t end end return table.concat(s,',')",
-      // 6. 当前状态
-      @"local ok,v=pcall(function() return 'fitTrack='..tostring(FitOnData.GetMainCharacterFitOnWeaponTrackRepresent())..'|nWR='..tostring(g_MainPlayer.nWeaponRepresentID)..'|battle='..tostring(IsInUIBattleScene and IsInUIBattleScene()) end) return tostring(ok)..'|'..tostring(v)"
-    ];
-    for (NSString *code in tests) {
-        NSString *content = @"(nil)";
-        @try { content = XKEReadStr(XKERunLua(code)) ?: @"(非字符串)"; }
-        @catch (NSException *e) { content = [NSString stringWithFormat:@"异常 %@", [e reason]]; }
-        NSString *line = [NSString stringWithFormat:@"%@ -> %@\n", code, content];
-        [out appendString:line];
-        XKELog(@"%@", line);
-    }
-    [UIPasteboard generalPasteboard].string = out;
-    xkeStatus.text = @"槽位表已复制到剪贴板";
+    // 探测入口已移除
 }
 
 - (void)cat0:(id)s { [self reloadCat:0]; }
@@ -1273,10 +1238,24 @@ static NSDictionary *XKESuperNames(void) {
         BOOL isFx = [d[@"func"] isEqualToString:@"FX"];
         NSString *lua = isFx
           ? [NSString stringWithFormat:
-              @"FitOnData.MainCharacterFitOnWeaponTrackRepresent(%d); UIHelper.PushEvent(UIEventType.ChangeWeaponTrackRepresent,0,0); return 'FX'", iid]
+              // ★ v102：字节码证明装扮信息是多槽位表；原生穿戴会同时换
+              //   ANI_TRACK_WEAPON_REPRESENT_SLOT_INDEX 与 WEAPON_REPRESENT_SLOT_INDEX
+              @"local log={} "
+               "local ok=pcall(function() "
+               "FitOnData.MainCharacterFitOnWeaponTrackRepresent(%d) "
+               "FitOnData.MainCharacterFitOnWeaponRepresent(%d) "
+               "log[#log+1]='track='..tostring(FitOnData.GetMainCharacterFitOnWeaponTrackRepresent()) "
+               "log[#log+1]='weapon='..tostring(FitOnData.GetMainCharacterFitOnWeaponRepresent()) "
+               "UIHelper.PushEvent(UIEventType.ChangeWeaponTrackRepresent,0,0) "
+               "UIHelper.PushEvent(UIEventType.ChangeWeaponRepresent,0,0) "
+               "end) return tostring(ok)..'|'..table.concat(log,';')", iid,iid]
           : [NSString stringWithFormat:
               @"FitOnData.MainCharacterFitOnWeaponRepresent(%d); UIHelper.PushEvent(UIEventType.ChangeWeaponRepresent,0,0); return 'EX'", iid];
-        @try { XKERunLua(lua); } @catch (NSException *e) { XKELog(@"超武装备异常: %@", [e reason]); }
+        @try {
+            void *rv = XKERunLua(lua);
+            NSString *rs = XKEReadStr(rv);
+            if (rs && isFx) XKELog(@"超武装备 v102: %@", rs);
+        } @catch (NSException *e) { XKELog(@"超武装备异常: %@", [e reason]); }
         xkeStatus.text = [NSString stringWithFormat:@"已装备%@ %d", isFx ? @"特效" : @"外观", iid];
     } else {
         @try { XKEApplyWardrobe(cat, iid); }
@@ -1491,7 +1470,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v101 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
+    XKELog(@"v102 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -1555,7 +1534,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v101 注入 ===");
+    XKELog(@"=== XKE v102 注入 ===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
