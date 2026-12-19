@@ -1099,7 +1099,7 @@ static const int kXKEFi200[] = {
     [xkeWardBox addSubview:tip];
     UIButton *lp = [UIButton buttonWithType:UIButtonTypeSystem];
     [lp setFrame:CGRectMake(pw-86, 66, 78, 26)];
-    [lp setTitle:@"特效表" forState:UIControlStateNormal];
+    [lp setTitle:@"反射写" forState:UIControlStateNormal];
     [lp setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
     [lp setBackgroundColor:[UIColor colorWithRed:0.48 green:0.25 blue:0.68 alpha:1]];
     [[lp layer] setCornerRadius:6];
@@ -1145,22 +1145,22 @@ static const int kXKEFi200[] = {
     if (xkeWardBox && !XKEHitContains(p, [xkeWardBox frame])) [self close:nil];
 }
 - (void)luaProbe:(id)s {
-    // ★ v130 只读/可逆：FxStructTableVo.Default 可写性 + 反射入口
+    // ★ v131 只读/可逆：反射调 protected set_Default
     NSMutableString *out = [NSMutableString string];
-    [out appendFormat:@"=== 特效表 v130 ===\nbase=0x%lx\n", (unsigned long)XKEBase()];
+    [out appendFormat:@"=== 反射写 v131 ===\nbase=0x%lx\n", (unsigned long)XKEBase()];
     NSArray *tests = @[
-      // 1. 逐项查 vo 上 Default 的读写（写完立刻恢复）
-      @"local ok,v=pcall(function() local t=TableManager.Instance.FxTagTable local a=t:GetTableList() for i=1,#a do local vo=a[i] local b,id=pcall(function() return vo.ID end) if b and id==1 then local c,old=pcall(function() return vo.Default end) local d=pcall(function() vo.Default='Effect/Skill/CY/SW01/CY_LJ_Fly01_SW01' end) local e,new=pcall(function() return vo.Default end) pcall(function() vo.Default=old end) return 'old='..tostring(old)..',write='..tostring(d)..',after='..tostring(new) end end return 'NOTFOUND' end) return tostring(ok)..'|'..tostring(v)",
-      // 2. FxStructTable / Vo 的 Lua 包装类痕迹（全局表）
-      @"local s={} for k,v in pairs(_G) do local t=tostring(k) if string.find(t,'FxStruct') or string.find(t,'FxTag') or string.find(t,'LoadFromBytes') then s[#s+1]=t..':'..type(v) end end return table.concat(s,',')",
-      // 3. LuaDebugReflectionHelper 方法（用 __fullname 表取）
-      @"local t=LuaDebugReflectionHelper local s={} local ok=pcall(function() for k,v in pairs(t) do s[#s+1]=tostring(k)..':'..type(v) end end) if #s==0 then s[#s+1]='onlyfullname' end return table.concat(s,',')",
-      // 4. 试调 SetMonoProperty/SetMonoField（只取函数是否存在，不实际改）
-      @"local t=LuaDebugReflectionHelper local r={} for _,n in ipairs({'SetMonoField','SetMonoProperty','ExcuteMonoMethodByObj','GetMonoField'}) do local a,x=pcall(function() return t[n] end) r[#r+1]=n..'='..tostring(a and x or 'ERR') end return table.concat(r,',')",
-      // 5. FxTagTable.GetFxStructTableVo(1) 与 vo 字段完整读取
-      @"local ok,v=pcall(function() local t=TableManager.Instance.FxTagTable local vo=t:GetFxStructTableVo(1) if not vo then return 'NIL' end local s={} for _,n in ipairs({'ID','Default','CanCover','LifeTime'}) do local a,x=pcall(function() return vo[n] end) s[#s+1]=n..'='..tostring(a and x or 'NA') end return table.concat(s,',') end) return tostring(ok)..'|'..tostring(v)",
-      // 6. 前 20 条里含 CY_LJ_Fly01 / SW01 的项（看超武表是否已在表里！）
-      @"local ok,v=pcall(function() local a=TableManager.Instance.FxTagTable:GetTableList() local s={} local n=0 for i=1,#a do local vo=a[i] local b,d=pcall(function() return vo.Default end) if b and d and (string.find(d,'CY_LJ_Fly01') or string.find(d,'SW01')) then local c,id=pcall(function() return vo.ID end) s[#s+1]=tostring(c and id or '?')..'='..tostring(d); n=n+1 if n>=25 then break end end end return 'n='..tostring(n)..'|'..table.concat(s,';') end) return tostring(ok)..'|'..tostring(v)"
+      // 1. 用 vo 对象 + 类名 + 方法名 调 set_Default，读回后恢复
+      @"local ok,v=pcall(function() local t=TableManager.Instance.FxTagTable local vo=t:GetFxStructTableVo(1) if not vo then return 'NOVO' end local H=LuaDebugReflectionHelper local r={} local a,x=pcall(function() return H.ExcuteMonoMethodByObj(vo,'FxStructTable.FxStructTableVo','set_Default',{'Effect/Skill/CY/SW01/CY_LJ_Fly01_SW01'}) end) r[#r+1]='call='..tostring(a)..':'..tostring(x) local b,d=pcall(function() return vo.Default end) r[#r+1]='after='..tostring(b and d or 'NA') pcall(function() H.ExcuteMonoMethodByObj(vo,'FxStructTable.FxStructTableVo','set_Default',{'Effect/Skill/CY/CY_LJ_Fly01'}) end) return table.concat(r,',') end) return tostring(ok)..'|'..tostring(v)",
+      // 2. 换类名写法（完整名 / 不带命名空间）
+      @"local ok,v=pcall(function() local vo=TableManager.Instance.FxTagTable:GetFxStructTableVo(1) local H=LuaDebugReflectionHelper local r={} for _,cn in ipairs({'FxStructTable.FxStructTableVo','FxStructTableVo','FxStructTable+FxStructTableVo'}) do local a,x=pcall(function() return H.ExcuteMonoMethodByObj(vo,cn,'get_Default',{}) end) r[#r+1]=cn..'='..tostring(a)..':'..tostring(x) end return table.concat(r,',') end) return tostring(ok)..'|'..tostring(v)",
+      // 3. GetMonoField 读 backing field（第一参需 GameObject，先试传 vo）
+      @"local ok,v=pcall(function() local vo=TableManager.Instance.FxTagTable:GetFxStructTableVo(1) local H=LuaDebugReflectionHelper local a,x=pcall(function() return H.GetMonoField(vo,'FxStructTable.FxStructTableVo','<Default>k__BackingField') end) return tostring(a)..'|'..tostring(x) end) return tostring(ok)..'|'..tostring(v)",
+      // 4. ExcuteMonoMethodByObj 调 vo.get_Default 验证机制（object 首参）
+      @"local ok,v=pcall(function() local vo=TableManager.Instance.FxTagTable:GetFxStructTableVo(1) local H=LuaDebugReflectionHelper local a,x=pcall(function() return H.ExcuteMonoMethodByObj(vo,'FxStructTable.FxStructTableVo','get_Default',{}) end) return tostring(a)..'|'..tostring(x) end) return tostring(ok)..'|'..tostring(v)",
+      // 5. 试 SetMonoProperty（传 vo，可能类型不符）
+      @"local ok,v=pcall(function() local vo=TableManager.Instance.FxTagTable:GetFxStructTableVo(1) local H=LuaDebugReflectionHelper local a,x=pcall(function() H.SetMonoProperty(vo,'FxStructTable.FxStructTableVo','Default','Effect/Skill/CY/SW01/CY_LJ_Fly01_SW01') end) return tostring(a)..'|'..tostring(x)..'|now='..tostring(vo.Default) end) return tostring(ok)..'|'..tostring(v)",
+      // 6. 表里 SW01 条目里祁进剑气相关（含 CY / QiJin / JianChong）
+      @"local ok,v=pcall(function() local a=TableManager.Instance.FxTagTable:GetTableList() local s={} local n=0 for i=1,#a do local vo=a[i] local b,d=pcall(function() return vo.Default end) if b and d and string.find(d,'SW01') and (string.find(d,'CY') or string.find(d,'QiJin') or string.find(d,'JianChong') or string.find(d,'LJ')) then local c,id=pcall(function() return vo.ID end) s[#s+1]=tostring(c and id or '?')..'='..tostring(d); n=n+1 if n>=20 then break end end end return 'n='..tostring(n)..'|'..table.concat(s,';') end) return tostring(ok)..'|'..tostring(v)"
     ];
     for (NSString *code in tests) {
         NSString *content = @"(nil)";
@@ -1171,7 +1171,7 @@ static const int kXKEFi200[] = {
         XKELog(@"%@", line);
     }
     [UIPasteboard generalPasteboard].string = out;
-    xkeStatus.text = @"特效表已复制到剪贴板";
+    xkeStatus.text = @"反射写已复制到剪贴板";
 }
 
 - (void)cat0:(id)s { [self reloadCat:0]; }
