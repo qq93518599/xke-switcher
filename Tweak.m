@@ -1135,7 +1135,33 @@ static const int kXKEFi200[] = {
     if (xkeWardBox && !XKEHitContains(p, [xkeWardBox frame])) [self close:nil];
 }
 - (void)luaProbe:(id)s {
-    // 探测入口已移除
+    // ★ v124 只读：逐项 pcall（每项独立，避免一项抛错中断全部）
+    NSMutableString *out = [NSMutableString string];
+    [out appendFormat:@"=== 轨道开关 v124 ===\nbase=0x%lx\n", (unsigned long)XKEBase()];
+    NSArray *tests = @[
+      // 1. 逐项查方法存在性
+      @"local t=AppearanceAnimatorTrackHandler local out={} for _,n in ipairs({'SetTrackEnable','get__trackIndexs','set__trackIndexs','UpdateTrack','UpdateTrackMode','SetTrack'}) do local a,x=pcall(function() return t[n] end) out[#out+1]=n..'='..tostring(a and x or 'ERR') end return table.concat(out,',')",
+      // 2. SetTrackEnable 静态版：对剑气 so 开 index=1（只读判定：读 GetAppearanceID 前后）
+      @"local a,so=pcall(function() return Scene.GetSceneObjectByTemplateID(15270) end) local r={} if a and so then local b,x=pcall(function() return AppearanceAnimatorTrackHandler.SetTrackEnable(so,1,true) end) r[#r+1]='static='..tostring(b)..':'..tostring(x) local c,y=pcall(function() return AppearanceData.GetAppearanceID(so,2) end) r[#r+1]='a2='..tostring(c and y or 'NA') else r[#r+1]='NOSO' end return table.concat(r,',')",
+      // 3. SetTrackEnable 实例/点号形式
+      @"local t=AppearanceAnimatorTrackHandler local r={} local a,x=pcall(function() return t.SetTrackEnable(15270,1,true) end) r[#r+1]='3arg='..tostring(a)..':'..tostring(x) local b,y=pcall(function() return t.SetTrackEnable(1,true) end) r[#r+1]='2arg='..tostring(b)..':'..tostring(y) return table.concat(r,',')",
+      // 4. get/set __trackIndexs 单独试
+      @"local t=AppearanceAnimatorTrackHandler local r={} local a,x=pcall(function() return t.get__trackIndexs() end) r[#r+1]='get='..tostring(a)..':'..tostring(x) local b,y=pcall(function() return t.set__trackIndexs({1,1,1}) end) r[#r+1]='set='..tostring(b)..':'..tostring(y) return table.concat(r,',')",
+      // 5. GetFxPath 与 index 的再确认 + GetIndex
+      @"local r={} for _,ix in ipairs({0,1,2}) do local a,x=pcall(function() return AppearanceData.GetFxPath(1,ix) end) r[#r+1]='ix'..tostring(ix)..'='..tostring(a and x or 'ERR') end return table.concat(r,',')",
+      // 6. 当前状态
+      @"local ok,v=pcall(function() return 'fitTrack='..tostring(FitOnData.GetMainCharacterFitOnWeaponTrackRepresent())..'|battle='..tostring(IsInUIBattleScene and IsInUIBattleScene()) end) return tostring(ok)..'|'..tostring(v)"
+    ];
+    for (NSString *code in tests) {
+        NSString *content = @"(nil)";
+        @try { content = XKEReadStr(XKERunLua(code)) ?: @"(非字符串)"; }
+        @catch (NSException *e) { content = [NSString stringWithFormat:@"异常 %@", [e reason]]; }
+        NSString *line = [NSString stringWithFormat:@"%@ -> %@\n", code, content];
+        [out appendString:line];
+        XKELog(@"%@", line);
+    }
+    [UIPasteboard generalPasteboard].string = out;
+    xkeStatus.text = @"轨道开关已复制到剪贴板";
 }
 
 - (void)cat0:(id)s { [self reloadCat:0]; }
@@ -1585,7 +1611,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v123 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
+    XKELog(@"v124 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -1649,7 +1675,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v123 注入 ===");
+    XKELog(@"=== XKE v124 注入 ===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
