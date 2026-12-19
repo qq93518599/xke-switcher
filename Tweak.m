@@ -295,6 +295,30 @@ static void *XKERunLua(NSString *code) {
     XKEFnRunLua f = (XKEFnRunLua)(XKEBase() + RVA_RUN_LUA_STRING);
     return f(str, NULL);   // 静态方法隐藏 MethodInfo*
 }
+// ★ v113：点超武特效后持续刷"持续物件"，覆盖剑气/平台/蝎子生成时刻
+static int gXKEFxGen = 0;
+static void XKEFxRefreshTick(int gen, int iid, int n) {
+    if (gen != gXKEFxGen || n <= 0) return;
+    NSString *lua = [NSString stringWithFormat:
+      @"local tp={15270,15515,15526,18562,19548,12583,14544,14546,16944,20509,22068,22087,22205} "
+       "local id=%d local hit={} "
+       "for _,t in ipairs(tp) do "
+       "local a,so=pcall(function() return Scene.GetSceneObjectByTemplateID(t) end) "
+       "if a and so then "
+       "pcall(function() AppearanceData.Update(so,2,id) end) "
+       "pcall(function() AppearanceData.Update(so,0,id) end) "
+       "hit[#hit+1]=tostring(t) "
+       "end end return table.concat(hit,',')", iid];
+    @try {
+        void *rv = XKERunLua(lua);
+        NSString *rs = XKEReadStr(rv);
+        if (rs && rs.length) XKELog(@"刷物件 gen=%d n=%d hit=%@", gen, n, rs);
+    } @catch (NSException *e) { XKELog(@"刷物件异常: %@", [e reason]); }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        XKEFxRefreshTick(gen, iid, n - 1);
+    });
+}
+
 // ★ 官方映射：外装ID -> 头像ID（C# 静态，隐藏 MethodInfo*）
 typedef int32_t (*XKEFnPortraitByEx)(int32_t, const void *);
 static int32_t XKEPortraitIDByExterior(int32_t ex) {
@@ -1027,21 +1051,12 @@ static NSDictionary *XKESuperNames(void) {
         [cb addTarget:self action:sels[i] forControlEvents:UIControlEventTouchUpInside];
         [xkeWardBox addSubview:cb];
     }
-    // ★ 临时只读探测按钮（更新式，用完即删）
-    UILabel *tip = [[UILabel alloc] initWithFrame:CGRectMake(10, 70, pw-100, 20)];
+    // ★ 探查功能已移除
+    UILabel *tip = [[UILabel alloc] initWithFrame:CGRectMake(10, 70, pw-20, 20)];
     [tip setText:@"点组名折叠 · 点击试穿，切场景会还原"];
     [tip setTextColor:[UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1]];
     [tip setFont:[UIFont systemFontOfSize:9]];
     [xkeWardBox addSubview:tip];
-    UIButton *lp = [UIButton buttonWithType:UIButtonTypeSystem];
-    [lp setFrame:CGRectMake(pw-86, 66, 78, 26)];
-    [lp setTitle:@"更新式" forState:UIControlStateNormal];
-    [lp setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
-    [lp setBackgroundColor:[UIColor colorWithRed:0.48 green:0.25 blue:0.68 alpha:1]];
-    [[lp layer] setCornerRadius:6];
-    [[lp titleLabel] setFont:[UIFont boldSystemFontOfSize:10]];
-    [lp addTarget:self action:@selector(luaProbe:) forControlEvents:UIControlEventTouchUpInside];
-    [xkeWardBox addSubview:lp];
 
     UITableView *tv = [[UITableView alloc] initWithFrame:CGRectMake(8, 94, pw-16, ph-142)
                                                      style:UITableViewStylePlain];
@@ -1081,33 +1096,7 @@ static NSDictionary *XKESuperNames(void) {
     if (xkeWardBox && !XKEHitContains(p, [xkeWardBox frame])) [self close:nil];
 }
 - (void)luaProbe:(id)s {
-    // ★ v112 只读：Update 调用形式 + GetAppearanceID 读回（不改游戏状态）
-    NSMutableString *out = [NSMutableString string];
-    [out appendFormat:@"=== 更新式 v112 ===\nbase=0x%lx\n", (unsigned long)XKEBase()];
-    NSArray *tests = @[
-      // 1. 取剑气 so 并读 GetAppearanceID(so,type) 初值
-      @"local ok,v=pcall(function() local a,so=pcall(function() return Scene.GetSceneObjectByTemplateID(15270) end) if not a or not so then return 'NOSO' end local s={} for _,t in ipairs({0,1,2}) do local b,x=pcall(function() return AppearanceData.GetAppearanceID(so,t) end) s[#s+1]='t'..tostring(t)..'='..tostring(b and x or 'ERR') end return table.concat(s,',') end) return tostring(ok)..'|'..tostring(v)",
-      // 2. Update(so,type,id) 各种参数顺序，读回 GetAppearanceID
-      @"local ok,v=pcall(function() local a,so=pcall(function() return Scene.GetSceneObjectByTemplateID(15270) end) if not a or not so then return 'NOSO' end local s={} local forms={{2,100010},{100010,2},{0,100010},{100010,0}} for i,f in ipairs(forms) do local b,e=pcall(function() return AppearanceData.Update(so,f[1],f[2]) end) local c,x=pcall(function() return AppearanceData.GetAppearanceID(so,2) end) s[#s+1]='form'..tostring(i)..'='..tostring(b)..':'..tostring(e)..':t2='..tostring(c and x or 'ERR') end return table.concat(s,';') end) return tostring(ok)..'|'..tostring(v)",
-      // 3. 冒号/实例形式：so.Update / so:Update
-      @"local ok,v=pcall(function() local a,so=pcall(function() return Scene.GetSceneObjectByTemplateID(15270) end) if not a or not so then return 'NOSO' end local s={} local b,e=pcall(function() return so.Update end) s[#s+1]='so.Update='..tostring(b and e or 'NA') local c,f=pcall(function() return so.AppearanceData end) s[#s+1]='so.AppearanceData='..tostring(c and f or 'NA') local d,g=pcall(function() return so.Model end) s[#s+1]='so.Model='..tostring(d and g or 'NA') return table.concat(s,',') end) return tostring(ok)..'|'..tostring(v)",
-      // 4. GetFxPath 用超武 ID 与 index（看是否第一参其实是 weaponID）
-      @"local ok,v=pcall(function() local s={} for _,id in ipairs({1,2,10,100010,200010}) do for _,ix in ipairs({0,1,2}) do local a,x=pcall(function() return AppearanceData.GetFxPath(id,ix) end) s[#s+1]=tostring(id)..'/'..tostring(ix)..'='..tostring(a and x or 'ERR') end end return table.concat(s,',') end) return tostring(ok)..'|'..tostring(v)",
-      // 5. GetModelPath / GetIndex 对 15270 与超武 ID
-      @"local ok,v=pcall(function() local s={} local a,x=pcall(function() return AppearanceData.GetModelPath(15270,100010,11) end) s[#s+1]='model1='..tostring(a and x or 'ERR') local b,y=pcall(function() return AppearanceData.GetModelPath(100010,15270,11) end) s[#s+1]='model2='..tostring(b and y or 'ERR') return table.concat(s,',') end) return tostring(ok)..'|'..tostring(v)",
-      // 6. 当前状态
-      @"local ok,v=pcall(function() return 'fitTrack='..tostring(FitOnData.GetMainCharacterFitOnWeaponTrackRepresent())..'|battle='..tostring(IsInUIBattleScene and IsInUIBattleScene()) end) return tostring(ok)..'|'..tostring(v)"
-    ];
-    for (NSString *code in tests) {
-        NSString *content = @"(nil)";
-        @try { content = XKEReadStr(XKERunLua(code)) ?: @"(非字符串)"; }
-        @catch (NSException *e) { content = [NSString stringWithFormat:@"异常 %@", [e reason]]; }
-        NSString *line = [NSString stringWithFormat:@"%@ -> %@\n", code, content];
-        [out appendString:line];
-        XKELog(@"%@", line);
-    }
-    [UIPasteboard generalPasteboard].string = out;
-    xkeStatus.text = @"更新式已复制到剪贴板";
+    // 探测入口已移除
 }
 
 - (void)cat0:(id)s { [self reloadCat:0]; }
@@ -1299,8 +1288,14 @@ static NSDictionary *XKESuperNames(void) {
         @try {
             void *rv = XKERunLua(lua);
             NSString *rs = XKEReadStr(rv);
-            if (rs && isFx) XKELog(@"超武装备 v111: %@", rs);
+            if (rs && isFx) XKELog(@"超武装备 v113: %@", rs);
         } @catch (NSException *e) { XKELog(@"超武装备异常: %@", [e reason]); }
+        // ★ v113：启动 30 秒持续刷，覆盖剑气/平台/蝎子的生成时刻
+        if (isFx) {
+            gXKEFxGen++;
+            XKEFxRefreshTick(gXKEFxGen, iid, 60);
+            XKELog(@"启动持续刷 gen=%d id=%d", gXKEFxGen, iid);
+        }
         xkeStatus.text = [NSString stringWithFormat:@"已装备%@ %d", isFx ? @"特效" : @"外观", iid];
     } else {
         @try { XKEApplyWardrobe(cat, iid); }
@@ -1515,7 +1510,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v112 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
+    XKELog(@"v113 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -1579,7 +1574,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v112 注入 ===");
+    XKELog(@"=== XKE v113 注入 ===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
