@@ -1,4 +1,4 @@
-﻿//
+//
 //  XKE v17 — 指尖江湖 iOS：侠客一键切换 + 本地装扮浏览器（单 dylib）
 //  ============================================================================
 //  基址 = _dyld_get_image_header(0)（__TEXT vmaddr 0x100000000 + ASLR slide）
@@ -1529,7 +1529,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v119 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
+    XKELog(@"v142 精简版 UI 创建, base=0x%lx", (unsigned long)XKEBase());
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
