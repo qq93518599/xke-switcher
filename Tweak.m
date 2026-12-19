@@ -1085,18 +1085,18 @@ static NSDictionary *XKESuperNames(void) {
     NSMutableString *out = [NSMutableString string];
     [out appendFormat:@"=== 头像 Lua 脚本路径探测 v68 ===\nbase=0x%lx\n", (unsigned long)XKEBase()];
     NSArray *tests = @[
-      // 1. 已知头像函数的 debug.getinfo（source/linedefined/nups/what）
-      @"local ok,v=pcall(function() local f=UIBaseUserPortrait.UpdatePortraitIcon local i=debug.getinfo(f,'Slu') return 'src='..tostring(i.source)..'|line='..tostring(i.linedefined)..'|nups='..tostring(i.nups)..'|what='..tostring(i.what) end) return tostring(ok)..'|'..tostring(v)",
-      // 2. UpdatePortraitIcon 的 upvalue 名与类型（不调用、不取值内容）
-      @"local ok,v=pcall(function() local f=UIBaseUserPortrait.UpdatePortraitIcon local s={} local i=1 while true do local n,x=debug.getupvalue(f,i) if not n then break end s[#s+1]=tostring(n)..':'..type(x) i=i+1 if i>40 then break end end return table.concat(s,',') end) return tostring(ok)..'|'..tostring(v)",
-      // 3. 其它相关函数的 source
-      @"local ok,v=pcall(function() local s={} local names={'UpdatePortraitAndFrameIcon','OnInitHeadIcon','OnExteriorChanged','UpdateFrameIcon','GetUserInfo','OnInit'} for k,n in pairs(names) do local f=UIBaseUserPortrait[n] if type(f)=='function' then local i=debug.getinfo(f,'Sl') s[#s+1]=tostring(n)..'='..tostring(i.source)..':'..tostring(i.linedefined) end end return table.concat(s,';') end) return tostring(ok)..'|'..tostring(v)",
-      // 4. 精确筛选含 BaseUserPortrait / Portrait / MainCity / Battle / Head 的脚本路径
-      @"local ok,v=pcall(function() local t=TableManager.Instance.UiPreloadLuaTable local a=t:GetTableList() local s={} local n=0 for i=1,#a do local p=tostring(a[i].szScriptPath or '') local q=string.lower(p) if string.find(q,'baseuserportrait') or string.find(q,'portrait') or string.find(q,'maincity') or string.find(q,'battle') or string.find(q,'fight') or string.find(q,'headicon') then if #p>140 then p=string.sub(p,1,140) end s[#s+1]=tostring(a[i].nID)..'='..p; n=n+1; if n>=40 then break end end end return table.concat(s,';') end) return tostring(ok)..'|'..tostring(v)",
-      // 5. Lua 全局里是否暴露了读取脚本内容/已加载模块的表
-      @"local s={} for k,v in pairs(_G) do local t=tostring(k) if string.find(t,'Script') or string.find(t,'Loader') or string.find(t,'Require') or t=='package' then s[#s+1]=t..':'..type(v) end end return table.concat(s,',')",
-      // 6. package.loaded 里头像相关模块名
-      @"local ok,v=pcall(function() local s={} for k,x in pairs(package.loaded or {}) do local t=tostring(k) if string.find(string.lower(t),'portrait') or string.find(string.lower(t),'maincity') or string.find(string.lower(t),'head') then s[#s+1]=t end end return table.concat(s,',') end) return tostring(ok)..'|'..tostring(v)"
+      // 1. UIBattleHead 全局表是否存在、键名/类型
+      @"local s={} for k,v in pairs(UIBattleHead or {}) do s[#s+1]=tostring(k)..':'..type(v) end return 'UIBattleHead='..tostring(UIBattleHead)..'|keys:'..table.concat(s,',')",
+      // 2. UIBattleHead.instance 字段（真实战斗 HUD 实例）
+      @"local o=UIBattleHead and UIBattleHead.instance local s={} for k,v in pairs(o or {}) do if #s<30 then s[#s+1]=tostring(k)..':'..type(v) end end return 'instance='..tostring(o)..'|keys:'..table.concat(s,',')",
+      // 3. UIBattleBaseInfoView 全局表与实例
+      @"local s={} for k,v in pairs(UIBattleBaseInfoView or {}) do s[#s+1]=tostring(k)..':'..type(v) end return 'BaseInfoView='..tostring(UIBattleBaseInfoView)..'|keys:'..table.concat(s,',')",
+      // 4. UpdatePortraitIcon 唯一 upvalue 环境表的键名（只列名/类型）
+      @"local ok,v=pcall(function() local _,env=debug.getupvalue(UIBaseUserPortrait.UpdatePortraitIcon,1) local s={} local n=0 for k,x in pairs(env or {}) do s[#s+1]=tostring(k)..':'..type(x); n=n+1; if n>=50 then break end end return table.concat(s,',') end) return tostring(ok)..'|'..tostring(v)",
+      // 5. 战斗相关全局模块名（只读 _G 键名，不取 userdata 内容）
+      @"local s={} for k,v in pairs(_G) do local t=tostring(k) if (string.find(t,'UIBattle') or string.find(t,'BattleHead')) and type(v)=='table' then s[#s+1]=t end end return table.concat(s,',')",
+      // 6. 精确列出 UIBattleHead.lua 附近脚本路径（含 Head/BaseInfo/Player）
+      @"local ok,v=pcall(function() local t=TableManager.Instance.UiPreloadLuaTable local a=t:GetTableList() local s={} local n=0 for i=1,#a do local p=tostring(a[i].szScriptPath or '') if string.find(string.lower(p),'battle') and (string.find(string.lower(p),'head') or string.find(string.lower(p),'baseinfo') or string.find(string.lower(p),'player')) then s[#s+1]=tostring(a[i].nID)..'='..p; n=n+1; if n>=30 then break end end end return table.concat(s,';') end) return tostring(ok)..'|'..tostring(v)"
     ];
     for (NSString *code in tests) {
         NSString *content = @"(nil)";
@@ -1491,7 +1491,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v70 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
+    XKELog(@"v71 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -1555,7 +1555,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v70 注入 ===");
+    XKELog(@"=== XKE v71 注入 ===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
