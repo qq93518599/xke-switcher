@@ -1085,18 +1085,20 @@ static NSDictionary *XKESuperNames(void) {
     NSMutableString *out = [NSMutableString string];
     [out appendFormat:@"=== 头像 Lua 脚本路径探测 v68 ===\nbase=0x%lx\n", (unsigned long)XKEBase()];
     NSArray *tests = @[
-      // 1. UIBattleHead 全局表是否存在、键名/类型
-      @"local s={} for k,v in pairs(UIBattleHead or {}) do s[#s+1]=tostring(k)..':'..type(v) end return 'UIBattleHead='..tostring(UIBattleHead)..'|keys:'..table.concat(s,',')",
-      // 2. UIBattleHead.instance 字段（真实战斗 HUD 实例）
-      @"local o=UIBattleHead and UIBattleHead.instance local s={} for k,v in pairs(o or {}) do if #s<30 then s[#s+1]=tostring(k)..':'..type(v) end end return 'instance='..tostring(o)..'|keys:'..table.concat(s,',')",
-      // 3. UIBattleBaseInfoView 全局表与实例
-      @"local s={} for k,v in pairs(UIBattleBaseInfoView or {}) do s[#s+1]=tostring(k)..':'..type(v) end return 'BaseInfoView='..tostring(UIBattleBaseInfoView)..'|keys:'..table.concat(s,',')",
-      // 4. UpdatePortraitIcon 唯一 upvalue 环境表的键名（只列名/类型）
-      @"local ok,v=pcall(function() local _,env=debug.getupvalue(UIBaseUserPortrait.UpdatePortraitIcon,1) local s={} local n=0 for k,x in pairs(env or {}) do s[#s+1]=tostring(k)..':'..type(x); n=n+1; if n>=50 then break end end return table.concat(s,',') end) return tostring(ok)..'|'..tostring(v)",
-      // 5. 战斗相关全局模块名（只读 _G 键名，不取 userdata 内容）
-      @"local s={} for k,v in pairs(_G) do local t=tostring(k) if (string.find(t,'UIBattle') or string.find(t,'BattleHead')) and type(v)=='table' then s[#s+1]=t end end return table.concat(s,',')",
-      // 6. 精确列出 UIBattleHead.lua 附近脚本路径（含 Head/BaseInfo/Player）
-      @"local ok,v=pcall(function() local t=TableManager.Instance.UiPreloadLuaTable local a=t:GetTableList() local s={} local n=0 for i=1,#a do local p=tostring(a[i].szScriptPath or '') if string.find(string.lower(p),'battle') and (string.find(string.lower(p),'head') or string.find(string.lower(p),'baseinfo') or string.find(string.lower(p),'player')) then s[#s+1]=tostring(a[i].nID)..'='..p; n=n+1; if n>=30 then break end end end return table.concat(s,';') end) return tostring(ok)..'|'..tostring(v)"
+      // 1. UIBattle 全局表键名/类型
+      @"local s={} for k,v in pairs(UIBattle or {}) do s[#s+1]=tostring(k)..':'..type(v); if #s>=40 then break end end return 'UIBattle:'..table.concat(s,',')",
+      // 2. 视图/面板管理类全局表（只读键名）
+      @"local s={} for k,v in pairs(_G) do local t=tostring(k) if type(v)=='table' and (string.find(t,'View') or string.find(t,'Manager') or string.find(t,'Panel') or string.find(t,'UILua') or string.find(t,'LuaBind')) then s[#s+1]=t end end return table.concat(s,',')",
+      // 3. package.preload / loaders 里的脚本路径 key
+      @"local ok,v=pcall(function() local s={} for k,x in pairs(package.preload or {}) do s[#s+1]=tostring(k) if #s>=30 then break end end return 'preload:'..table.concat(s,',')..'|loaders='..tostring(package.loaders and #package.loaders) end) return tostring(ok)..'|'..tostring(v)",
+      // 4. string.dump 可用性（只返回 ok/len，不输出内容）
+      @"local ok,v=pcall(function() local d=string.dump(UIBaseUserPortrait.UpdatePortraitIcon) return 'len='..tostring(#d) end) return tostring(ok)..'|'..tostring(v)",
+      // 5. UIBaseUserPortrait 所有函数的 source 值集合（去重，确认同一脚本）
+      @"local ok,v=pcall(function() local s={} local seen={} for k,f in pairs(UIBaseUserPortrait or {}) do if type(f)=='function' then local i=debug.getinfo(f,'S') local src=tostring(i.source)..':'..tostring(i.linedefined) if not seen[src] then seen[src]=true s[#s+1]=src end end end return table.concat(s,',') end) return tostring(ok)..'|'..tostring(v)",
+      // 6. 从 _G 找带 instance/view 的 table 全局名（视图实例，只列名，不取 userdata 内容）
+      @"local s={} for k,v in pairs(_G) do if type(v)=='table' then local ok=pcall(function() return v.instance end) if ok and v.instance then s[#s+1]=tostring(k) end end end return table.concat(s,',')",
+      // 7. 精确找名字含 UIBattleHead/UIBattleSoloHead 的任何全局或嵌套键
+      @"local s={} for k,v in pairs(_G) do local t=tostring(k) if string.find(t,'BattleHead') or string.find(t,'SoloHead') or string.find(t,'BaseInfoView') then s[#s+1]=t..':'..type(v) end end return table.concat(s,',')"
     ];
     for (NSString *code in tests) {
         NSString *content = @"(nil)";
@@ -1491,7 +1493,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v71 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
+    XKELog(@"v72 UI 创建, base=0x%lx 按钮数=%d", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -1555,7 +1557,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v71 注入 ===");
+    XKELog(@"=== XKE v72 注入 ===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
