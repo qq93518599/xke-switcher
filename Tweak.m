@@ -1099,7 +1099,7 @@ static const int kXKEFi200[] = {
     [xkeWardBox addSubview:tip];
     UIButton *lp = [UIButton buttonWithType:UIButtonTypeSystem];
     [lp setFrame:CGRectMake(pw-86, 66, 78, 26)];
-    [lp setTitle:@"双路" forState:UIControlStateNormal];
+    [lp setTitle:@"索引写" forState:UIControlStateNormal];
     [lp setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
     [lp setBackgroundColor:[UIColor colorWithRed:0.48 green:0.25 blue:0.68 alpha:1]];
     [[lp layer] setCornerRadius:6];
@@ -1145,22 +1145,22 @@ static const int kXKEFi200[] = {
     if (xkeWardBox && !XKEHitContains(p, [xkeWardBox frame])) [self close:nil];
 }
 - (void)luaProbe:(id)s {
-    // ★ v134 只读：两条根源候选的关键前提
+    // ★ v135 只读/可逆：反射改 FxIndex 后 GetFxPath 是否走超武路径
     NSMutableString *out = [NSMutableString string];
-    [out appendFormat:@"=== 双路 v134 ===\nbase=0x%lx\n", (unsigned long)XKEBase()];
+    [out appendFormat:@"=== 索引写 v135 ===\nbase=0x%lx\n", (unsigned long)XKEBase()];
     NSArray *tests = @[
-      // 1. EffectMgr / AnimatorEffect / EffectShellBase 全局表结构（有界 30）
-      @"local s={} local n=0 for _,nm in ipairs({'EffectMgr','AnimatorEffect','EffectShellBase','GlobalFxManager'}) do local t=_G[nm] if type(t)=='table' then for k,v in pairs(t) do s[#s+1]=nm..'.'..tostring(k)..':'..type(v); n=n+1 if n>=30 then break end end else s[#s+1]=nm..'=NA' end end return table.concat(s,',')",
-      // 2. IFix / WrappersManager / wrapperArray 相关全局（含大小写）
-      @"local s={} local n=0 for k,v in pairs(_G) do local t=tostring(k) if string.find(t,'IFix') or string.find(t,'ifix') or string.find(t,'Wrapper') or string.find(t,'Patch') then s[#s+1]=t..':'..type(v); n=n+1 if n>=30 then break end end end return table.concat(s,',')",
-      // 3. registry 里 IFix/wrapper 相关键（有界，只键名）
-      @"local ok,reg=pcall(debug.getregistry) if not ok then return 'NOREG' end local s={} local n=0 for k,v in pairs(reg) do local t=tostring(k) if string.find(t,'IFix') or string.find(t,'Wrapper') or string.find(t,'Patch') then s[#s+1]=t; n=n+1 if n>=30 then break end end end return 'n='..tostring(n)..'|'..table.concat(s,',')",
-      // 4. 反射调 CreateEffectByAniTagID（只试调用可行性，传最简参数）
-      @"local H=LuaDebugReflectionHelper local r={} for _,cn in ipairs({'GlobalFxManager','AnimatorEffect','EffectMgr'}) do local a,x=pcall(function() return H.ExcuteMonoMethodByObj(nil,cn,'get_Instance',nil) end) r[#r+1]=cn..'='..tostring(a)..':'..tostring(x) end return table.concat(r,',')",
-      // 5. LuaDebugReflectionHelper 能否调静态 GetFxPath（strClassName 查表）
-      @"local H=LuaDebugReflectionHelper local r={} for _,m in ipairs({'GetFxPath','GetPath','GetIndex'}) do local a,x=pcall(function() return H.ExcuteMonoMethodByObj(nil,'AppearanceData',m,nil) end) r[#r+1]=m..'='..tostring(a)..':'..tostring(x) end return table.concat(r,',')",
-      // 6. IsPatched / GetPatch 在 Lua 全局或反射可达性
-      @"local H=LuaDebugReflectionHelper local r={} for _,cn in ipairs({'IFix.WrappersManagerImpl','WrappersManagerImpl','IFix.ILFixDynamicMethodWrapper'}) do local a,x=pcall(function() return H.ExcuteMonoMethodByObj(nil,cn,'IsPatched',4781) end) r[#r+1]=cn..'='..tostring(a)..':'..tostring(x) end return table.concat(r,',')"
+      // 1. 读 WeaponRepresentTableVo(1)/(2) 的 FxIndex/AniTrackID 现状
+      @"local ok,v=pcall(function() local t=TableManager.Instance.WeaponRepresentTable local s={} for _,id in ipairs({1,2,100010,200010}) do local a,vo=pcall(function() return t:GetWeaponRepresentTableVo(id) end) if a and vo then local b,f=pcall(function() return vo.FxIndex end) local c,an=pcall(function() return vo.AniTrackID end) s[#s+1]=tostring(id)..':fx='..tostring(b and f or 'NA')..',an='..tostring(c and an or 'NA') else s[#s+1]=tostring(id)..'=NIL' end end return table.concat(s,';') end) return tostring(ok)..'|'..tostring(v)",
+      // 2. 反射调 set_FxIndex 把 Vo(1) 从 0 改 1，读 GetFxPath(1,0) 前后，再恢复
+      @"local ok,v=pcall(function() local t=TableManager.Instance.WeaponRepresentTable local vo=t:GetWeaponRepresentTableVo(1) local H=LuaDebugReflectionHelper local cn='WeaponRepresentTable.WeaponRepresentTableVo' local r={} local a,old=pcall(function() return vo.FxIndex end) r[#r+1]='old='..tostring(old) local b=pcall(function() return H.ExcuteMonoMethodByObj(vo,cn,'set_FxIndex',1) end) r[#r+1]='call='..tostring(b) local c,new=pcall(function() return vo.FxIndex end) r[#r+1]='now='..tostring(new) local d,p=pcall(function() return AppearanceData.GetFxPath(1,0) end) r[#r+1]='path0='..tostring(d and p or 'ERR') pcall(function() H.ExcuteMonoMethodByObj(vo,cn,'set_FxIndex',0) end) return table.concat(r,',') end) return tostring(ok)..'|'..tostring(v)",
+      // 3. 反射调 protected setter 的类名写法试错
+      @"local ok,v=pcall(function() local vo=TableManager.Instance.WeaponRepresentTable:GetWeaponRepresentTableVo(1) local H=LuaDebugReflectionHelper local r={} for _,cn in ipairs({'WeaponRepresentTable.WeaponRepresentTableVo','WeaponRepresentTableVo','WeaponRepresentTable+WeaponRepresentTableVo'}) do local a,x=pcall(function() return H.ExcuteMonoMethodByObj(vo,cn,'get_FxIndex',nil) end) r[#r+1]=cn..'='..tostring(a)..':'..tostring(x) end return table.concat(r,',') end) return tostring(ok)..'|'..tostring(v)",
+      // 4. ExteriorTableVo 的 AniTrackIndex/FxIndex 现状 + set 可达性
+      @"local ok,v=pcall(function() local t=TableManager.Instance.ExteriorTable local vo=t:GetExteriorTableVo(11) if not vo then return 'NOVO' end local H=LuaDebugReflectionHelper local r={} for _,n in ipairs({'AniTrackIndex','FxIndex','SuitID'}) do local a,x=pcall(function() return vo[n] end) r[#r+1]=n..'='..tostring(a and x or 'NA') end return table.concat(r,',') end) return tostring(ok)..'|'..tostring(v)",
+      // 5. PandoraPatch / PatchData 表结构（IFix 线索）
+      @"local s={} for _,nm in ipairs({'PandoraPatch','PatchData'}) do local t=_G[nm] if type(t)=='table' then local n=0 for k,v in pairs(t) do s[#s+1]=nm..'.'..tostring(k)..':'..type(v); n=n+1 if n>=20 then break end end end end return table.concat(s,',')",
+      // 6. GetFxPath 反射调（传两个 int 的正确形式）
+      @"local ok,v=pcall(function() local H=LuaDebugReflectionHelper local r={} for _,m in ipairs({'GetFxPath','GetPath'}) do local a,x=pcall(function() return H.ExcuteMonoMethodByObj(nil,'AppearanceData',m,1,0) end) r[#r+1]=m..'='..tostring(a)..':'..tostring(x) end return table.concat(r,',') end) return tostring(ok)..'|'..tostring(v)"
     ];
     for (NSString *code in tests) {
         NSString *content = @"(nil)";
@@ -1171,7 +1171,7 @@ static const int kXKEFi200[] = {
         XKELog(@"%@", line);
     }
     [UIPasteboard generalPasteboard].string = out;
-    xkeStatus.text = @"双路已复制到剪贴板";
+    xkeStatus.text = @"索引写已复制到剪贴板";
 }
 
 - (void)cat0:(id)s { [self reloadCat:0]; }
