@@ -296,20 +296,20 @@ static void *XKERunLua(NSString *code) {
     return f(str, NULL);   // 静态方法隐藏 MethodInfo*
 }
 
-#pragma mark - ===== v131 自动连招（可视化选技能 / 严格CD等待 / 极速）=====
+#pragma mark - ===== v132 自动连招（可视化选技能 / 严格CD等待 / 极速）=====
 // 连招状态（放在此处，供下面所有连招函数使用）
 static int   gXKEComboGen     = 0;   // 代际号：开始/停止都 ++，旧 tick 自动退出
 static int   gXKEComboIndex   = 0;
 static BOOL  gXKEComboRunning = NO;
 static NSString *gXKEComboChar = nil;
 static int   gXKEComboLastWait = -1; // CD 等待日志节流
-static NSMutableString *gXKEProbeLog = nil;  // v131：累积每一步探测结果
+static NSMutableString *gXKEProbeLog = nil;  // v132：累积每一步探测结果
 
 // 读回 XKERunLua 返回的字符串（IL2CPP System.String @0x14 UTF16）
 static NSString *XKELuaStr(NSString *code) {
     void *rv = XKERunLua(code);
     if (!XKEValidPtr(rv)) return nil;
-    // v131：校验 isa 是否为 System.String，非字符串一律不读，避免把 C# 对象当字符串读导致越界崩溃
+    // v132：校验 isa 是否为 System.String，非字符串一律不读，避免把 C# 对象当字符串读导致越界崩溃
     void *strKlass = XKEStringKlass();
     if (strKlass && *(void **)rv != strKlass) return nil;
     int32_t len = *(int32_t *)((uint8_t *)rv + 0x10);
@@ -364,7 +364,7 @@ static NSString *XKEComboEncodeSkills(NSArray *skills) {
     return [segs componentsJoinedByString:@","];
 }
 // 当前循环（按角色分组）
-static NSString *XKEComboCurKey(NSString *ch) { return [NSString stringWithFormat:@"xke_ac_v131_cur_%@", ch]; }
+static NSString *XKEComboCurKey(NSString *ch) { return [NSString stringWithFormat:@"xke_ac_v132_cur_%@", ch]; }
 static NSArray *XKEComboCurrent(NSString *ch) {
     return XKEComboParseSkills([[NSUserDefaults standardUserDefaults] stringForKey:XKEComboCurKey(ch)]);
 }
@@ -374,17 +374,17 @@ static void XKEComboSaveCurrent(NSString *ch, NSArray *skills) {
 }
 // 循环库：NSArray of {note,char,data,ts}
 static NSMutableArray *XKEComboLibrary(void) {
-    NSArray *a = [[NSUserDefaults standardUserDefaults] arrayForKey:@"xke_ac_v131_lib"];
+    NSArray *a = [[NSUserDefaults standardUserDefaults] arrayForKey:@"xke_ac_v132_lib"];
     return a ? [a mutableCopy] : [NSMutableArray array];
 }
 static void XKEComboLibSave(NSArray *lib) {
-    [[NSUserDefaults standardUserDefaults] setObject:lib forKey:@"xke_ac_v131_lib"];
+    [[NSUserDefaults standardUserDefaults] setObject:lib forKey:@"xke_ac_v132_lib"];
     [[NSUserDefaults standardUserDefaults] synchronize];
 }
 
 // ---- 读当前侠客技能栏技能（多通道探测，结果写日志，真机据此调准）----
 // 返回 @"状态标记#id|名,id|名,..."，状态标记：BAR=技能栏 / FORCE=门派表 / NONE=失败
-// v131：分步探测，每步前写标记；崩了下次诊断能看到卡在哪一步
+// v132：分步探测，每步前写标记；崩了下次诊断能看到卡在哪一步
 static void XKEProbeLog2(NSString *line) {
     if (!gXKEProbeLog) gXKEProbeLog = [NSMutableString string];
     [gXKEProbeLog appendFormat:@"%@\n", line];
@@ -407,57 +407,45 @@ static NSString *XKEProbeStep(NSString *step, NSString *code) {
     return r;
 }
 static NSString *XKEComboProbeSkillsRaw(void) {
-    // v131：每次探测先清空累积日志
     gXKEProbeLog = [NSMutableString string];
-    XKEProbeLog2(@"===== 技能探测 v131 开始 =====");
+    XKEProbeLog2(@"===== 技能入口探测 v132 开始 =====");
     NSString *r;
-    // S0: 引擎自检
     r = XKEProbeStep(@"S0-selfcheck", @"return 'ok'");
-    if (![r isEqualToString:@"ok"]) { XKEProbeMark(@"FAIL-S0", @"RunLuaStr返回异常"); return @"NONE#FAIL-S0"; }
-    // S1: 关键全局 type（一次返回全部，便于确认哪些存在）
-    XKEProbeStep(@"S1-type", @"local function t(n) if _G[n]~=nil then return type(_G[n]) else return 'nil' end end return 'UserData='..t('UserData')..',Lua2CSData='..t('Lua2CSData')..',GlobalSkillLevelTable='..t('GlobalSkillLevelTable')..',GlobalSkillLevelTableEx='..t('GlobalSkillLevelTableEx')..',TableManager='..t('TableManager')..',SkillData='..t('SkillData')");
-    // S2: 当前角色 ID
-    r = XKEProbeStep(@"S2-charid", @"local ok,cp=pcall(function() return UserData.GetLocalCaptainCardPlayer() end) if ok and cp then local a,id=pcall(function() return cp.ID end) if a and id then return tostring(id) end local b,pid=pcall(function() return cp.PlayerID end) if b and pid then return tostring(pid) end end return 'none'");
-    NSString *charId = (r.length && ![r isEqualToString:@"none"] && ![r isEqualToString:@"nil"]) ? r : nil;
-    if (!charId) {
-        NSString *manual = [[NSUserDefaults standardUserDefaults] stringForKey:@"xke_ac_char_manual"];
-        if (manual.length) charId = manual;
-    }
-    XKEProbeLog2([NSString stringWithFormat:@"charId=%@", charId ?: @"(nil)"]);
-    // S3: forceID
-    NSString *codeF = charId ? [NSString stringWithFormat:
-        @"local ok,f=pcall(function() return Lua2CSData.GetForceIDByPlayerID(%@) end) if ok and f then return tostring(f) end return 'none'", charId]
-        : @"return 'none'";
-    r = XKEProbeStep(@"S3-forceid", codeF);
-    NSString *forceId = (r.length && ![r isEqualToString:@"none"] && ![r isEqualToString:@"nil"]) ? r : nil;
-    XKEProbeLog2([NSString stringWithFormat:@"forceId=%@", forceId ?: @"(nil)"]);
+    if (![r isEqualToString:@"ok"]) { XKEProbeMark(@"FAIL-S0", @"RunLuaStr异常"); return @"NONE#FAIL-S0"; }
 
-    // ---- 路线A：TableManager.GetTable / get_PractiseComboTable 之类，确认 TableManager 能否取技能表 ----
-    XKEProbeStep(@"A1-tablemgr-type", @"local ok,t=pcall(function() return TableManager.GetInstance and 'GetInstance' or (TableManager.get_Instance and 'get_Instance' or 'none') end) if ok then return t end return 'err'");
-    XKEProbeStep(@"A2-tablemgr-methods", @"local out={} for k,v in pairs(TableManager) do if type(v)=='function' and tostring(k):lower():find('skill') then out[#out+1]=tostring(k) end end if #out>0 then return table.concat(out,',') end return 'none'");
+    // 枚举一个全局 table 的所有 key（只取 key 名字符串，不碰 value，pcall 保护）
+    // pattern: 过滤关键字，limit: 最多返回多少个
+    NSString * (^keysOf)(NSString*, NSString*, int) = ^NSString*(NSString *gname, NSString *pattern, int limit) {
+        NSString *code = [NSString stringWithFormat:
+          @"local ok,res=pcall(function() local t=_G['%@'] if type(t)~='table' then return 'nottable' end "
+           "local out={} for k,v in pairs(t) do local ks=tostring(k) "
+           "if ('%@'=='' or ks:lower():find('%@')) then out[#out+1]=ks end "
+           "if #out>=%d then break end end "
+           "if #out==0 then return 'empty' end table.sort(out) return table.concat(out,',') end) "
+           "if ok then return res end return 'ERR:'..tostring(res)", gname, pattern, pattern, limit];
+        return XKEProbeStep([NSString stringWithFormat:@"keys-%@", gname], code);
+    };
 
-    // ---- 路线B：GlobalSkillLevelTable.GetTableList（不需要 get_Instance，可能就是静态/全局表）----
-    XKEProbeStep(@"B1-gettablelist", @"local ok,l=pcall(function() return GlobalSkillLevelTable.GetTableList() end) if ok and l then return 'N='..tostring(#l) end local e,l2=pcall(function() return GlobalSkillLevelTable.get_TableList and GlobalSkillLevelTable.get_TableList() end) if e and l2 then return 'N2='..tostring(#l2) end return 'none'");
+    // 1) 全局技能相关 table 的全部方法名（过滤 skill/list/table/get/all/name）
+    keysOf(@"GlobalSkillLevelTable", @"", 80);
+    keysOf(@"SkillData", @"", 80);
+    keysOf(@"SkillOnekeyMacro", @"", 80);
+    keysOf(@"TableManager", @"", 80);
+    // 2) UserData / Lua2CSData 里含 skill 的方法
+    keysOf(@"UserData", @"skill", 60);
+    keysOf(@"Lua2CSData", @"skill", 60);
 
-    // ---- 路线C：GetPlayerSkillList 用 TableManager 拿实例 ----
-    if (forceId) {
-        NSString *codeC=[NSString stringWithFormat:
-          @"local inst=nil local ok1,i1=pcall(function() return TableManager.GetInstance() end) if ok1 and i1 then inst=i1 end "
-          "local ok2,i2=pcall(function() return TableManager.get_Instance() end) if ok2 and i2 then inst=i2 end "
-          "if inst then local ok3,m=pcall(function() return inst.GetGlobalSkillLevelTable and inst:GetGlobalSkillLevelTable() end) "
-          "if ok3 and m then local ok4,l=pcall(function() return m:GetPlayerSkillList(%@) end) if ok4 and l then return 'N='..tostring(#l) end end "
-          "local ok5,l2=pcall(function() return inst:GetPlayerSkillList(%@) end) if ok5 and l2 then return 'N2='..tostring(#l2) end end return 'none'", forceId, forceId];
-        XKEProbeStep(@"C1-tablemgr-skills", codeC);
-    }
+    // 3) 直接试最可能的调用（forceID=33）
+    NSString *cid = [[NSUserDefaults standardUserDefaults] stringForKey:@"xke_ac_char_manual"] ?: @"865745386203794435";
+    XKEProbeStep(@"try-GSL-GetPlayerSkillList", [NSString stringWithFormat:
+      @"local ok,l=pcall(function() local t=_G['GlobalSkillLevelTable'] return t.GetPlayerSkillList and t:GetPlayerSkillList(33) end) "
+       "if ok and l then return 'N='..tostring(#l) end return 'no:'..tostring(l)"]);
+    XKEProbeStep(@"try-GSL-GetTableList", @"local ok,l=pcall(function() local t=_G['GlobalSkillLevelTable'] return t.GetTableList and t:GetTableList() end) if ok and l then return 'N='..tostring(#l) end return 'no:'..tostring(l)");
+    XKEProbeStep(@"try-SkillData-methods", @"local t=_G['SkillData'] local out={} for k,v in pairs(t) do if type(v)=='function' then out[#out+1]=tostring(k) end end return table.concat(out,',')");
+    XKEProbeStep(@"try-UserData-skillfns", @"local t=_G['UserData'] local out={} for k,v in pairs(t) do local ks=tostring(k):lower() if type(v)=='function' and (ks:find('skill') or ks:find('kungfu')) then out[#out+1]=tostring(k) end end if #out>0 then return table.concat(out,',') end return 'none'");
 
-    // ---- 路线D：从角色对象直接读技能列表字段（遍历字段名，只 string 不调 C# 遍历）----
-    XKEProbeStep(@"D1-cp-fields", @"local ok,cp=pcall(function() return UserData.GetLocalCaptainCardPlayer() end) if not ok or not cp then return 'none' end local out={} for k,v in pairs(cp) do local ks=tostring(k) if ks:lower():find('skill') then out[#out+1]=ks end end if #out>0 then return table.concat(out,',') end return 'none'");
-
-    // ---- 路线E：游戏自带一键宏/技能冷却接口（可能列出技能ID）----
-    XKEProbeStep(@"E1-skilltab-types", @"local function t(n) if _G[n]~=nil then return type(_G[n]) else return 'nil' end end return 'SkillData='..t('SkillData')..',SkillTable='..t('SkillTable')..',SkillOnekeyMacro='..t('SkillOnekeyMacro')");
-
-    XKEProbeMark(@"DONE", @"多路线探测完成，见 xke_probe_steps.txt / 诊断复制");
-    XKELog(@"连招技能探测 v131 完成，步骤已写入 xke_probe_steps.txt");
+    XKEProbeMark(@"DONE", @"方法名枚举完成");
+    XKELog(@"技能入口探测 v132 完成");
     return @"NONE#see-probe-steps";
 }
 static NSArray *XKEComboReadSkills(NSString **sourceTag) {
@@ -848,7 +836,7 @@ static NSArray *XKEProbeWardrobe2(void) {
 }
 
 #pragma mark - ===== 全局 UI 状态 =====
-// ★ v131：自动连招模块 UI（状态变量见文件上方连招段）
+// ★ v132：自动连招模块 UI（状态变量见文件上方连招段）
 static UIButton *xkeComboBtn = nil;      // ▶连招 / ■停止 主开关
 static UIButton *xkeComboSetBtn = nil;   // 连招设置
 static UIButton *xkeDiagBtn = nil;       // 一键诊断
@@ -1729,7 +1717,7 @@ static void XKEAddHeroButton(int slot) {
     XKERebuildHitTable();
 }
 
-#pragma mark - ===== v131 连招 UI（可视化选技能）=====
+#pragma mark - ===== v132 连招 UI（可视化选技能）=====
 @interface XKEComboHelper : NSObject <UITextFieldDelegate>
 - (void)toggleCombo:(id)s;
 - (void)openComboSettings:(id)s;
@@ -1784,9 +1772,9 @@ static UIButton *XKECBtn(NSString *title, CGFloat x, CGFloat y, CGFloat w, CGFlo
 
 #pragma mark 一键诊断（复制给开发者）
 - (void)oneKeyDiag:(id)s {
-    // v131：纯 Objective-C，绝不调用 Lua，保证不闪退
+    // v132：纯 Objective-C，绝不调用 Lua，保证不闪退
     NSMutableString *d = [NSMutableString string];
-    [d appendString:@"===== XKE 连招诊断 v131 (纯OC/无Lua) =====\n"];
+    [d appendString:@"===== XKE 连招诊断 v132 (纯OC/无Lua) =====\n"];
     [d appendFormat:@"base=0x%lx iOS=%@\n", (unsigned long)XKEBase(), [UIDevice currentDevice].systemVersion];
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
     [d appendFormat:@"手填角色ID: %@\n", [ud stringForKey:@"xke_ac_char_manual"] ?: @"(空)"];
@@ -1866,7 +1854,7 @@ static UIButton *XKECBtn(NSString *title, CGFloat x, CGFloat y, CGFloat w, CGFlo
     [[xkeComboPanel layer] setBorderWidth:1.2];
     [xkeWindow addSubview:xkeComboPanel];
     gHit.overlayActive = YES;
-    // v131：顶部醒目 ✕ 关闭
+    // v132：顶部醒目 ✕ 关闭
     UIButton *xBtn1 = XKECBtn(@"✕", bw-34, 4, 28, 24, [UIColor whiteColor],
         [UIColor colorWithRed:1 green:0.4 blue:0.35 alpha:1], self, @selector(closeComboPanel:));
     [xkeComboPanel addSubview:xBtn1];
@@ -1904,7 +1892,7 @@ static UIButton *XKECBtn(NSString *title, CGFloat x, CGFloat y, CGFloat w, CGFlo
     xkeComboNoteTf.backgroundColor = [UIColor whiteColor];
     xkeComboNoteTf.font = [UIFont systemFontOfSize:12];
     xkeComboNoteTf.placeholder = @"备注名（如：天策爆发循环）";
-    xkeComboNoteTf.text = [[NSUserDefaults standardUserDefaults] stringForKey:@"xke_ac_v131_lastnote"] ?: @"";
+    xkeComboNoteTf.text = [[NSUserDefaults standardUserDefaults] stringForKey:@"xke_ac_v132_lastnote"] ?: @"";
     xkeComboNoteTf.delegate = self;
     [xkeComboPanel addSubview:xkeComboNoteTf];
 
@@ -2026,7 +2014,7 @@ static UIButton *XKECBtn(NSString *title, CGFloat x, CGFloat y, CGFloat w, CGFlo
                      @"data":XKEComboEncodeSkills(xkeComboEditing),
                      @"ts":[NSDate date].description}];
     XKEComboLibSave(lib);
-    [[NSUserDefaults standardUserDefaults] setObject:note forKey:@"xke_ac_v131_lastnote"];
+    [[NSUserDefaults standardUserDefaults] setObject:note forKey:@"xke_ac_v132_lastnote"];
     [[NSUserDefaults standardUserDefaults] synchronize];
     XKELog(@"连招 已存入循环库：%@（%lu招，库内%lu套）", note,
            (unsigned long)xkeComboEditing.count, (unsigned long)lib.count);
@@ -2075,7 +2063,7 @@ static UIButton *XKECBtn(NSString *title, CGFloat x, CGFloat y, CGFloat w, CGFlo
     NSDictionary *d=lib[i];
     xkeComboEditing=[XKEComboParseSkills(d[@"data"]) mutableCopy];
     XKEComboSaveCurrent(XKEComboChar(), xkeComboEditing);
-    if (d[@"note"]) [[NSUserDefaults standardUserDefaults] setObject:d[@"note"] forKey:@"xke_ac_v131_lastnote"];
+    if (d[@"note"]) [[NSUserDefaults standardUserDefaults] setObject:d[@"note"] forKey:@"xke_ac_v132_lastnote"];
     [[NSUserDefaults standardUserDefaults] synchronize];
     XKELog(@"连招 从循环库载入：%@", d[@"note"]);
     [self closeLibrary:nil];
@@ -2222,7 +2210,7 @@ static void XKEBuildUI(void) {
                                       initWithTarget:xkeHideBtn action:@selector(onPan:)]];
     [xkePass addSubview:xkeHideBtn];
 
-    // ★ v131：连招按钮（左对齐独立一行，避开右侧侠客按钮，不与主行重叠）
+    // ★ v132：连招按钮（左对齐独立一行，避开右侧侠客按钮，不与主行重叠）
     if (!xkeComboHelper) xkeComboHelper = [[XKEComboHelper alloc] init];
     CGFloat cy = lc.y + lh + 14;
     // 用最长文字算统一宽度，避免「连招设置」文字溢出重叠
@@ -2263,7 +2251,7 @@ static void XKEBuildUI(void) {
     [xkeComboSetBtn addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:xkeComboSetBtn action:@selector(onPan:)]];
     [xkePass addSubview:xkeComboSetBtn];
 
-    // ★ v131：一键诊断按钮（复制角色/技能探测/日志末尾到剪贴板，方便排查闪退）
+    // ★ v132：一键诊断按钮（复制角色/技能探测/日志末尾到剪贴板，方便排查闪退）
     xkeDiagBtn = [XKEDragBtn buttonWithType:UIButtonTypeCustom];
     [xkeDiagBtn setFrame:CGRectMake(0,0,cw,lh)];
     CGPoint dc = CGPointMake(12 + 2*(cw+gap) + cw/2, cy);
@@ -2288,7 +2276,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v131 UI 创建, base=0x%lx 按钮数=%d 连招已就绪", (unsigned long)XKEBase(), n);
+    XKELog(@"v132 UI 创建, base=0x%lx 按钮数=%d 连招已就绪", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -2352,7 +2340,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v131 注入（含战斗地图自动连招）===");
+    XKELog(@"=== XKE v132 注入（含战斗地图自动连招）===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
