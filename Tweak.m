@@ -424,7 +424,7 @@ static NSString *XKEComboProbeSkillsRaw(void) {
       @"one('ReleateID1',function() return SkillData.GetSkillReleateID(1) end) "
       @"one('UISkill1',function() return SkillData.GetUISkill(1) end) "
       @"one('CPPSkill1',function() return SkillData.GetCPPSkill(1) end) "
-      @"return table.concat(dbg,'|') "
+      @"return table.concat(dbg,'|') ";
     NSString *r = XKEProbeStep(@"dump", lua);
     XKEProbeLog2([NSString stringWithFormat:@"dump: %@", r ?: @"nil"]);
     XKELog(@"技能结构 dump v135 完成");
