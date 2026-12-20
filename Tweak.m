@@ -423,7 +423,7 @@ static NSString *XKEComboProbeSkillsRaw(void) {
     gXKEProbeLog = [NSMutableString string];
     XKEProbeLog2(@"===== AutoFight 技能栏探测 v148 =====");
     typedef void *(*ACFnInst)(const void *);
-    ACFnInst gi = (ACFnInst)(ACBase() + RVA_AF_GET_INSTANCE);
+    ACFnInst gi = (ACFnInst)(XKEBase() + RVA_AF_GET_INSTANCE);
     void *inst = NULL;
     @try { inst = gi(NULL); } @catch (NSException *e) { XKEProbeLog2([NSString stringWithFormat:@"get_Instance异常: %@", [e reason]]); }
     XKEProbeLog2([NSString stringWithFormat:@"AutoFight.Instance=%p", inst]);
