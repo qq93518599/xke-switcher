@@ -304,6 +304,8 @@ static BOOL  gXKEComboRunning = NO;
 static NSString *gXKEComboChar = nil;
 static int   gXKEComboLastWait = -1; // CD 等待日志节流
 static NSMutableString *gXKEProbeLog = nil;  // v144：累积每一步探测结果
+static NSArray *gXKESkillCache = nil;         // v144：缓存技能/槽位列表，避免pickSkill重复探测
+static NSString *gXKESkillTag = nil;
 
 // 读回 XKERunLua 返回的字符串（IL2CPP System.String @0x14 UTF16）
 static NSString *XKELuaStr(NSString *code) {
