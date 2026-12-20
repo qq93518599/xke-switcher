@@ -296,7 +296,7 @@ static void *XKERunLua(NSString *code) {
     return f(str, NULL);   // 静态方法隐藏 MethodInfo*
 }
 
-#pragma mark - ===== v128 自动连招（可视化选技能 / 严格CD等待 / 极速）=====
+#pragma mark - ===== v129 自动连招（可视化选技能 / 严格CD等待 / 极速）=====
 // 连招状态（放在此处，供下面所有连招函数使用）
 static int   gXKEComboGen     = 0;   // 代际号：开始/停止都 ++，旧 tick 自动退出
 static int   gXKEComboIndex   = 0;
@@ -360,7 +360,7 @@ static NSString *XKEComboEncodeSkills(NSArray *skills) {
     return [segs componentsJoinedByString:@","];
 }
 // 当前循环（按角色分组）
-static NSString *XKEComboCurKey(NSString *ch) { return [NSString stringWithFormat:@"xke_ac_v128_cur_%@", ch]; }
+static NSString *XKEComboCurKey(NSString *ch) { return [NSString stringWithFormat:@"xke_ac_v129_cur_%@", ch]; }
 static NSArray *XKEComboCurrent(NSString *ch) {
     return XKEComboParseSkills([[NSUserDefaults standardUserDefaults] stringForKey:XKEComboCurKey(ch)]);
 }
@@ -370,11 +370,11 @@ static void XKEComboSaveCurrent(NSString *ch, NSArray *skills) {
 }
 // 循环库：NSArray of {note,char,data,ts}
 static NSMutableArray *XKEComboLibrary(void) {
-    NSArray *a = [[NSUserDefaults standardUserDefaults] arrayForKey:@"xke_ac_v128_lib"];
+    NSArray *a = [[NSUserDefaults standardUserDefaults] arrayForKey:@"xke_ac_v129_lib"];
     return a ? [a mutableCopy] : [NSMutableArray array];
 }
 static void XKEComboLibSave(NSArray *lib) {
-    [[NSUserDefaults standardUserDefaults] setObject:lib forKey:@"xke_ac_v128_lib"];
+    [[NSUserDefaults standardUserDefaults] setObject:lib forKey:@"xke_ac_v129_lib"];
     [[NSUserDefaults standardUserDefaults] synchronize];
 }
 
@@ -807,9 +807,10 @@ static NSArray *XKEProbeWardrobe2(void) {
 }
 
 #pragma mark - ===== 全局 UI 状态 =====
-// ★ v128：自动连招模块 UI（状态变量见文件上方连招段）
+// ★ v129：自动连招模块 UI（状态变量见文件上方连招段）
 static UIButton *xkeComboBtn = nil;      // ▶连招 / ■停止 主开关
 static UIButton *xkeComboSetBtn = nil;   // 连招设置
+static UIButton *xkeDiagBtn = nil;       // 一键诊断
 static UIView *xkeComboPanel = nil;      // 设置面板（主）
 static UIView *xkeComboSkillPicker = nil;// 技能选择子面板
 static UIView *xkeComboLibPanel = nil;   // 循环库面板
@@ -1631,13 +1632,21 @@ static void XKERebuildHitTable(void) {
         if (xkeHideBtn && !xkeHideBtn.hidden) [views addObject:xkeHideBtn];
         if (xkeComboBtn && !xkeComboBtn.hidden) [views addObject:xkeComboBtn];
         if (xkeComboSetBtn && !xkeComboSetBtn.hidden) [views addObject:xkeComboSetBtn];
+        if (xkeDiagBtn && !xkeDiagBtn.hidden) [views addObject:xkeDiagBtn];
     }
     XKEHitRebuild(views);
 }
 // ★ 隐藏/显示全部悬浮按键；隐藏时命中表清空 -> 区域完全穿透到游戏
 static void XKESetAllHidden(BOOL hidden) {
     xkeAllHidden = hidden;
-    for (UIView *v in @[xkeListBtn, xkeWardBtn, xkeNewBtn, xkeHideBtn, xkeComboBtn, xkeComboSetBtn]) if (v) [v setHidden:hidden];
+    // ★ 逐个判空，字面量数组 @[] 遇 nil 会崩
+    if (xkeListBtn) [xkeListBtn setHidden:hidden];
+    if (xkeWardBtn) [xkeWardBtn setHidden:hidden];
+    if (xkeNewBtn) [xkeNewBtn setHidden:hidden];
+    if (xkeHideBtn) [xkeHideBtn setHidden:hidden];
+    if (xkeComboBtn) [xkeComboBtn setHidden:hidden];
+    if (xkeComboSetBtn) [xkeComboSetBtn setHidden:hidden];
+    if (xkeDiagBtn) [xkeDiagBtn setHidden:hidden];
     for (UIView *v in xkeHeroBtns) if ([v isKindOfClass:[UIView class]]) [v setHidden:hidden];
     XKERebuildHitTable();
     XKELog(@"全部按键%@", hidden ? @"已隐藏" : @"已恢复");
@@ -1679,11 +1688,14 @@ static void XKEAddHeroButton(int slot) {
     XKERebuildHitTable();
 }
 
-#pragma mark - ===== v128 连招 UI（可视化选技能）=====
+#pragma mark - ===== v129 连招 UI（可视化选技能）=====
 @interface XKEComboHelper : NSObject <UITextFieldDelegate>
 - (void)toggleCombo:(id)s;
 - (void)openComboSettings:(id)s;
 - (void)openLibrary:(id)s;
+- (void)oneKeyDiag:(id)s;
+- (void)openComboSettingsSafe;
+- (void)toggleComboSafe;
 @end
 static XKEComboHelper *xkeComboHelper = nil;
 
@@ -1706,6 +1718,13 @@ static UIButton *XKECBtn(NSString *title, CGFloat x, CGFloat y, CGFloat w, CGFlo
 
 @implementation XKEComboHelper
 - (void)toggleCombo:(id)s {
+    @try {
+    [self toggleComboSafe];
+    } @catch (NSException *e) {
+        XKELog(@"★ 连招开关异常(已拦截): %@ %@", [e name], [e reason]);
+    }
+}
+- (void)toggleComboSafe {
     if (gXKEComboRunning) {
         XKEComboStop();
         [xkeComboBtn setTitle:@"▶连招" forState:UIControlStateNormal];
@@ -1722,15 +1741,72 @@ static UIButton *XKECBtn(NSString *title, CGFloat x, CGFloat y, CGFloat w, CGFlo
 }
 - (BOOL)textFieldShouldReturn:(UITextField *)tf { [tf resignFirstResponder]; return YES; }
 
+#pragma mark 一键诊断（复制给开发者）
+- (void)oneKeyDiag:(id)s {
+    NSMutableString *d = [NSMutableString string];
+    [d appendString:@"===== XKE 自动连招 诊断 =====\n"];
+    // 版本 / 环境
+    [d appendFormat:@"版本: v129 | base=0x%lx | iOS=%@\n",
+        (unsigned long)XKEBase(), [UIDevice currentDevice].systemVersion];
+    // 当前角色（多通道）
+    @try { [d appendFormat:@"当前角色ID: %@\n", XKEComboChar()]; }
+    @catch (NSException *e) { [d appendFormat:@"当前角色ID: 读取异常 %@\n", [e reason]]; }
+    // 技能探测原始结果（关键：看 Lua 通道到底读到什么）
+    @try { [d appendFormat:@"技能探测: %@\n", XKEComboProbeSkillsRaw()]; }
+    @catch (NSException *e) { [d appendFormat:@"技能探测: 异常 %@\n", [e reason]]; }
+    // 当前循环配置
+    @try { [d appendFormat:@"当前循环: %@\n", XKEComboEncodeSkills(XKEComboCurrent(XKEComboChar()))]; }
+    @catch (NSException *e) { [d appendFormat:@"当前循环: 异常 %@\n", [e reason]]; }
+    // 日志末尾 3000 字
+    @try {
+        NSString *lp = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/xke_switcher.log"];
+        NSString *log = [NSString stringWithContentsOfFile:lp encoding:NSUTF8StringEncoding error:nil];
+        if (log.length) {
+            NSUInteger from = log.length > 3000 ? log.length - 3000 : 0;
+            [d appendFormat:@"\n===== 日志末尾 =====\n%@\n", [log substringFromIndex:from]];
+        } else {
+            [d appendString:@"\n(日志为空)\n"];
+        }
+    } @catch (NSException *e) { [d appendFormat:@"\n日志读取异常: %@\n", [e reason]]; }
+    [UIPasteboard generalPasteboard].string = d;
+    XKELog(@"诊断信息已复制到剪贴板（%lu字）", (unsigned long)d.length);
+    // 屏幕提示（临时 label 2 秒后消失）
+    @try {
+        UILabel *toast = [[UILabel alloc] initWithFrame:CGRectMake(0, [xkeWindow bounds].size.height*0.5, [xkeWindow bounds].size.width, 40)];
+        toast.text = @"诊断已复制，长按输入框粘贴发给开发者";
+        toast.textColor = [UIColor whiteColor]; toast.backgroundColor = [UIColor colorWithWhite:0 alpha:0.8];
+        toast.textAlignment = NSTextAlignmentCenter; toast.font = [UIFont boldSystemFontOfSize:14];
+        [xkeWindow addSubview:toast];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2*NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            [toast removeFromSuperview];
+        });
+    } @catch (NSException *e) {}
+}
+
 #pragma mark 主设置面板
 - (void)openComboSettings:(id)s {
+    @try {
+    [self openComboSettingsSafe];
+    } @catch (NSException *e) {
+        XKELog(@"★ 连招设置面板异常(已拦截不闪退): %@ reason=%@", [e name], [e reason]);
+        if (xkeComboPanel) { [xkeComboPanel removeFromSuperview]; xkeComboPanel = nil; }
+        if (xkeComboSkillPicker) { [xkeComboSkillPicker removeFromSuperview]; xkeComboSkillPicker = nil; }
+        if (xkeComboLibPanel) { [xkeComboLibPanel removeFromSuperview]; xkeComboLibPanel = nil; }
+        gHit.overlayActive = NO;
+    }
+}
+// 真正的面板构建（可被上面 try/catch 兜底）
+- (void)openComboSettingsSafe {
     if (gXKEComboRunning) XKEComboStop();
     if (xkeComboBtn) {
         [xkeComboBtn setTitle:@"▶连招" forState:UIControlStateNormal];
         [xkeComboBtn setTitleColor:[UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1]
                            forState:UIControlStateNormal];
     }
-    for (UIView *v in @[xkeComboPanel, xkeComboSkillPicker, xkeComboLibPanel]) if (v) [v removeFromSuperview];
+    // ★ 修复闪退：字面量数组 @[] 不能含 nil，必须逐个判空移除
+    if (xkeComboPanel) [xkeComboPanel removeFromSuperview];
+    if (xkeComboSkillPicker) [xkeComboSkillPicker removeFromSuperview];
+    if (xkeComboLibPanel) [xkeComboLibPanel removeFromSuperview];
     xkeComboPanel = xkeComboSkillPicker = xkeComboLibPanel = nil;
     NSString *ch = XKEComboChar();
     // 载入当前循环（按角色）
@@ -1780,7 +1856,7 @@ static UIButton *XKECBtn(NSString *title, CGFloat x, CGFloat y, CGFloat w, CGFlo
     xkeComboNoteTf.backgroundColor = [UIColor whiteColor];
     xkeComboNoteTf.font = [UIFont systemFontOfSize:12];
     xkeComboNoteTf.placeholder = @"备注名（如：天策爆发循环）";
-    xkeComboNoteTf.text = [[NSUserDefaults standardUserDefaults] stringForKey:@"xke_ac_v128_lastnote"] ?: @"";
+    xkeComboNoteTf.text = [[NSUserDefaults standardUserDefaults] stringForKey:@"xke_ac_v129_lastnote"] ?: @"";
     xkeComboNoteTf.delegate = self;
     [xkeComboPanel addSubview:xkeComboNoteTf];
 
@@ -1899,7 +1975,7 @@ static UIButton *XKECBtn(NSString *title, CGFloat x, CGFloat y, CGFloat w, CGFlo
                      @"data":XKEComboEncodeSkills(xkeComboEditing),
                      @"ts":[NSDate date].description}];
     XKEComboLibSave(lib);
-    [[NSUserDefaults standardUserDefaults] setObject:note forKey:@"xke_ac_v128_lastnote"];
+    [[NSUserDefaults standardUserDefaults] setObject:note forKey:@"xke_ac_v129_lastnote"];
     [[NSUserDefaults standardUserDefaults] synchronize];
     XKELog(@"连招 已存入循环库：%@（%lu招，库内%lu套）", note,
            (unsigned long)xkeComboEditing.count, (unsigned long)lib.count);
@@ -1945,7 +2021,7 @@ static UIButton *XKECBtn(NSString *title, CGFloat x, CGFloat y, CGFloat w, CGFlo
     NSDictionary *d=lib[i];
     xkeComboEditing=[XKEComboParseSkills(d[@"data"]) mutableCopy];
     XKEComboSaveCurrent(XKEComboChar(), xkeComboEditing);
-    if (d[@"note"]) [[NSUserDefaults standardUserDefaults] setObject:d[@"note"] forKey:@"xke_ac_v128_lastnote"];
+    if (d[@"note"]) [[NSUserDefaults standardUserDefaults] setObject:d[@"note"] forKey:@"xke_ac_v129_lastnote"];
     [[NSUserDefaults standardUserDefaults] synchronize];
     XKELog(@"连招 从循环库载入：%@", d[@"note"]);
     [self closeLibrary:nil];
@@ -2092,13 +2168,14 @@ static void XKEBuildUI(void) {
                                       initWithTarget:xkeHideBtn action:@selector(onPan:)]];
     [xkePass addSubview:xkeHideBtn];
 
-    // ★ v128：连招按钮（放在主按钮行下方一行，可拖动）
+    // ★ v129：连招按钮（左对齐独立一行，避开右侧侠客按钮，不与主行重叠）
     if (!xkeComboHelper) xkeComboHelper = [[XKEComboHelper alloc] init];
-    CGFloat cy = lc.y + lh + 6;
-    CGFloat cw = fitW(@"▶连招", fSmall, 12);
+    CGFloat cy = lc.y + lh + 14;
+    // 用最长文字算统一宽度，避免「连招设置」文字溢出重叠
+    CGFloat cw = fitW(@"连招设置", fSmall, 14);
     xkeComboBtn = [XKEDragBtn buttonWithType:UIButtonTypeCustom];
     [xkeComboBtn setFrame:CGRectMake(0,0,cw,lh)];
-    CGPoint cc = CGPointMake(ls.width/2 - cw - gap/2, cy);
+    CGPoint cc = CGPointMake(12 + cw/2, cy);
     NSString *cps = [[NSUserDefaults standardUserDefaults] stringForKey:@"xke_combo_pos"];
     if (cps) { NSArray *a=[cps componentsSeparatedByString:@","]; if (a.count==2) cc=CGPointMake([a[0] floatValue],[a[1] floatValue]); }
     [xkeComboBtn setCenter:cc];
@@ -2116,7 +2193,7 @@ static void XKEBuildUI(void) {
 
     xkeComboSetBtn = [XKEDragBtn buttonWithType:UIButtonTypeCustom];
     [xkeComboSetBtn setFrame:CGRectMake(0,0,cw,lh)];
-    CGPoint sc = CGPointMake(ls.width/2 + gap/2, cy);
+    CGPoint sc = CGPointMake(12 + cw + gap + cw/2, cy);
     NSString *sps = [[NSUserDefaults standardUserDefaults] stringForKey:@"xke_comboset_pos"];
     if (sps) { NSArray *a=[sps componentsSeparatedByString:@","]; if (a.count==2) sc=CGPointMake([a[0] floatValue],[a[1] floatValue]); }
     [xkeComboSetBtn setCenter:sc];
@@ -2132,13 +2209,32 @@ static void XKEBuildUI(void) {
     [xkeComboSetBtn addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:xkeComboSetBtn action:@selector(onPan:)]];
     [xkePass addSubview:xkeComboSetBtn];
 
+    // ★ v129：一键诊断按钮（复制角色/技能探测/日志末尾到剪贴板，方便排查闪退）
+    xkeDiagBtn = [XKEDragBtn buttonWithType:UIButtonTypeCustom];
+    [xkeDiagBtn setFrame:CGRectMake(0,0,cw,lh)];
+    CGPoint dc = CGPointMake(12 + 2*(cw+gap) + cw/2, cy);
+    NSString *dps = [[NSUserDefaults standardUserDefaults] stringForKey:@"xke_diag_pos"];
+    if (dps) { NSArray *a=[dps componentsSeparatedByString:@","]; if (a.count==2) dc=CGPointMake([a[0] floatValue],[a[1] floatValue]); }
+    [xkeDiagBtn setCenter:dc];
+    [(XKEDragBtn *)xkeDiagBtn setPosKey:@"xke_diag_pos"];
+    [xkeDiagBtn setTitle:@"诊断" forState:UIControlStateNormal];
+    [xkeDiagBtn setTitleColor:[UIColor colorWithRed:1.0 green:0.75 blue:0.4 alpha:1] forState:UIControlStateNormal];
+    [xkeDiagBtn setBackgroundColor:[UIColor colorWithWhite:0.15 alpha:0.8]];
+    [[xkeDiagBtn layer] setCornerRadius:5];
+    [[xkeDiagBtn layer] setBorderColor:[UIColor colorWithRed:1.0 green:0.75 blue:0.4 alpha:1].CGColor];
+    [[xkeDiagBtn layer] setBorderWidth:1.5];
+    [xkeDiagBtn.titleLabel setFont:fSmall];
+    [xkeDiagBtn addTarget:xkeComboHelper action:@selector(oneKeyDiag:) forControlEvents:UIControlEventTouchUpInside];
+    [xkeDiagBtn addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:xkeDiagBtn action:@selector(onPan:)]];
+    [xkePass addSubview:xkeDiagBtn];
+
     // 状态提示对象保留（各处赋值安全），但★ 不再显示绿色状态字
     xkeStatus = [[UILabel alloc] initWithFrame:CGRectMake(0,0,1,1)];
     [xkeStatus setHidden:YES];
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v128 UI 创建, base=0x%lx 按钮数=%d 连招已就绪", (unsigned long)XKEBase(), n);
+    XKELog(@"v129 UI 创建, base=0x%lx 按钮数=%d 连招已就绪", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -2202,7 +2298,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v128 注入（含战斗地图自动连招）===");
+    XKELog(@"=== XKE v129 注入（含战斗地图自动连招）===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
