@@ -297,6 +297,11 @@ static void *XKERunLua(NSString *code) {
 }
 
 #pragma mark - ===== v127 自动连招（战斗地图）=====
+// 连招状态（放在此处，供下面所有连招函数使用）
+static int   gXKEComboGen     = 0;   // 代际号：开始/停止都 ++，旧 tick 自动退出
+static int   gXKEComboIndex   = 0;
+static BOOL  gXKEComboRunning = NO;
+static NSString *gXKEComboChar = nil;
 // 读回 XKERunLua 返回的字符串（IL2CPP System.String @0x14 UTF16）
 static NSString *XKELuaStr(NSString *code) {
     void *rv = XKERunLua(code);
@@ -705,13 +710,9 @@ static NSArray *XKEProbeWardrobe2(void) {
 }
 
 #pragma mark - ===== 全局 UI 状态 =====
-// ★ v127：自动连招模块（战斗地图，一键循环/停止）
+// ★ v127：自动连招模块 UI（状态变量见文件上方连招段）
 static UIButton *xkeComboBtn = nil;      // ▶连招 / ■停止 主开关
 static UIButton *xkeComboSetBtn = nil;   // 连招设置
-static int   gXKEComboGen    = 0;        // 代际号：开始/停止都 ++，旧 tick 自动退出
-static int   gXKEComboIndex  = 0;
-static BOOL  gXKEComboRunning = NO;
-static NSString *gXKEComboChar = nil;
 static UIView *xkeComboPanel = nil;
 static UITextField *xkeComboCharTf = nil;
 static UITextField *xkeComboSkillTf = nil;
