@@ -1343,12 +1343,21 @@ static const int kXKEFi200[] = {
         [cb addTarget:self action:sels[i] forControlEvents:UIControlEventTouchUpInside];
         [xkeWardBox addSubview:cb];
     }
-    // ★ 探查功能已移除
-    UILabel *tip = [[UILabel alloc] initWithFrame:CGRectMake(10, 70, pw-20, 20)];
+    // ★ 临时探测按钮（叶英排查）
+    UILabel *tip = [[UILabel alloc] initWithFrame:CGRectMake(10, 70, pw-100, 20)];
     [tip setText:@"点组名折叠 · 点击试穿，切场景会还原"];
     [tip setTextColor:[UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1]];
     [tip setFont:[UIFont systemFontOfSize:9]];
     [xkeWardBox addSubview:tip];
+    UIButton *lp = [UIButton buttonWithType:UIButtonTypeSystem];
+    [lp setFrame:CGRectMake(pw-86, 66, 78, 26)];
+    [lp setTitle:@"叶英排查" forState:UIControlStateNormal];
+    [lp setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    [lp setBackgroundColor:[UIColor colorWithRed:0.48 green:0.25 blue:0.68 alpha:1]];
+    [[lp layer] setCornerRadius:6];
+    [[lp titleLabel] setFont:[UIFont boldSystemFontOfSize:10]];
+    [lp addTarget:self action:@selector(luaProbe:) forControlEvents:UIControlEventTouchUpInside];
+    [xkeWardBox addSubview:lp];
 
     UITableView *tv = [[UITableView alloc] initWithFrame:CGRectMake(8, 94, pw-16, ph-142)
                                                      style:UITableViewStylePlain];
@@ -1388,7 +1397,27 @@ static const int kXKEFi200[] = {
     if (xkeWardBox && !XKEHitContains(p, [xkeWardBox frame])) [self close:nil];
 }
 - (void)luaProbe:(id)s {
-    // 探测入口已移除
+    NSMutableString *out = [NSMutableString string];
+    [out appendFormat:@"=== 叶英排查 ===\nbase=0x%lx\n",(unsigned long)XKEBase()];
+    // 1. 队长武器ID + fitTrack + 当前场景各类
+    NSArray *t1=@[
+      @"local a,cp=pcall(function() return UserData.GetLocalCaptainCardPlayer() end) local s={} if a and cp then local b,w=pcall(function() return cp.weaponRepresentID end) local c,k=pcall(function() return cp.kind end) s[#s+1]='kind='..tostring(c and k or 'NA')..',wrep='..tostring(b and w or 'NA') end s[#s+1]='fitTrack='..tostring(FitOnData.GetMainCharacterFitOnWeaponTrackRepresent()) return table.concat(s,',')"
+    ];
+    for (NSString *c in t1) { NSString *r=@""; @try{r=XKEReadStr(XKERunLua(c)) ?: @"nil";}@catch(NSException *e){r=[e reason];} [out appendFormat:@"%@ -> %@\n",c,r]; }
+    // 2. native 读 getWp 各段的 FxIndex/AniTrackID
+    XKEFnVoById getWp=(XKEFnVoById)(XKEBase()+RVA_GET_WEAPON_VO);
+    int ids[]={33,100033,200033,10,100010,200010};
+    for(int i=0;i<6;i++){
+        uint8_t *vo=(uint8_t*)getWp(ids[i],NULL);
+        if(XKEValidPtr(vo)){
+            int32_t fx=*(int32_t*)(vo+WP_VO_FX);
+            int32_t an=*(int32_t*)(vo+0x84);
+            [out appendFormat:@"getWp(%d): fx=%d an=%d\n",ids[i],fx,an];
+        } else [out appendFormat:@"getWp(%d): NULL\n",ids[i]];
+    }
+    [UIPasteboard generalPasteboard].string=out;
+    XKELog(@"%@",out);
+    xkeStatus.text=@"叶英排查已复制到剪贴板";
 }
 
 - (void)cat0:(id)s { [self reloadCat:0]; }
