@@ -416,28 +416,43 @@ static NSString *XKEComboProbeSkillsRaw(void) {
     NSString *cid = (r.length && ![r isEqualToString:@"none"]) ? r : @"865745386203794435";
     XKEProbeLog2([NSString stringWithFormat:@"char=%@", cid]);
 
-    // 通用抽取器 + 逐个候选入口尝试（第一个成功的直接返回给选技能面板用）
-    NSString *prefix = [NSString stringWithFormat:
-      @"local cid=%@ local found=nil ", cid];
+    // Lua 侧抽取器：把任意 table 抽成 id|中文名,...；诊断信息累积到 dbg 变量返回
+    NSString *extract = @" "
+      "local dbg={} "
+      "local function getfield(v,names) if type(v)~='table' then return nil end "
+      "for _,n in ipairs(names) do local ok,x=pcall(function() return v[n] end) "
+      "if ok and x~=nil and tostring(x)~='' then return tostring(x) end end return nil end "
+      "local function extract(tbl,label) if type(tbl)~='table' then return nil end "
+      "local out={} local idN={'skillId','SkillID','skillID','Id','id','ID','nID','dwID','dataID','dwSkillID','nSkillID'} "
+      "local nmN={'skillName','SkillName','name','Name','szName','skillDesc','desc','Desc','szDesc'} "
+      "for _,v in pairs(tbl) do local id=getfield(v,idN) "
+      "if not id and type(v)=='number' then id=tostring(v) end "
+      "if id and tonumber(id) then local nm=getfield(v,nmN) "
+      "if not nm then local okd,d=pcall(function() return SkillData.GetSkillDesc and SkillData.GetSkillDesc(tonumber(id)) end) "
+      "if okd and d then nm=tostring(d) end end "
+      "out[#out+1]=tostring(id)..'|'..(nm or ('技能'..tostring(id))) end end "
+      "if #out==0 then return nil end dbg[#dbg+1]=label..'=n'..#out return table.concat(out,',') end ";
+
     NSString *suffix = [NSString stringWithFormat:
       @" %@ "
+      "local cid=%@ local found=nil "
       "local function try(label,fn) "
       "local ok,l=pcall(fn) "
       "if ok and type(l)=='table' then "
       "local n=0 for _ in pairs(l) do n=n+1 end "
-      "XKEProbeLog2(label..' -> table n='..tostring(n)) "
+      "dbg[#dbg+1]=label..'->table n='..tostring(n) "
       "local s=extract(l,label) if s then found=s return true end "
-      "else XKEProbeLog2(label..' -> '..tostring(l)) end "
+      "else dbg[#dbg+1]=label..'->'..tostring(l) end "
       "return false end "
       "try('GetSkillList()',function() return SkillData.GetSkillList() end) "
-      "if not found then try('GetSkillList(force33)',function() return SkillData.GetSkillList(33) end) end "
+      "if not found then try('GetSkillList(33)',function() return SkillData.GetSkillList(33) end) end "
       "if not found then try('GetSkillList(cid)',function() return SkillData.GetSkillList(cid) end) end "
-      "if not found then try('GetEmbattleSkillUIVoList()',function() return SkillData.GetEmbattleSkillUIVoList() end) end "
+      "if not found then try('GetEmbattle()',function() return SkillData.GetEmbattleSkillUIVoList() end) end "
       "if not found then try('GetUISkillMap()',function() return SkillData.GetUISkillMap() end) end "
-      "if not found then try('GetSkillSlotMappingTable()',function() return SkillData.GetSkillSlotMappingTable() end) end "
-      "if found then return 'OK#'..found end return 'NONE'", extract];
+      "if not found then try('GetSlotMap()',function() return SkillData.GetSkillSlotMappingTable() end) end "
+      "if found then return 'OK#'..found end return 'NONE#'..table.concat(dbg,';')", extract, cid];
 
-    NSString *code = [prefix stringByAppendingString:suffix];
+    NSString *code = suffix;
     r = XKEProbeStep(@"try-all", code);
     XKEProbeLog2([NSString stringWithFormat:@"try-all 返回: %@", r ?: @"nil"]);
 
