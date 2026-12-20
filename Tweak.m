@@ -296,7 +296,7 @@ static void *XKERunLua(NSString *code) {
     return f(str, NULL);   // 静态方法隐藏 MethodInfo*
 }
 
-#pragma mark - ===== v129 自动连招（可视化选技能 / 严格CD等待 / 极速）=====
+#pragma mark - ===== v130 自动连招（可视化选技能 / 严格CD等待 / 极速）=====
 // 连招状态（放在此处，供下面所有连招函数使用）
 static int   gXKEComboGen     = 0;   // 代际号：开始/停止都 ++，旧 tick 自动退出
 static int   gXKEComboIndex   = 0;
@@ -308,6 +308,9 @@ static int   gXKEComboLastWait = -1; // CD 等待日志节流
 static NSString *XKELuaStr(NSString *code) {
     void *rv = XKERunLua(code);
     if (!XKEValidPtr(rv)) return nil;
+    // v130：校验 isa 是否为 System.String，非字符串一律不读，避免把 C# 对象当字符串读导致越界崩溃
+    void *strKlass = XKEStringKlass();
+    if (strKlass && *(void **)rv != strKlass) return nil;
     int32_t len = *(int32_t *)((uint8_t *)rv + 0x10);
     if (len <= 0 || len > 8192) return nil;
     @try { return [NSString stringWithCharacters:(const unichar *)((uint8_t *)rv + 0x14)
@@ -360,7 +363,7 @@ static NSString *XKEComboEncodeSkills(NSArray *skills) {
     return [segs componentsJoinedByString:@","];
 }
 // 当前循环（按角色分组）
-static NSString *XKEComboCurKey(NSString *ch) { return [NSString stringWithFormat:@"xke_ac_v129_cur_%@", ch]; }
+static NSString *XKEComboCurKey(NSString *ch) { return [NSString stringWithFormat:@"xke_ac_v130_cur_%@", ch]; }
 static NSArray *XKEComboCurrent(NSString *ch) {
     return XKEComboParseSkills([[NSUserDefaults standardUserDefaults] stringForKey:XKEComboCurKey(ch)]);
 }
@@ -370,55 +373,78 @@ static void XKEComboSaveCurrent(NSString *ch, NSArray *skills) {
 }
 // 循环库：NSArray of {note,char,data,ts}
 static NSMutableArray *XKEComboLibrary(void) {
-    NSArray *a = [[NSUserDefaults standardUserDefaults] arrayForKey:@"xke_ac_v129_lib"];
+    NSArray *a = [[NSUserDefaults standardUserDefaults] arrayForKey:@"xke_ac_v130_lib"];
     return a ? [a mutableCopy] : [NSMutableArray array];
 }
 static void XKEComboLibSave(NSArray *lib) {
-    [[NSUserDefaults standardUserDefaults] setObject:lib forKey:@"xke_ac_v129_lib"];
+    [[NSUserDefaults standardUserDefaults] setObject:lib forKey:@"xke_ac_v130_lib"];
     [[NSUserDefaults standardUserDefaults] synchronize];
 }
 
 // ---- 读当前侠客技能栏技能（多通道探测，结果写日志，真机据此调准）----
 // 返回 @"状态标记#id|名,id|名,..."，状态标记：BAR=技能栏 / FORCE=门派表 / NONE=失败
-static NSString *XKEComboProbeSkillsRaw(void) {
-    NSString *lua =
-      @"local out={} local diag={} "
-       "local function addDiag(s) diag[#diag+1]=s end "
-       "local function append(list) for _,v in ipairs(list) do "
-       "local id=v.skillId or v.ID or v.nID local nm=v.skillName or v.szName or v.name "
-       "if id then out[#out+1]=tostring(id)..'|'..tostring(nm or ('技能'..tostring(id))) end end end "
-       // 通道A：游戏自带自动战斗的技能栏槽（JX3MAuto.AutoTraversalSkill._skillSlotVo）
-       "local okA,slots=pcall(function() "
-       "local AT=JX3MAuto and JX3MAuto.AutoTraversalSkill "
-       "if AT and AT.get_Instance then local inst=AT.get_Instance() "
-       "local d=inst and inst._skillSlotVo if d then local r={} for k,v in pairs(d) do r[#r+1]=v end return r end end "
-       "end end) "
-       "if okA and slots and #slots>0 then "
-       "for _,s in ipairs(slots) do local id=s.SlotID or s.skillId if id then out[#out+1]=tostring(id)..'|'..tostring(s.skillName or ('槽'..tostring(id))) end end "
-       "addDiag('BAR='..#out) "
-       "end "
-       // 通道B：门派技能表（GetPlayerSkillList(forceID)）
-       "if #out==0 then "
-       "local fid=nil "
-       "local okF,f=pcall(function() local cp=UserData.GetLocalCaptainCardPlayer() "
-       "if cp then local a,ff=pcall(function() return Lua2CSData.GetForceIDByPlayerID(cp.ID) end) if a then return ff end "
-       "local b,ff2=pcall(function() return Lua2CSData.GetForceIDByPlayerID(cp.PlayerID) end) if b then return ff2 end end end) "
-       "if okF and f then fid=f addDiag('forceID='..tostring(f)) end "
-       "if fid then "
-       "local okI,inst=pcall(function() return GlobalSkillLevelTableEx.get_Instance() end) "
-       "if okI and inst then local okL,lst=pcall(function() return inst:GetPlayerSkillList(fid) end) "
-       "if okL and lst then append(lst) addDiag('FORCE='..#out) else addDiag('listfail '..tostring(lst)) end "
-       "else addDiag('instfail') end "
-       "end "
-       "end "
-       "if #out==0 then return 'NONE#'..table.concat(diag,';') end "
-       "local tag=(string.find(table.concat(diag,';'),'BAR') and 'BAR' or 'FORCE') "
-       "return tag..'#'..table.concat(out,',')";
-    NSString *r = nil;
-    @try { r = XKELuaStr(lua); } @catch (NSException *e) { XKELog(@"连招技能探测异常: %@", [e reason]); }
-    XKELog(@"连招技能探测结果: %@", r.length ? r : @"(nil)");
-    return r.length ? r : @"NONE#nil";
+// v130：分步探测，每步前写标记；崩了下次诊断能看到卡在哪一步
+static void XKEProbeMark(NSString *step, NSString *result) {
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    [ud setObject:step forKey:@"xke_probe_step"];
+    if (result) [ud setObject:result forKey:@"xke_probe_result"];
+    [ud synchronize];
 }
+static NSString *XKEProbeStep(NSString *step, NSString *code) {
+    XKEProbeMark([@"进入 " stringByAppendingString:step], nil);
+    NSString *r = XKELuaStr(code);   // 可能崩溃（Mach 信号，OC 抓不住）
+    XKEProbeMark([@"完成 " stringByAppendingString:step],
+                 [NSString stringWithFormat:@"%@ => %@", step, r ?: @"nil"]);
+    return r;
+}
+static NSString *XKEComboProbeSkillsRaw(void) {
+    // 每步都是一条独立、极短的 Lua；不遍历任何 C# Dictionary/List 对象
+    NSString *r;
+    // S0: 引擎自检
+    r = XKEProbeStep(@"S0-selfcheck", @"return 'ok'");
+    if (![r isEqualToString:@"ok"]) { XKEProbeMark(@"FAIL-S0", @"RunLuaStr 返回异常"); return @"NONE#FAIL-S0"; }
+    // S1: 关键全局是否存在（只 type，不调用）
+    r = XKEProbeStep(@"S1-type", @"return tostring(type(UserData))..','..tostring(type(Lua2CSData))..','..tostring(type(GlobalSkillLevelTableEx))");
+    // S2: 当前角色 ID（这一步连招设置已在用，验证过较安全）
+    r = XKEProbeStep(@"S2-charid", @"local ok,cp=pcall(function() return UserData.GetLocalCaptainCardPlayer() end) if ok and cp then local a,id=pcall(function() return cp.ID end) if a and id then return tostring(id) end end return 'none'");
+    NSString *charId = (r.length && ![r isEqualToString:@"none"]) ? r : nil;
+    if (!charId) {
+        NSString *manual = [[NSUserDefaults standardUserDefaults] stringForKey:@"xke_ac_char_manual"];
+        if (manual.length) charId = manual;
+    }
+    // S3: 门派 forceID
+    NSString *codeF = charId ? [NSString stringWithFormat:
+        @"local ok,f=pcall(function() return Lua2CSData.GetForceIDByPlayerID(%@) end) if ok and f then return tostring(f) end return 'none'", charId]
+        : @"return 'none'";
+    r = XKEProbeStep(@"S3-forceid", codeF);
+    NSString *forceId = (r.length && ![r isEqualToString:@"none"]) ? r : nil;
+    // S4: 门派技能表能否实例化 + 取列表（不遍历，只取长度）
+    NSString *codeN = forceId ? [NSString stringWithFormat:
+        @"local ok,inst=pcall(function() return GlobalSkillLevelTableEx.get_Instance() end) "
+         "if ok and inst then local ok2,lst=pcall(function() return inst:GetPlayerSkillList(%@) end) "
+         "if ok2 and lst then return 'N='..tostring(#lst) end end return 'NONE'", forceId]
+        : @"return 'NONE'";
+    r = XKEProbeStep(@"S4-skillcount", codeN);
+    // S5: 用数字下标 for 循环取全部技能 id|名（★ 不用 pairs/ipairs 遍历 C# 对象，避免崩溃）
+    NSString *code1 = forceId ? [NSString stringWithFormat:
+        @"local ok,inst=pcall(function() return GlobalSkillLevelTableEx.get_Instance() end) "
+         "if ok and inst then local ok2,lst=pcall(function() return inst:GetPlayerSkillList(%@) end) "
+         "if ok2 and lst then local out={} "
+         "for i=1,#lst do local v=lst[i] "
+         "local a,id=pcall(function() return v.skillId end) "
+         "local b,nm=pcall(function() return v.skillName end) "
+         "if a and id then out[#out+1]=tostring(id)..'|'..tostring(b and nm or ('技能'..tostring(id))) end "
+         "end if #out>0 then return table.concat(out,',') end end end return 'NONE'", forceId]
+        : @"return 'NONE'";
+    r = XKEProbeStep(@"S5-skilllist", code1);
+    XKEProbeMark(@"DONE", [NSString stringWithFormat:@"探测完成, 结果长度=%lu", (unsigned long)r.length]);
+    XKELog(@"连招技能探测(分步) char=%@ force=%@ list=%@", charId ?: @"?", forceId ?: @"?", r ?: @"nil");
+    if (r && ![r isEqualToString:@"NONE"] && [r rangeOfString:@"|"].location != NSNotFound) {
+        return [NSString stringWithFormat:@"FORCE#%@", r];
+    }
+    return @"NONE#see-xke-probe-step";
+}
+
 static NSArray *XKEComboReadSkills(NSString **sourceTag) {
     NSString *raw = XKEComboProbeSkillsRaw();
     NSArray *parts = [raw componentsSeparatedByString:@"#"];
@@ -807,7 +833,7 @@ static NSArray *XKEProbeWardrobe2(void) {
 }
 
 #pragma mark - ===== 全局 UI 状态 =====
-// ★ v129：自动连招模块 UI（状态变量见文件上方连招段）
+// ★ v130：自动连招模块 UI（状态变量见文件上方连招段）
 static UIButton *xkeComboBtn = nil;      // ▶连招 / ■停止 主开关
 static UIButton *xkeComboSetBtn = nil;   // 连招设置
 static UIButton *xkeDiagBtn = nil;       // 一键诊断
@@ -1688,7 +1714,7 @@ static void XKEAddHeroButton(int slot) {
     XKERebuildHitTable();
 }
 
-#pragma mark - ===== v129 连招 UI（可视化选技能）=====
+#pragma mark - ===== v130 连招 UI（可视化选技能）=====
 @interface XKEComboHelper : NSObject <UITextFieldDelegate>
 - (void)toggleCombo:(id)s;
 - (void)openComboSettings:(id)s;
@@ -1743,43 +1769,41 @@ static UIButton *XKECBtn(NSString *title, CGFloat x, CGFloat y, CGFloat w, CGFlo
 
 #pragma mark 一键诊断（复制给开发者）
 - (void)oneKeyDiag:(id)s {
+    // v130：纯 Objective-C，绝不调用 Lua，保证不闪退
     NSMutableString *d = [NSMutableString string];
-    [d appendString:@"===== XKE 自动连招 诊断 =====\n"];
-    // 版本 / 环境
-    [d appendFormat:@"版本: v129 | base=0x%lx | iOS=%@\n",
-        (unsigned long)XKEBase(), [UIDevice currentDevice].systemVersion];
-    // 当前角色（多通道）
-    @try { [d appendFormat:@"当前角色ID: %@\n", XKEComboChar()]; }
-    @catch (NSException *e) { [d appendFormat:@"当前角色ID: 读取异常 %@\n", [e reason]]; }
-    // 技能探测原始结果（关键：看 Lua 通道到底读到什么）
-    @try { [d appendFormat:@"技能探测: %@\n", XKEComboProbeSkillsRaw()]; }
-    @catch (NSException *e) { [d appendFormat:@"技能探测: 异常 %@\n", [e reason]]; }
-    // 当前循环配置
-    @try { [d appendFormat:@"当前循环: %@\n", XKEComboEncodeSkills(XKEComboCurrent(XKEComboChar()))]; }
-    @catch (NSException *e) { [d appendFormat:@"当前循环: 异常 %@\n", [e reason]]; }
-    // 日志末尾 3000 字
+    [d appendString:@"===== XKE 连招诊断 v130 (纯OC/无Lua) =====\n"];
+    [d appendFormat:@"base=0x%lx iOS=%@\n", (unsigned long)XKEBase(), [UIDevice currentDevice].systemVersion];
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    [d appendFormat:@"手填角色ID: %@\n", [ud stringForKey:@"xke_ac_char_manual"] ?: @"(空)"];
+    [d appendFormat:@"探测进度标记: %@\n", [ud stringForKey:@"xke_probe_step"] ?: @"(无)"];
+    [d appendFormat:@"探测结果缓存: %@\n", [ud stringForKey:@"xke_probe_result"] ?: @"(无)"];
+    NSString *manual = [ud stringForKey:@"xke_ac_char_manual"];
+    if (manual.length) {
+        [d appendFormat:@"当前循环: %@\n",
+            [ud stringForKey:[NSString stringWithFormat:@"xke_ac_v128_cur_%@", manual]] ?: @"(空)"];
+    }
+    [d appendFormat:@"循环库套数: %lu\n", (unsigned long)[XKEComboLibrary() count]];
     @try {
         NSString *lp = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/xke_switcher.log"];
         NSString *log = [NSString stringWithContentsOfFile:lp encoding:NSUTF8StringEncoding error:nil];
         if (log.length) {
             NSUInteger from = log.length > 3000 ? log.length - 3000 : 0;
             [d appendFormat:@"\n===== 日志末尾 =====\n%@\n", [log substringFromIndex:from]];
-        } else {
-            [d appendString:@"\n(日志为空)\n"];
-        }
+        } else { [d appendString:@"\n(日志为空)\n"]; }
     } @catch (NSException *e) { [d appendFormat:@"\n日志读取异常: %@\n", [e reason]]; }
     [UIPasteboard generalPasteboard].string = d;
-    XKELog(@"诊断信息已复制到剪贴板（%lu字）", (unsigned long)d.length);
-    // 屏幕提示（临时 label 2 秒后消失）
+    XKELog(@"诊断已复制(%lu字)", (unsigned long)d.length);
     @try {
-        UILabel *toast = [[UILabel alloc] initWithFrame:CGRectMake(0, [xkeWindow bounds].size.height*0.5, [xkeWindow bounds].size.width, 40)];
-        toast.text = @"诊断已复制，长按输入框粘贴发给开发者";
-        toast.textColor = [UIColor whiteColor]; toast.backgroundColor = [UIColor colorWithWhite:0 alpha:0.8];
-        toast.textAlignment = NSTextAlignmentCenter; toast.font = [UIFont boldSystemFontOfSize:14];
+        UILabel *toast = [[UILabel alloc] initWithFrame:CGRectMake(0, [xkeWindow bounds].size.height*0.5,
+                            [xkeWindow bounds].size.width, 40)];
+        toast.text = @"诊断已复制，粘贴发给开发者";
+        toast.textColor = [UIColor whiteColor];
+        toast.backgroundColor = [UIColor colorWithWhite:0 alpha:0.8];
+        toast.textAlignment = NSTextAlignmentCenter;
+        toast.font = [UIFont boldSystemFontOfSize:14];
         [xkeWindow addSubview:toast];
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2*NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            [toast removeFromSuperview];
-        });
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2*NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{ [toast removeFromSuperview]; });
     } @catch (NSException *e) {}
 }
 
@@ -1856,7 +1880,7 @@ static UIButton *XKECBtn(NSString *title, CGFloat x, CGFloat y, CGFloat w, CGFlo
     xkeComboNoteTf.backgroundColor = [UIColor whiteColor];
     xkeComboNoteTf.font = [UIFont systemFontOfSize:12];
     xkeComboNoteTf.placeholder = @"备注名（如：天策爆发循环）";
-    xkeComboNoteTf.text = [[NSUserDefaults standardUserDefaults] stringForKey:@"xke_ac_v129_lastnote"] ?: @"";
+    xkeComboNoteTf.text = [[NSUserDefaults standardUserDefaults] stringForKey:@"xke_ac_v130_lastnote"] ?: @"";
     xkeComboNoteTf.delegate = self;
     [xkeComboPanel addSubview:xkeComboNoteTf];
 
@@ -1975,7 +1999,7 @@ static UIButton *XKECBtn(NSString *title, CGFloat x, CGFloat y, CGFloat w, CGFlo
                      @"data":XKEComboEncodeSkills(xkeComboEditing),
                      @"ts":[NSDate date].description}];
     XKEComboLibSave(lib);
-    [[NSUserDefaults standardUserDefaults] setObject:note forKey:@"xke_ac_v129_lastnote"];
+    [[NSUserDefaults standardUserDefaults] setObject:note forKey:@"xke_ac_v130_lastnote"];
     [[NSUserDefaults standardUserDefaults] synchronize];
     XKELog(@"连招 已存入循环库：%@（%lu招，库内%lu套）", note,
            (unsigned long)xkeComboEditing.count, (unsigned long)lib.count);
@@ -2021,7 +2045,7 @@ static UIButton *XKECBtn(NSString *title, CGFloat x, CGFloat y, CGFloat w, CGFlo
     NSDictionary *d=lib[i];
     xkeComboEditing=[XKEComboParseSkills(d[@"data"]) mutableCopy];
     XKEComboSaveCurrent(XKEComboChar(), xkeComboEditing);
-    if (d[@"note"]) [[NSUserDefaults standardUserDefaults] setObject:d[@"note"] forKey:@"xke_ac_v129_lastnote"];
+    if (d[@"note"]) [[NSUserDefaults standardUserDefaults] setObject:d[@"note"] forKey:@"xke_ac_v130_lastnote"];
     [[NSUserDefaults standardUserDefaults] synchronize];
     XKELog(@"连招 从循环库载入：%@", d[@"note"]);
     [self closeLibrary:nil];
@@ -2168,7 +2192,7 @@ static void XKEBuildUI(void) {
                                       initWithTarget:xkeHideBtn action:@selector(onPan:)]];
     [xkePass addSubview:xkeHideBtn];
 
-    // ★ v129：连招按钮（左对齐独立一行，避开右侧侠客按钮，不与主行重叠）
+    // ★ v130：连招按钮（左对齐独立一行，避开右侧侠客按钮，不与主行重叠）
     if (!xkeComboHelper) xkeComboHelper = [[XKEComboHelper alloc] init];
     CGFloat cy = lc.y + lh + 14;
     // 用最长文字算统一宽度，避免「连招设置」文字溢出重叠
@@ -2209,7 +2233,7 @@ static void XKEBuildUI(void) {
     [xkeComboSetBtn addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:xkeComboSetBtn action:@selector(onPan:)]];
     [xkePass addSubview:xkeComboSetBtn];
 
-    // ★ v129：一键诊断按钮（复制角色/技能探测/日志末尾到剪贴板，方便排查闪退）
+    // ★ v130：一键诊断按钮（复制角色/技能探测/日志末尾到剪贴板，方便排查闪退）
     xkeDiagBtn = [XKEDragBtn buttonWithType:UIButtonTypeCustom];
     [xkeDiagBtn setFrame:CGRectMake(0,0,cw,lh)];
     CGPoint dc = CGPointMake(12 + 2*(cw+gap) + cw/2, cy);
@@ -2234,7 +2258,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v129 UI 创建, base=0x%lx 按钮数=%d 连招已就绪", (unsigned long)XKEBase(), n);
+    XKELog(@"v130 UI 创建, base=0x%lx 按钮数=%d 连招已就绪", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -2298,7 +2322,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v129 注入（含战斗地图自动连招）===");
+    XKELog(@"=== XKE v130 注入（含战斗地图自动连招）===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
