@@ -1618,8 +1618,6 @@ static const char *kXKECHelperLua =
 "    if type(s)=='table' and s.nCurrentSkillID==id then\n"
 "      if s._bShowSkill==false then return 'hidden:'..i end\n"
 "      local pre=__xke_cd(s)\n"
-"      -- v188：冷却还久就先不按（等待CD期间反复按同一技能会被游戏判成长按 -> 弹出技能详情）\n"
-"      if s.bInCD and pre > 0.25 then return 'waitcd:'..i..':'..string.format('%.3f',pre) end\n"
 "      local ok,e=pcall(function() s:OnPress(true) end)\n"
 "      if not ok then return 'err:'..tostring(e) end\n"
 "      _G.__xke_cur=s; _G.__xke_curi=i\n"
@@ -1692,7 +1690,10 @@ static void XKECTick(void) {
                 if (post - gXKECPre >= 1.0) trig = YES;
             }
             if (trig) {
-                XKELog(@"连招 触发 %d (%@, pre=%.2f, dt=%.0fms)", gXKECCurId, c, gXKECPre, (now - gXKECDownt)*1000);
+                // v189：触发恰好发生在 up 阶段(该抬手那帧)时，必须先补一次 OnPress(false)，
+                // 否则该技能保持按下状态(nPressStartTime 不归零) -> 几秒后游戏弹出技能详情。
+                if (gXKECPhase == 2) XKELuaStr(@"return __xke_up()");
+                XKELog(@"连招 触发 %d (%@, pre=%.2f, dt=%.0fms, ph=%d)", gXKECCurId, c, gXKECPre, (now - gXKECDownt)*1000, gXKECPhase);
                 XKECNextSkill();
                 return;
             }
@@ -1713,8 +1714,6 @@ static void XKECTick(void) {
             } else if (r && ([r hasPrefix:@"none"] || [r hasPrefix:@"hidden"])) {
                 if (id == 8213) { XKELog(@"连招 跳过 8213(未触发)"); XKECNextSkill(); }
                 else gXKECNextAt = now + 0.030;
-            } else if (r && [r hasPrefix:@"waitcd:"]) {
-                gXKECNextAt = now + 0.050;   // 冷却中：等一会再试，不按
             } else {
                 gXKECNextAt = now + 0.030;
             }
@@ -2058,7 +2057,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v188 UI 创建, base=0x%lx 侠客数=%d 抽屉版就绪", (unsigned long)XKEBase(), n);
+    XKELog(@"v189 UI 创建, base=0x%lx 侠客数=%d 抽屉版就绪", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -2122,7 +2121,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v188 注入（抽屉点击即用+冷却不按）===");
+    XKELog(@"=== XKE v189 注入（修技能详情弹窗+恢复节奏）===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
