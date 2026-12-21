@@ -1798,6 +1798,167 @@ static UIButton *XKECBtn(NSString *title, CGFloat x, CGFloat y, CGFloat w, CGFlo
     return b;
 }
 
+#pragma mark - ===== v185 自定义连招引擎（UIBattleSkill:OnPress + 读条等待）=====
+// Android 已实测通过：一直点当前技能直到确认触发(CD跳变/槽位变化) -> 换下一个；
+// 9538 触发后等 226 UISkillActionView 读条值 <= 0.12 再接 13519；8213 未出现在技能池则跳过。
+static const char *kXKECHelperLua =
+"function __xke_view() return UINavigateHelper.FindViewScriptByViewID(234) end\n"
+"function __xke_cd(s) return (s.bInCD and tonumber(s._CountDownCache)) or 0 end\n"
+"function __xke_down(id)\n"
+"  local v=__xke_view(); if not v then return 'noview' end\n"
+"  for i=1,#v.tSkillScriptList do local s=v.tSkillScriptList[i]\n"
+"    if type(s)=='table' and s.nCurrentSkillID==id then\n"
+"      if s._bShowSkill==false then return 'hidden:'..i end\n"
+"      local pre=__xke_cd(s)\n"
+"      local ok,e=pcall(function() s:OnPress(true) end)\n"
+"      if not ok then return 'err:'..tostring(e) end\n"
+"      _G.__xke_cur=s; _G.__xke_curi=i\n"
+"      return 'ok:'..i..':'..string.format('%.3f',pre)\n"
+"    end\n"
+"  end\n"
+"  return 'none'\n"
+"end\n"
+"function __xke_up()\n"
+"  local s=_G.__xke_cur; _G.__xke_cur=nil\n"
+"  if not s then return 'none' end\n"
+"  local ok,e=pcall(function() s:OnPress(false) end)\n"
+"  return ok and 'ok' or ('err:'..tostring(e))\n"
+"end\n"
+"function __xke_check(id)\n"
+"  local v=__xke_view(); if not v then return 'noview' end\n"
+"  local i=_G.__xke_curi; if not i then return 'noi' end\n"
+"  local s=v.tSkillScriptList[i]\n"
+"  if type(s)~='table' then return 'gone' end\n"
+"  if s.nCurrentSkillID~=id then return 'changed:'..tostring(s.nCurrentSkillID) end\n"
+"  return 'cd:'..string.format('%.3f',__xke_cd(s))\n"
+"end\n"
+"function __xke_bar()\n"
+"  local ok,v=pcall(function() return UINavigateHelper.FindViewByID(226) end)\n"
+"  if not ok or not v or not v.view then return -1 end\n"
+"  local tr=v.view.transform\n"
+"  local ok2,arr=pcall(function() return tr:GetComponentsInChildren('UISlider',true) end)\n"
+"  if not ok2 or not arr or arr.Length==0 then return -2 end\n"
+"  local ok3,val=pcall(function() return arr[1].value end)\n"
+"  if ok3 and val~=nil then return val end\n"
+"  return -3\n"
+"end\n"
+"return 'defs-ok'";
+
+static NSArray *gXKECSeq = nil;
+static NSArray *gXKECGaps = nil;
+static int gXKECIdx = 0, gXKECPhase = 0, gXKECCurId = 0;
+static double gXKECPre = 0, gXKECDownt = 0, gXKECTrigt = 0, gXKECNextAt = 0, gXKECBarStart = 0;
+static BOOL gXKECHasPending = NO, gXKECBarHigh = NO;
+static double gXKECBarThresh = 0.12;
+static NSTimer *gXKECTimer = nil;
+
+static void XKECNextSkill(void) {
+    int doneIdx = gXKECIdx;
+    gXKECIdx = (gXKECIdx + 1) % (int)gXKECSeq.count;
+    gXKECHasPending = NO;
+    gXKECPhase = 1;
+    NSTimeInterval now = CFAbsoluteTimeGetCurrent();
+    double gap = 0;
+    if (doneIdx >= 0 && doneIdx < (int)gXKECGaps.count) gap = [gXKECGaps[doneIdx] doubleValue] / 1000.0;
+    gXKECNextAt = now + gap;
+    int nextId = [gXKECSeq[gXKECIdx] intValue];
+    // 9538 -> 13519：等读条快满再接
+    if (gXKECCurId == 9538 && nextId == 13519 && gXKECBarThresh > 0) {
+        gXKECPhase = 4; gXKECBarStart = now; gXKECBarHigh = NO;
+    }
+}
+
+static void XKECTick(void) {
+    if (!gXKEComboRunning || !gXKECSeq.count) return;
+    NSTimeInterval now = CFAbsoluteTimeGetCurrent();
+    // 1) 有挂起的按下：持续检测是否触发（可迟到）
+    if (gXKECHasPending) {
+        NSString *c = XKELuaStr([NSString stringWithFormat:@"return __xke_check(%d)", gXKECCurId]);
+        if (c.length) {
+            BOOL trig = NO;
+            if ([c hasPrefix:@"changed:"] || [c isEqualToString:@"gone"]) trig = YES;
+            else if ([c hasPrefix:@"cd:"]) {
+                double post = [[c substringFromIndex:3] doubleValue];
+                if (post - gXKECPre >= 1.0) trig = YES;
+            }
+            if (trig) {
+                XKELog(@"连招 触发 %d (%@, pre=%.2f, dt=%.0fms)", gXKECCurId, c, gXKECPre, (now - gXKECDownt)*1000);
+                XKECNextSkill();
+                return;
+            }
+        }
+    }
+    // 2) 状态机
+    switch (gXKECPhase) {
+        case 1: { // 按下
+            if (now < gXKECNextAt) break;
+            int id = [gXKECSeq[gXKECIdx] intValue];
+            NSString *r = XKELuaStr([NSString stringWithFormat:@"return __xke_down(%d)", id]);
+            if (r && [r hasPrefix:@"ok:"]) {
+                NSArray *p = [r componentsSeparatedByString:@":"];
+                gXKECPre = p.count >= 3 ? [p[2] doubleValue] : 0;
+                gXKECCurId = id; gXKECDownt = now; gXKECHasPending = YES;
+                gXKECPhase = 2; gXKECNextAt = now + 0.010;
+                XKELog(@"连招 按下 %d %@", id, r);
+            } else if (r && ([r hasPrefix:@"none"] || [r hasPrefix:@"hidden"])) {
+                if (id == 8213) { XKELog(@"连招 跳过 8213(未触发)"); XKECNextSkill(); }
+                else gXKECNextAt = now + 0.030;
+            } else {
+                gXKECNextAt = now + 0.030;
+            }
+            break;
+        }
+        case 2: { // 抬起
+            if (now < gXKECNextAt) break;
+            XKELuaStr(@"return __xke_up()");
+            gXKECPhase = 3; gXKECTrigt = now;
+            break;
+        }
+        case 3: { // 没触发 -> 重新点
+            if (now - gXKECTrigt > 0.150) { gXKECPhase = 1; gXKECNextAt = now; }
+            break;
+        }
+        case 4: { // 等读条快满
+            NSString *b = XKELuaStr(@"return tostring(__xke_bar())");
+            double v = b.length ? [b doubleValue] : -1;
+            if (v > gXKECBarThresh) gXKECBarHigh = YES;
+            if (gXKECBarHigh && v >= 0 && v <= gXKECBarThresh) {
+                XKELog(@"连招 读条完成 %.3f -> 接 13519", v);
+                gXKECPhase = 1; gXKECNextAt = now;
+            } else if (now - gXKECBarStart > 3.5) {
+                XKELog(@"连招 读条超时 %.3f", v);
+                gXKECPhase = 1; gXKECNextAt = now;
+            }
+            break;
+        }
+        default: break;
+    }
+}
+
+static void XKECStart(void) {
+    if (!gXKECSeq) gXKECSeq = @[@8208, @8167, @9538, @13519, @8210, @8213, @8167, @9538];
+    if (!gXKECGaps) gXKECGaps = @[@0, @0, @0, @0, @0, @0, @0, @0];
+    NSString *r = nil;
+    @try { r = XKELuaStr([NSString stringWithUTF8String:kXKECHelperLua]); } @catch (NSException *e) { r = [e reason]; }
+    XKELog(@"连招 初始化 -> %@", r ?: @"nil");
+    gXKEComboRunning = YES;
+    gXKEComboGen++;
+    gXKECIdx = 0; gXKECPhase = 1; gXKECHasPending = NO; gXKECCurId = 0; gXKECPre = 0;
+    gXKECNextAt = CFAbsoluteTimeGetCurrent();
+    if (gXKECTimer) { [gXKECTimer invalidate]; gXKECTimer = nil; }
+    gXKECTimer = [NSTimer scheduledTimerWithTimeInterval:0.03 repeats:YES block:^(NSTimer *t) {
+        @try { XKECTick(); } @catch (NSException *e) { XKELog(@"连招 tick 异常: %@", [e reason]); }
+    }];
+    XKELog(@"★ 自定义连招开始（8208-8167-9538-13519-8210-8213-8167-9538, 读条<=0.12）");
+}
+
+static void XKECStop(void) {
+    gXKEComboRunning = NO;
+    gXKEComboGen++;
+    if (gXKECTimer) { [gXKECTimer invalidate]; gXKECTimer = nil; }
+    XKELog(@"■ 自定义连招停止");
+}
+
 @implementation XKEComboHelper
 - (void)toggleCombo:(id)s {
     @try {
@@ -1807,50 +1968,29 @@ static UIButton *XKECBtn(NSString *title, CGFloat x, CGFloat y, CGFloat w, CGFlo
     }
 }
 - (void)toggleComboSafe {
-    // v159：直接开关游戏官方自动战斗——游戏自己按当前装备技能栏循环释放+处理CD
+    // v185：自定义连招引擎（UIBattleSkill:OnPress + CD跳变判定 + 9538读条等待）
     if (gXKEComboRunning) {
-        // 关闭自动战斗
-        NSString *r = nil;
-        @try {
-            r = XKELuaStr(@"local out={} "
-              "local a=pcall(function() StageData.AutoFight(false) end) out[#out+1]='STG:'..tostring(a) "
-              "local c=pcall(function() Lua2CSData.SetAutoFight(false) end) out[#out+1]='L2C:'..tostring(c) "
-              "local d=pcall(function() AutoMove.SetAutoMoveAndFight(AutoMove,false) end) out[#out+1]='MOVE:'..tostring(d) "
-              "local e,f=pcall(function() return StageData.AutoFight() end) out[#out+1]='state:'..tostring(f) "
-              "return table.concat(out,',')");
-        } @catch (NSException *e) { r = [e reason]; }
-        gXKEComboRunning = NO;
-        XKELog(@"关闭游戏自动战斗 -> %@", r ?: @"nil");
-        [xkeComboBtn setTitle:@"▶自动" forState:UIControlStateNormal];
+        XKECStop();
+        [xkeComboBtn setTitle:@"▶连招" forState:UIControlStateNormal];
         [xkeComboBtn setTitleColor:[UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1]
                            forState:UIControlStateNormal];
-        [self comboToast:[NSString stringWithFormat:@"自动战斗已关 %@", r ?: @""]];
+        [self comboToast:@"自定义连招已关"];
     } else {
-        NSString *r = nil;
-        @try {
-            r = XKELuaStr(@"local out={} "
-              "local a=pcall(function() StageData.AutoFight(true) end) out[#out+1]='STG:'..tostring(a) "
-              "local c=pcall(function() Lua2CSData.SetAutoFight(true) end) out[#out+1]='L2C:'..tostring(c) "
-              "local d=pcall(function() AutoMove.SetAutoMoveAndFight(AutoMove,true) end) out[#out+1]='MOVE:'..tostring(d) "
-              "local e,f=pcall(function() return StageData.AutoFight() end) out[#out+1]='state:'..tostring(f) "
-              "return table.concat(out,',')");
-        } @catch (NSException *e) { r = [e reason]; }
-        gXKEComboRunning = YES;
-        gXKEComboGen++;
-        XKELog(@"开启游戏自动战斗 -> %@", r ?: @"nil");
+        XKECStart();
         [xkeComboBtn setTitle:@"■停止" forState:UIControlStateNormal];
         [xkeComboBtn setTitleColor:[UIColor colorWithRed:1.0 green:0.45 blue:0.35 alpha:1]
                            forState:UIControlStateNormal];
-        [self comboToast:[NSString stringWithFormat:@"自动战斗已开 %@", r ?: @""]];
+        [self comboToast:@"自定义连招已开"];
     }
 }
+
 - (BOOL)textFieldShouldReturn:(UITextField *)tf { [tf resignFirstResponder]; return YES; }
 
 #pragma mark 一键诊断（复制给开发者）
 - (void)oneKeyDiag:(id)s {
     // v159：纯 Objective-C，绝不调用 Lua，保证不闪退
     NSMutableString *d = [NSMutableString string];
-    [d appendString:@"===== XKE 连招诊断 v184（只读全面诊断）=====\n"];
+    [d appendString:@"===== XKE 连招诊断 v185（自定义连招版）=====\n"];
     [d appendFormat:@"base=0x%lx iOS=%@\n", (unsigned long)XKEBase(), [UIDevice currentDevice].systemVersion];
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
     [d appendFormat:@"手填角色ID: %@\n", [ud stringForKey:@"xke_ac_char_manual"] ?: @"(空)"];
@@ -2562,7 +2702,7 @@ static void XKEBuildUI(void) {
     if (cps) { NSArray *a=[cps componentsSeparatedByString:@","]; if (a.count==2) cc=CGPointMake([a[0] floatValue],[a[1] floatValue]); }
     [xkeComboBtn setCenter:cc];
     [(XKEDragBtn *)xkeComboBtn setPosKey:@"xke_combo_pos"];
-    [xkeComboBtn setTitle:@"▶自动" forState:UIControlStateNormal];
+    [xkeComboBtn setTitle:@"▶连招" forState:UIControlStateNormal];
     [xkeComboBtn setTitleColor:[UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1] forState:UIControlStateNormal];
     [xkeComboBtn setBackgroundColor:[UIColor colorWithWhite:0.15 alpha:0.8]];
     [[xkeComboBtn layer] setCornerRadius:5];
@@ -2601,7 +2741,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v184 UI 创建, base=0x%lx 按钮数=%d 干净版就绪", (unsigned long)XKEBase(), n);
+    XKELog(@"v185 UI 创建, base=0x%lx 按钮数=%d 自定义连招版就绪", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -2665,7 +2805,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v184 注入（引擎调用记录）===");
+    XKELog(@"=== XKE v185 注入（自定义连招+读条）===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
