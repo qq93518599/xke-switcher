@@ -1850,7 +1850,7 @@ static UIButton *XKECBtn(NSString *title, CGFloat x, CGFloat y, CGFloat w, CGFlo
 - (void)oneKeyDiag:(id)s {
     // v159：纯 Objective-C，绝不调用 Lua，保证不闪退
     NSMutableString *d = [NSMutableString string];
-    [d appendString:@"===== XKE 连招诊断 v163（只读全面诊断）=====\n"];
+    [d appendString:@"===== XKE 连招诊断 v164（只读全面诊断）=====\n"];
     [d appendFormat:@"base=0x%lx iOS=%@\n", (unsigned long)XKEBase(), [UIDevice currentDevice].systemVersion];
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
     [d appendFormat:@"手填角色ID: %@\n", [ud stringForKey:@"xke_ac_char_manual"] ?: @"(空)"];
@@ -1899,44 +1899,32 @@ static UIButton *XKECBtn(NSString *title, CGFloat x, CGFloat y, CGFloat w, CGFlo
             [d appendFormat:@"normalCastSkill=%p\n", normal];
         }
     } @catch (NSException *e) { [d appendFormat:@"AutoFight读取异常: %@\n",[e reason]]; }
-    // v163：修正诊断——dump Practise命名空间 + 所有Current路径
+    // v164：dump Practise.ComboInfo/OperationInfo 的Lua方法（找技能ID接口）
     @try {
         NSString *lua = @"local out={} "
           "local function add(s) out[#out+1]=s end "
-          // 1) dump Practise 表所有键
-          "if type(Practise)=='table' then local ks={} for k,v in pairs(Practise) do ks[#ks+1]=tostring(k)..'('..type(v)..')' end "
-          "add('PractiseKeys:'..table.concat(ks,',')) end "
-          // 2) 所有可能的 Current 路径
-          "local paths={'Practise.PractiseCombo.Current','Practise.Current','PractiseCombo.Current',"
-          "'Practise.PractiseCombo.get_Current','JX3MAuto.PractiseCombo.Current'} "
-          "local cur=nil "
-          "for _,p in ipairs(paths) do local ok,v=pcall(function() local f=_G "
-          "for seg in p:gmatch('[^.]+') do f=f[seg] end return f end) "
-          "if ok and v then add('FOUND:'..p..'='..tostring(v)) cur=cur or v end end "
-          // 3) 若拿到cur，dump它的方法+调GetComboCount/GetComboInfoByIndex
-          "if cur then "
-          "local ms={} if type(cur)=='table' then for k,v in pairs(cur) do ms[#ms+1]=tostring(k) end "
-          "add('curMethods:'..table.concat(ms,',')) end "
-          "local okn,n=pcall(function() return cur.GetComboCount and cur:GetComboCount() end) "
-          "add('ComboCount='..tostring(okn)..','..tostring(n)) "
-          "if okn and type(n)=='number' then for i=0,math.min(n-1,20) do "
-          "local okci,ci=pcall(function() return cur.GetComboInfoByIndex and cur:GetComboInfoByIndex(i) end) "
-          "if okci and ci then local z='C'..i "
-          "for _,f in ipairs({'nComboID','nType','szDisplayName','nCategory','skillId','nSkillID'}) do "
-          "local okv,v=pcall(function() return ci[f] end) if okv then z=z..','..f..'='..tostring(v) end end "
-          "add(z) end end end "
+          "local function dumpTable(name,t) "
+          "if type(t)~='table' then add(name..'='..type(t)) return end "
+          "local fns,vars={},{} "
+          "for k,v in pairs(t) do if type(v)=='function' then fns[#fns+1]=tostring(k) else vars[#vars+1]=tostring(k)..'='..tostring(v) end end "
+          "add(name..' fns:'..table.concat(fns,',')) "
+          "add(name..' vars:'..table.concat(vars,',')) "
           "end "
-          // 4) Combo 类(全局) —— dump.cs 686xxx Combo._UIComboShowTime
-          "if type(Combo)=='table' then local ks={} for k,v in pairs(Combo) do if type(v)=='function' then ks[#ks+1]=tostring(k) end end "
-          "add('ComboFns:'..table.concat(ks,',')) end "
-          "if type(Practise)=='table' and type(Practise.PractiseCombo)=='table' then "
-          "local ks={} for k,v in pairs(Practise.PractiseCombo) do if type(v)=='function' then ks[#ks+1]=tostring(k) end end "
-          "add('PCFns:'..table.concat(ks,',')) end "
+          "dumpTable('OperationInfo',Practise and Practise.OperationInfo) "
+          "dumpTable('ConditionInfo',Practise and Practise.ConditionInfo) "
+          "dumpTable('ComboInfo',Practise and Practise.ComboInfo) "
+          // 尝试 new 一个 OperationInfo 看字段
+          "local okO,oi=pcall(function() return Practise.OperationInfo() end) "
+          "add('newOp='..tostring(okO)..','..tostring(oi)) "
+          "if okO and oi then local fs={} for k,v in pairs(oi) do fs[#fs+1]=tostring(k)..'='..tostring(v) end add('newOpFields:'..table.concat(fs,',')) end "
+          // 尝试 new 一个 ComboInfo
+          "local okC,ci=pcall(function() return Practise.ComboInfo() end) "
+          "add('newCombo='..tostring(okC)..','..tostring(ci)) "
+          "if okC and ci then local fs={} for k,v in pairs(ci) do local tv=type(v) if tv=='function' then fs[#fs+1]=tostring(k)..'()' else fs[#fs+1]=tostring(k)..'='..tostring(v) end end add('newComboFields:'..table.concat(fs,',')) end "
           "return table.concat(out,'|') ";
         NSString *r = XKELuaStr(lua);
-        [d appendFormat:@"\\n===== v163练功房诊断 =====\\n%@\\n", r ?: @"nil"];
-    } @catch (NSException *e) { [d appendFormat:@"\\n练功房诊断异常: %@\\n", [e reason]]; }
-    @try {
+        [d appendFormat:@"\\n===== v164连招结构诊断 =====\\n%@\\n", r ?: @"nil"];
+    } @catch (NSException *e) { [d appendFormat:@"\\n连招结构诊断异常: %@\\n", [e reason]]; }    @try {
         NSString *lp = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/xke_switcher.log"];
         NSString *log = [NSString stringWithContentsOfFile:lp encoding:NSUTF8StringEncoding error:nil];
         if (log.length) {
@@ -2594,7 +2582,7 @@ static void XKEBuildUI(void) {
     [xkeComboBtn addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:xkeComboBtn action:@selector(onPan:)]];
     [xkePass addSubview:xkeComboBtn];
 
-    // v163：移除「连招设置」按钮（实验功能已废弃，面板UI遮挡根源）
+    // v164：移除「连招设置」按钮（实验功能已废弃，面板UI遮挡根源）
 
 
     // ★ v159：一键诊断按钮（复制角色/技能探测/日志末尾到剪贴板，方便排查闪退）
@@ -2622,7 +2610,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v163 UI 创建, base=0x%lx 按钮数=%d 干净版就绪", (unsigned long)XKEBase(), n);
+    XKELog(@"v164 UI 创建, base=0x%lx 按钮数=%d 干净版就绪", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -2686,7 +2674,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v163 注入（干净版：自动战斗）===");
+    XKELog(@"=== XKE v164 注入（连招结构诊断）===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
