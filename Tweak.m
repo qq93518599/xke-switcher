@@ -305,16 +305,9 @@ static void *XKERunLua(NSString *code) {
     return f(str, NULL);   // 静态方法隐藏 MethodInfo*
 }
 
-#pragma mark - ===== v159 自动连招（可视化选技能 / 严格CD等待 / 极速）=====
-// 连招状态（放在此处，供下面所有连招函数使用）
-static int   gXKEComboGen     = 0;   // 代际号：开始/停止都 ++，旧 tick 自动退出
-static int   gXKEComboIndex   = 0;
+#pragma mark - ===== 连招状态（v187：旧 v159 引擎已清理，只留新引擎共用状态）=====
+static int   gXKEComboGen     = 0;   // 代际号：开始/停止都 ++
 static BOOL  gXKEComboRunning = NO;
-static NSString *gXKEComboChar = nil;
-static int   gXKEComboLastWait = -1; // CD 等待日志节流
-static NSMutableString *gXKEProbeLog = nil;  // v159：累积每一步探测结果
-static NSArray *gXKESkillCache = nil;         // v159：缓存技能/槽位列表，避免pickSkill重复探测
-static NSString *gXKESkillTag = nil;
 
 // 读回 XKERunLua 返回的字符串（IL2CPP System.String @0x14 UTF16）
 static NSString *XKELuaStr(NSString *code) {
@@ -329,226 +322,6 @@ static NSString *XKELuaStr(NSString *code) {
                                           length:(NSUInteger)len]; }
     @catch (NSException *e) { return nil; }
 }
-// 当前出战角色：手填 ID 优先；再试 UserData.GetLocalCaptainCardPlayer()；再试 CardPlayerManager 字典
-static NSString *XKEComboChar(void) {
-    NSString *manual = [[NSUserDefaults standardUserDefaults] stringForKey:@"xke_ac_char_manual"];
-    if (manual.length) return manual;
-    NSString *lua =
-      @"local function valid(x) return x~=nil and tostring(x)~='' and tostring(x)~='nil' end "
-       "local ok,cp=pcall(function() return UserData.GetLocalCaptainCardPlayer() end) "
-       "if ok and cp then "
-       "local a,id=pcall(function() return cp.ID end) if a and valid(id) then return tostring(id) end "
-       "local b,pid=pcall(function() return cp.PlayerID end) if b and valid(pid) then return tostring(pid) end "
-       "end "
-       "local ok2,mgr=pcall(function() return CardPlayerManager.get_Instance() end) "
-       "if ok2 and mgr then "
-       "local t={} local ok3=pcall(function() mgr:TraverseCardPlayer(function(cp) t[#t+1]=cp end) end) "
-       "if ok3 and #t>0 then local a2,id2=pcall(function() return t[1].ID end) "
-       "if a2 and valid(id2) then return tostring(id2) end end end "
-       "return 'unknown'";
-    NSString *r = nil;
-    @try { r = XKELuaStr(lua); } @catch (NSException *e) { XKELog(@"连招读角色异常: %@", [e reason]); }
-    if (!r.length) r = @"unknown";
-    if ([r isEqualToString:@"unknown"])
-        XKELog(@"连招警告：未能识别角色，请到『连招设置』手填角色 ID");
-    return r;
-}
-
-// ---- 技能项编解码：每项 "id|中文名"，整串用逗号分隔 ----
-static NSArray *XKEComboParseSkills(NSString *s) {
-    if (!s.length) return @[];
-    NSMutableArray *out = [NSMutableArray array];
-    for (NSString *seg in [s componentsSeparatedByString:@","]) {
-        NSArray *kv = [seg componentsSeparatedByString:@"|"];
-        if (!kv.count) continue;
-        int sid = [kv[0] intValue];
-        if (sid <= 0) continue;
-        NSString *nm = kv.count >= 2 ? kv[1] : [NSString stringWithFormat:@"技能%d", sid];
-        [out addObject:@{@"id":@(sid), @"name":nm}];
-    }
-    return out;
-}
-static NSString *XKEComboEncodeSkills(NSArray *skills) {
-    NSMutableArray *segs = [NSMutableArray array];
-    for (NSDictionary *d in skills)
-        [segs addObject:[NSString stringWithFormat:@"%@|%@", d[@"id"], d[@"name"]]];
-    return [segs componentsJoinedByString:@","];
-}
-// 当前循环（按角色分组）
-static NSString *XKEComboCurKey(NSString *ch) { return [NSString stringWithFormat:@"xke_ac_v159_cur_%@", ch]; }
-static NSArray *XKEComboCurrent(NSString *ch) {
-    return XKEComboParseSkills([[NSUserDefaults standardUserDefaults] stringForKey:XKEComboCurKey(ch)]);
-}
-static void XKEComboSaveCurrent(NSString *ch, NSArray *skills) {
-    [[NSUserDefaults standardUserDefaults] setObject:XKEComboEncodeSkills(skills) forKey:XKEComboCurKey(ch)];
-    [[NSUserDefaults standardUserDefaults] synchronize];
-}
-// 循环库：NSArray of {note,char,data,ts}
-static NSMutableArray *XKEComboLibrary(void) {
-    NSArray *a = [[NSUserDefaults standardUserDefaults] arrayForKey:@"xke_ac_v159_lib"];
-    return a ? [a mutableCopy] : [NSMutableArray array];
-}
-static void XKEComboLibSave(NSArray *lib) {
-    [[NSUserDefaults standardUserDefaults] setObject:lib forKey:@"xke_ac_v159_lib"];
-    [[NSUserDefaults standardUserDefaults] synchronize];
-}
-
-// ---- 读当前侠客技能栏技能（多通道探测，结果写日志，真机据此调准）----
-// 返回 @"状态标记#id|名,id|名,..."，状态标记：BAR=技能栏 / FORCE=门派表 / NONE=失败
-// v159：分步探测，每步前写标记；崩了下次诊断能看到卡在哪一步
-static void XKEProbeLog2(NSString *line) {
-    if (!gXKEProbeLog) gXKEProbeLog = [NSMutableString string];
-    [gXKEProbeLog appendFormat:@"%@\n", line];
-    // 同步落盘，诊断可直接读
-    NSString *pp = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/xke_probe_steps.txt"];
-    [gXKEProbeLog writeToFile:pp atomically:YES encoding:NSUTF8StringEncoding error:nil];
-}
-static void XKEProbeMark(NSString *step, NSString *result) {
-    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
-    [ud setObject:step forKey:@"xke_probe_step"];
-    if (result) [ud setObject:result forKey:@"xke_probe_result"];
-    [ud synchronize];
-    XKEProbeLog2([NSString stringWithFormat:@"[%@] %@", step, result ?: @""]);
-}
-static NSString *XKEProbeStep(NSString *step, NSString *code) {
-    XKEProbeMark([@"进入 " stringByAppendingString:step], nil);
-    NSString *r = XKELuaStr(code);   // 可能崩溃（Mach 信号，OC 抓不住）
-    XKEProbeMark([@"完成 " stringByAppendingString:step],
-                 [NSString stringWithFormat:@"%@ => %@", step, r ?: @"nil"]);
-    return r;
-}
-
-static NSString *XKEComboProbeSkillsRaw(void) {
-    // v159：IL2CPP 直读 JX3MAuto.AutoFight._skillButtons（当前装备技能栏）
-    gXKEProbeLog = [NSMutableString string];
-    XKEProbeLog2(@"===== AutoFight 技能栏探测 v159 =====");
-    typedef void *(*ACFnInst)(const void *);
-    ACFnInst gi = (ACFnInst)(XKEBase() + RVA_AF_GET_INSTANCE);
-    void *inst = NULL;
-    @try { inst = gi(NULL); } @catch (NSException *e) { XKEProbeLog2([NSString stringWithFormat:@"get_Instance异常: %@", [e reason]]); }
-    XKEProbeLog2([NSString stringWithFormat:@"AutoFight.Instance=%p", inst]);
-    if (!XKEValidPtr(inst)) return @"NONE#AutoFight实例为空(未进战斗?)";
-
-    void *arr = *(void **)((uint8_t *)inst + AF_SKILLBUTTONS);
-    XKEProbeLog2([NSString stringWithFormat:@"_skillButtons=%p", arr]);
-    if (!XKEValidPtr(arr)) return @"NONE#skillButtons为空(未FindSkillButton?)";
-
-    int cnt = *(int *)((uint8_t *)arr + 0x18);   // Il2CppArray length
-    if (cnt < 0 || cnt > 32) { XKEProbeLog2([NSString stringWithFormat:@"count异常=%d", cnt]); return @"NONE#count异常"; }
-    void **data = (void **)((uint8_t *)arr + ARRAY_DATA_OFFSET);
-    XKEProbeLog2([NSString stringWithFormat:@"按钮数=%d", cnt]);
-    void *normal = *(void **)((uint8_t *)inst + 0x40);
-    XKEProbeLog2([NSString stringWithFormat:@"normalCastSkill=%p (SkillButton*)", normal]);
-
-    NSMutableArray *out = [NSMutableArray array];
-    int nullCount = 0, validCount = 0;
-    for (int k=0; k<cnt; k++) {
-        void *sb = data[k];
-        if (!XKEValidPtr(sb)) { nullCount++; XKEProbeLog2([NSString stringWithFormat:@"按钮%d 空指针", k]); continue; }
-        validCount++;
-        int type = *(int *)((uint8_t *)sb + SB_SKILLTYPE);
-        int cast = *(int *)((uint8_t *)sb + SB_CASTCOUNT);
-        unsigned char click = *(uint8_t *)((uint8_t *)sb + SB_ONCLICK);
-        void *btnGo = *(void **)((uint8_t *)sb + 0x10);
-        NSString *tname = @[@"普攻",@"主动技能",@"触发技能",@"闪避/防御",@"羁绊技能",@"跳",@"清CD",@"清Buff"][type >= 0 && type <= 7 ? type : 0];
-        XKEProbeLog2([NSString stringWithFormat:@"按钮%d: 类型=%d(%@) castCount=%d onClick=%d skillBtn=%p", k, type, tname, cast, click, btnGo]);
-        [out addObject:[NSString stringWithFormat:@"%d|%@%d", k+1, tname, k+1]];
-    }
-    XKEProbeLog2([NSString stringWithFormat:@"有效按钮=%d 空=%d", validCount, nullCount]);
-    if (!out.count) {
-        XKEProbeLog2(@"提示: 按钮全空通常是没开过游戏自动战斗。请手动开一次左下角『自动』让FindSkillButton()填充按钮，再点载入。");
-        return @"NONE#按钮全空(请先开一次自动战斗)";
-    }
-    XKEProbeMark(@"DONE", [NSString stringWithFormat:@"%lu 个技能按钮", (unsigned long)out.count]);
-    return [NSString stringWithFormat:@"BUDDY#%@", [out componentsJoinedByString:@","]];
-}
-static NSArray *XKEComboReadSkills(NSString **sourceTag) {
-    // v159：用 IL2CPP 读到的 AutoFight 技能按钮列表
-    if (sourceTag) *sourceTag = @"AUTOFIGHT";
-    if (gXKESkillCache) return gXKESkillCache;
-    NSString *raw = XKEComboProbeSkillsRaw();
-    NSArray *parts = [raw componentsSeparatedByString:@"#"];
-    if (parts.count >= 2 && [parts[0] isEqualToString:@"BUDDY"]) {
-        gXKESkillCache = XKEComboParseSkills(parts[1]);
-    }
-    if (!gXKESkillCache) gXKESkillCache = @[];
-    return gXKESkillCache;
-}
-
-// ---- CD 判定：严格等待当前技能 CD 好了才放（按技能ID）----
-static BOOL XKEComboCanCast(int sid, int level) {
-    // v159：手填技能ID模式，用官方 CanCastSkill 判定 CD
-    NSString *lua = [NSString stringWithFormat:
-      @"local a,b=pcall(function() return Lua2CS.CanCastSkill(%d,%d) end) if a and b then return '1' end "
-       "local c,d=pcall(function() return SkillData.CanCastSkill(%d,%d) end) if c and d then return '1' end "
-       "return '0'", sid, level, sid, level];
-    NSString *r = nil;
-    @try { r = XKELuaStr(lua); } @catch (NSException *e) {}
-    return [r isEqualToString:@"1"];
-}
-// 释放技能：Lua2CS.CastSkill(id,level) 主通道，失败回退单参数/BeginEnd
-static BOOL XKEComboCast(int sid, int level) {
-    NSString *lua = [NSString stringWithFormat:
-      @"local ok=pcall(function() Lua2CS.CastSkill(%d,%d) end) if ok then return '1' end "
-       "local ok2=pcall(function() SkillData.CastSkill(%d,%d) end) if ok2 then return '1' end "
-       "local ok3=pcall(function() Lua2CS.CastSkillBegin(%d,%d,false,0,1.0) Lua2CS.CastSkillEnd() end) "
-       "return ok3 and '1' or '0'", sid, level, sid, level, sid, level];
-    NSString *r = nil;
-    @try { r = XKELuaStr(lua); } @catch (NSException *e) { XKELog(@"连招释放异常: %@", [e reason]); }
-    return [r isEqualToString:@"1"];
-}
-
-// ---- 循环引擎：0.05 秒轮询，轮到谁等谁 CD，一好立刻放，放下移 ----
-static void XKEComboStop(void);
-static void XKEComboTick(int gen, NSString *ch, NSArray *skills);
-static void XKEComboStart(void) {
-    gXKESkillCache = nil;   // v159：每次开始重新探测当前槽位
-    NSString *ch = XKEComboChar();
-    NSArray *skills = XKEComboCurrent(ch);
-    if (!skills.count) { XKELog(@"连招启动失败：当前角色 %@ 无循环，请先到『连招设置』配置", ch); return; }
-    gXKEComboGen++;
-    gXKEComboIndex = 0;
-    gXKEComboChar = ch;
-    gXKEComboRunning = YES;
-    gXKEComboLastWait = -1;
-    XKELog(@"★ 连招开始 gen=%d 角色=%@ 共%lu招（严格等CD/极速）",
-           gXKEComboGen, ch, (unsigned long)skills.count);
-    dispatch_async(dispatch_get_main_queue(), ^{ XKEComboTick(gXKEComboGen, ch, skills); });
-}
-static void XKEComboStop(void) {
-    gXKEComboGen++;
-    gXKEComboRunning = NO;
-    XKELog(@"■ 连招停止 gen=%d", gXKEComboGen);
-}
-static void XKEComboTick(int gen, NSString *ch, NSArray *skills) {
-    if (gen != gXKEComboGen || !gXKEComboRunning) return;
-    if (!skills.count) { XKEComboStop(); return; }
-    if (![XKEComboChar() isEqualToString:ch]) {
-        XKELog(@"角色变化，连招自动停止"); XKEComboStop(); return;
-    }
-    // v159：去掉战斗场景判定——练功房/副本会误判导致连招一直被停。改为只在角色变化时才停。
-    int idx = gXKEComboIndex % (int)skills.count;
-    NSDictionary *item = skills[idx];
-    int sid = [item[@"id"] intValue];
-    NSString *nm = item[@"name"] ?: @"?";
-    BOOL can = (sid > 0) ? XKEComboCanCast(sid, 1) : NO;
-    if (can) {
-        BOOL ok = XKEComboCast(sid, 1);
-        XKELog(@"连招 释放 %d(%@) [%lu/%lu] %@", sid, nm, (unsigned long)(idx+1),
-               (unsigned long)skills.count, ok ? @"OK" : @"FAIL");
-        gXKEComboIndex = (idx + 1) % (int)skills.count;
-        gXKEComboLastWait = -1;
-    } else {
-        if (gXKEComboLastWait != sid) {
-            XKELog(@"连招 等CD %d(%@)", sid, nm);
-            gXKEComboLastWait = sid;
-        }
-    }
-    // 极速：0.05 秒后再看；严格等待期间不放后面的技能
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.05 * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), ^{ XKEComboTick(gen, ch, skills); });
-}
-
 // ★ v117：恢复 v115 已验证成功逻辑（30s/0.5s），保留补全模板表
 //   切图自停判据仅记录日志、不用于停止（v116 常驻失败疑似判据误判）
 static int gXKEFxGen = 0;
@@ -624,44 +397,6 @@ static void XKENativeSetFxIndex(int fxval) {
     XKELog(@"v186 已改 FxIndex=%d 的 Vo 数=%d（wrep=%d）", fxval, changed, wrep);
 }
 
-// ★ 官方映射：外装ID -> 头像ID（C# 静态，隐藏 MethodInfo*）
-typedef int32_t (*XKEFnPortraitByEx)(int32_t, const void *);
-static int32_t XKEPortraitIDByExterior(int32_t ex) {
-    XKEFnPortraitByEx f = (XKEFnPortraitByEx)(XKEBase() + RVA_GET_PORTRAIT_BY_EX);
-    return f(ex, NULL);
-}
-// ★ 让 HUD 头像跟着外装变：动态找注册表里的真实头像实例并安全刷新
-//   实例特征：table 且同时含 nPortraitID 与 UserID 字段（v61 探测到的 2867 号对象）
-static void XKERefreshPortrait(int32_t pid) {
-    if (pid <= 0) return;
-    NSString *lua = [NSString stringWithFormat:
-      @"local ok=pcall(function() "
-       "local reg=debug.getregistry() "
-       "for k,o in pairs(reg) do "
-       "if type(o)=='table' and ((rawget(o,'nPortraitID') and rawget(o,'UserID')) or (o.nPortraitID~=nil and o.UserID~=nil)) then "
-       "o.nPortraitID=%d "
-       "if o.UpdatePortraitIcon then pcall(function() o:UpdatePortraitIcon(%d) end) end "
-       "if o.UpdatePortraitAndFrameIcon then pcall(function() o:UpdatePortraitAndFrameIcon(%d, rawget(o,'nPortraitFrameID') or 0) end) end "
-       "if o.OnInitHeadIcon then pcall(function() o:OnInitHeadIcon(%d) end) end "
-       "if o.UpdatePortraitIcon then pcall(function() o.UpdatePortraitIcon(o,%d) end) end "
-       "end end "
-        "for k,o in pairs(reg) do "
-        "if type(o)=='table' then "
-        "if o.UpdateHead then pcall(function() o:UpdateHead(%d) end) end "
-        "if o.UpdateHeadIcon then pcall(function() o:UpdateHeadIcon(%d) end) pcall(function() o.UpdateHeadIcon(o,%d) end) end "
-        "if o.UpdateHeadImage then pcall(function() o:UpdateHeadImage(%d) end) end "
-        "if o.UpdateSideHead then pcall(function() o:UpdateSideHead(%d) end) end "
-        "if o.OnExteriorChanged then pcall(function() o:OnExteriorChanged(%d) end) end "
-        "end end "
-        "if UIBaseUserPortrait then "
-       "pcall(function() UIBaseUserPortrait:UpdatePortraitIcon(%d) end) "
-       "pcall(function() UIBaseUserPortrait:UpdatePortraitAndFrameIcon(%d,0) end) "
-       "end "
-       "if UICommon and UICommon.UpdateHeadIcon then pcall(function() UICommon:UpdateHeadIcon(%d) end) end "
-       "end) return tostring(ok)", pid,pid,pid,pid,pid,pid,pid,pid,pid,pid,pid,pid,pid,pid];
-    @try { XKERunLua(lua); }
-    @catch (NSException *e) { XKELog(@"头像刷新异常: %@", [e reason]); }
-}
 #pragma mark - ===== v186 装扮预设 + 剪贴板分享 =====
 static NSString *kXKEWdCurExt  = @"xke_wd_cur_ext";
 static NSString *kXKEWdCurGen  = @"xke_wd_cur_gen";
@@ -710,235 +445,39 @@ static void XKEApplySuperFx(int32_t iid) {
     gXKEFxGen++;
     XKEFxRefreshTick(gXKEFxGen, iid, 60);
 }
+// v187：五项之间各留 150ms，避免连续调用互相覆盖
 static void XKEWdApplyPreset(NSDictionary *p) {
     int ext = [p[@"ext"] intValue], gen = [p[@"gen"] intValue], wp = [p[@"wp"] intValue];
     int sex = [p[@"sw_ex"] intValue], sfx = [p[@"sw_fx"] intValue];
-    if (ext > 0) {
-        @try { XKEApplyWardrobe(0, ext); } @catch (NSException *e) {}
-        int32_t pid = 0;
-        @try { pid = XKEPortraitIDByExterior(ext); } @catch (NSException *e) {}
-        if (pid > 0) @try { XKERefreshPortrait(pid); } @catch (NSException *e) {}
-    }
-    if (gen > 0) @try { XKEApplyWardrobe(1, gen); } @catch (NSException *e) {}
-    if (wp > 0)  @try { XKEApplyWardrobe(2, wp); }  @catch (NSException *e) {}
-    if (sex > 0) @try { XKEApplySuperEx(sex); } @catch (NSException *e) {}
-    if (sfx > 0) @try { XKEApplySuperFx(sfx); } @catch (NSException *e) {}
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 0),
+                   dispatch_get_main_queue(), ^{ if (ext > 0) @try { XKEApplyWardrobe(0, ext); } @catch (NSException *e) {} });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{ if (gen > 0) @try { XKEApplyWardrobe(1, gen); } @catch (NSException *e) {} });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.30 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{ if (wp > 0) @try { XKEApplyWardrobe(2, wp); } @catch (NSException *e) {} });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.45 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{ if (sex > 0) @try { XKEApplySuperEx(sex); } @catch (NSException *e) {} });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.60 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{ if (sfx > 0) @try { XKEApplySuperFx(sfx); } @catch (NSException *e) {} });
     XKELog(@"预设切换: ext=%d gen=%d wp=%d sw_ex=%d sw_fx=%d", ext, gen, wp, sex, sfx);
 }
 
-static NSString *XKEDescObj(void *o) {
-    if (!o) return @"(null)";
-    if (!XKEValidPtr(o)) return [NSString stringWithFormat:@"可疑指针 %p", o];
-    void *klass = *(void **)o;
-    return [NSString stringWithFormat:@"obj=%p klass=%p", o, klass];
-}
-
-#pragma mark - ===== 装扮探测 v19（4 段全量，重点武器详细数据）=====
-static NSString *XKEHexDump(void *vo, int bytes) {
-    NSMutableString *h = [NSMutableString string];
-    for (int k = 0; k < bytes; k += 8) {
-        uint64_t v = *(uint64_t *)((uint8_t *)vo + k);
-        [h appendFormat:@"%016llx ", (unsigned long long)v];
-    }
-    return h;
-}
-// PLAYER_FORCE_ID -> 中文（dump.cs TypeDefIndex 8714）；最终版直接复用
-static NSString *XKEForceName(int f) {
-    static NSDictionary *m = nil;
-    if (!m) m = @{
-      @1:@"纯阳",@2:@"天策",@3:@"万花",@4:@"七秀",@5:@"少林",@6:@"李复",
-      @7:@"李承恩",@8:@"李旺生",@9:@"秋叶青",@10:@"祁进",@11:@"于睿",
-      @12:@"曹雪阳",@13:@"小七",@14:@"穆师傅",@15:@"东方宇轩",@16:@"高绛婷",
-      @17:@"陈月",@18:@"唐简",@19:@"洛风",@20:@"姬别情",@21:@"玄正",
-      @22:@"朱剑秋",@23:@"叶芷青",@24:@"谷之岚",@25:@"渡会",@26:@"莫雨",
-      @27:@"穆玄英",@28:@"裴元",@29:@"杨宁",@30:@"藏剑弟子",@31:@"叶凡",
-      @32:@"叶炜",@33:@"叶英",@34:@"沈剑心",@35:@"源明雅",@36:@"谢云流",
-      @37:@"王遗风",@38:@"谢渊",@39:@"赵涵雅",@40:@"叶琦菲",@41:@"公孙姊妹",
-      @42:@"卫栖梧",@43:@"拓拔思南",@44:@"五毒弟子",@45:@"曲云",@46:@"孙飞亮",
-      @47:@"阿幼朵",@48:@"卡卢比",@49:@"小邪子",@50:@"方乾",@999:@"通用"};
-    NSString *n = m[@(f)];
-    return n ?: [NSString stringWithFormat:@"F%d", f];
-}
-// 读 IL2CPP int32 数组（数据 @0x20，长度 @0x18）
-static NSString *XKEForceListStr(void *arr) {
-    if (!XKEValidPtr(arr)) return @"-";
-    uint64_t len = *(uint64_t *)((uint8_t *)arr + 0x18);
-    if (len > 12) len = 12;
-    NSMutableString *s = [NSMutableString string];
-    for (uint64_t i = 0; i < len; i++) {
-        int32_t v = *(int32_t *)((uint8_t *)arr + 0x20 + i * 4);
-        [s appendFormat:@"%@%d", i ? @"," : @"", v];
-    }
-    return s.length ? s : @"-";
-}
-static NSString *XKEStr(void *vo, int off) {
-    return XKEReadStr(*(void **)((uint8_t *)vo + off)) ?: @"-";
-}
-static NSString *XKEBodyType(NSString *modelName) {
-    if ([modelName hasPrefix:@"Body_F3_"]) return @"萝";
-    if ([modelName hasPrefix:@"Body_F_"])  return @"月";
-    if ([modelName hasPrefix:@"Body_M_"])  return @"日";
-    return @"?";
-}
-// 武器类型拼音 -> 中文（从 RH/LH/Orn/Pet 资源名里提取）
-static NSString *XKEWeaponType(NSString *res) {
-    static NSDictionary *m = nil;
-    if (!m) m = @{
-      @"Jian":@"剑", @"JianQiao":@"剑鞘", @"Qiang":@"枪", @"ShanZi":@"扇",
-      @"Bi":@"笔", @"ChanZhang":@"禅杖", @"QuanTao":@"拳套", @"ShuQin":@"琴",
-      @"San":@"伞", @"Dao":@"刀", @"WanDao":@"弯刀", @"Diao":@"雕",
-      @"FoZhu":@"佛珠", @"Deng":@"灯", @"FaZhang":@"法杖", @"WanOu":@"玩偶",
-      @"FuChen":@"拂尘", @"Gong":@"弓", @"ZhenNang":@"针囊", @"DiZi":@"笛",
-      @"Shu":@"书", @"Fu":@"符", @"horse":@"坐骑", @"Pet":@"宠物"};
-    if (!res || [res isEqualToString:@"-"]) return nil;
-    // 取 _ 后的最后一段并去掉末尾数字/后缀
-    NSArray *parts = [res componentsSeparatedByString:@"_"];
-    NSString *tail = parts.lastObject;
-    NSString *key = [[tail componentsSeparatedByCharactersInSet:
-        [NSCharacterSet decimalDigitCharacterSet]] firstObject];
-    for (NSString *k in @[@"JianQiao",@"ChanZhang",@"QuanTao",@"ShuQin",@"ShanZi",@"WanDao",@"WanOu",@"FuChen",@"FaZhang",@"ZhenNang",@"FoZhu",@"Jian",@"Qiang",@"Bi",@"San",@"Dao",@"Diao",@"Deng",@"Gong",@"DiZi",@"Shu",@"Fu"]) {
-        if ([tail hasPrefix:k]) return m[k];
-    }
-    return m[key] ?: nil;
-}
-// ★ v116：成衣"第N套"改为具体套装名（用户给定顺序 + 截图识别补齐）
-//   规则：按系列出现顺序，簇内第 1~N 套依次取本表第 1~N 个名字
-static NSArray *XKEChengYiNames(void) {
-    return @[@"红楼", @"金雪", @"蓝田", @"墨韵", @"妃栖", @"茶秋", @"绀棠", @"藏莲",
-             @"绝雅", @"盛棠", @"漫罗", @"桥夭", @"雀羽", @"湘忆", @"晓雾", @"篝夜",
-             @"金乌", @"长霄", @"唐宫", @"求凰", @"望阙", @"浣溪", @"芙宴", @"桃筏",
-             @"满堂星", @"挽宸", @"乘烛", @"倾梦", @"醉歌", @"蟠卧-风啸", @"投鞭",
-             @"鹤唳", @"断流",
-             // ↓ 截图识别补齐（系列后续套）
-             @"赤景", @"剖灯", @"烟墨", @"孤离", @"春杏", @"霜枫", @"欢喜", @"燕然",
-             @"昭华", @"沉璧", @"楚天", @"涧生", @"流金", @"夜行", @"燎原", @"子星",
-             @"浮白", @"野兰", @"夏蕊", @"静影", @"遴挑", @"歌乐", @"秦霞", @"云阙",
-             @"洗铅", @"曲水", @"破茧", @"孤云", @"安秋", @"知古", @"轻尘"];
-}
-
-// 通用外装拼音款名 -> 中文（高置信 8 个；其余保留拼音）
-static NSString *XKEGeneralName(NSString *py) {
-    static NSDictionary *m = nil;
-    if (!m) m = @{
-      @"ZhanYeBai":@"夜斩白", @"LuoMuTao":@"罗姆", @"CangHaiJian":@"沧海间",
-      @"CaiYunGui":@"彩云归", @"MoYunQingSui":@"墨韵", @"ZhiXian":@"纸仙鹤",
-      @"TangFeng":@"唐宫", @"QingLuo":@"蔓萝",
-      @"YeSa":@"踏宵客", @"FeiTian":@"煌天", @"TuNian":@"桂宫染",
-      @"QiXi":@"绝雅", @"WuDu":@"湘忆", @"HongYiJiao":@"满堂星",
-      @"XianDai":@"蟠卧", @"XinNian":@"啸人间", @"XiYangYang":@"春寒",
-      @"HuiTaiLang":@"狼烟", @"YanZi":@"衔竹",
-      @"QingLong":@"苍溟", @"TanLing":@"非烟"};
-    NSString *n = m[py];
-    return n ?: py;
-}
-
-static NSArray *xkeProbeSegs = nil;
-static NSArray *XKEProbeWardrobe2(void) {
-    XKEFnVoById getEx  = (XKEFnVoById)(XKEBase() + RVA_GET_EXTERIOR_VO);
-    XKEFnVoById getGen = (XKEFnVoById)(XKEBase() + RVA_GET_GENERAL_VO);
-    XKEFnVoById getWp  = (XKEFnVoById)(XKEBase() + RVA_GET_WEAPON_VO);
-
-    // ---- 段1：武器全量精简 ----
-    NSMutableString *s1 = [NSMutableString string];
-    [s1 appendFormat:@"=== 段1 武器全量 ===\nbase=0x%lx\n", (unsigned long)XKEBase()];
-    NSMutableString *fxDetail = [NSMutableString string];
-    int wpTotal = 0, fxCount = 0;
-    for (int32_t id = 1; id <= WARDROBE_SCAN_MAX; id++) {
-        void *vo = getWp(id, NULL);
-        if (!XKEValidPtr(vo)) continue;
-        if (*(int32_t *)((uint8_t *)vo + 0x18) != id) continue;
-        wpTotal++;
-        int32_t fx   = *(int32_t *)((uint8_t *)vo + 0x88);
-        int32_t suit = *(int32_t *)((uint8_t *)vo + 0x98);
-        int32_t ani  = *(int32_t *)((uint8_t *)vo + 0x84);
-        int32_t beh  = *(int32_t *)((uint8_t *)vo + 0x9C);
-        int32_t fc   = *(int32_t *)((uint8_t *)vo + 0x6C);
-        int32_t price= *(int32_t *)((uint8_t *)vo + 0x58);
-        NSString *fl = XKEForceListStr(*(void **)((uint8_t *)vo + 0x20));
-        [s1 appendFormat:@"ID=%d Fx=%d Suit=%d Ani=%d Behit=%d FC=%d Price=%d Forces=[%@] RH=%@ LH=%@ Orn=%@ Pet=%@\n",
-         id, fx, suit, ani, beh, fc, price, fl,
-         XKEStr(vo,0x28), XKEStr(vo,0x30), XKEStr(vo,0x40), XKEStr(vo,0x50)];
-        // 特效样本：Fx/Suit 非零 或 Ani 不是默认 1
-        if (fx != 0 || suit != 0 || ani != 1) {
-            fxCount++;
-            if (fxCount <= 80) {
-                [fxDetail appendFormat:
-                 @"ID=%d Fx=%d Suit=%d Ani=%d Behit=%d FC=%d Price=%d PriceFaction=%d Forces=[%@]\n RH=%@ LH=%@ Sock=%@ Orn=%@ PetAB=%@ Pet=%@\n raw=%@\n",
-                 id, fx, suit, ani, beh, fc, price,
-                 *(int32_t *)((uint8_t *)vo + 0x8C), fl,
-                 XKEStr(vo,0x28), XKEStr(vo,0x30), XKEStr(vo,0x38),
-                 XKEStr(vo,0x40), XKEStr(vo,0x48), XKEStr(vo,0x50), XKEHexDump(vo,0x40)];
-            }
-        }
-    }
-    // ---- 段2：特效样本详细 ----
-    NSMutableString *s2 = [NSMutableString string];
-    [s2 appendFormat:@"=== 段2 武器特效样本 (共%d, 列前80) ===\n", fxCount];
-    [s2 appendString:fxDetail];
-
-    // ---- 段3：通用外装全量（含体型/款式序号/门派）----
-    NSMutableString *s3 = [NSMutableString string];
-    [s3 appendString:@"=== 段3 通用外装全量 (ID 拼音名 体型 款式 门派) ===\n"];
-    int genTotal = 0;
-    for (int32_t id = 1; id <= WARDROBE_SCAN_MAX; id++) {
-        void *vo = getGen(id, NULL);
-        if (!XKEValidPtr(vo)) continue;
-        if (*(int32_t *)((uint8_t *)vo + 0x18) != id) continue;
-        genTotal++;
-        NSString *nm = XKEReadStr(*(void **)((uint8_t *)vo + 0x20)) ?: @"-";
-        NSString *mn = XKEReadStr(*(void **)((uint8_t *)vo + 0x30)) ?: @"-";
-        int32_t idx  = *(int32_t *)((uint8_t *)vo + 0x48);
-        int32_t suit = *(int32_t *)((uint8_t *)vo + 0x88);
-        int32_t fc   = *(int32_t *)((uint8_t *)vo + 0x70);
-        NSString *fl = XKEForceListStr(*(void **)((uint8_t *)vo + 0x38));
-        [s3 appendFormat:@"ID=%d %@ %@ I%d Suit=%d FC=%d Forces=[%@] Model=%@\n",
-         id, nm, XKEBodyType(mn), idx, suit, fc, fl, mn];
-    }
-    // ---- 段4：外装全量（中文名 + 门派中文）----
-    NSMutableString *s4 = [NSMutableString string];
-    [s4 appendString:@"=== 段4 外装全量 (ID 中文名 门派 款式 Fx Suit 模型) ===\n"];
-    int exTotal = 0;
-    for (int32_t id = 1; id <= WARDROBE_SCAN_MAX; id++) {
-        void *vo = getEx(id, NULL);
-        if (!XKEValidPtr(vo)) continue;
-        if (*(int32_t *)((uint8_t *)vo + 0x18) != id) continue;
-        exTotal++;
-        NSString *nm = XKEReadStr(*(void **)((uint8_t *)vo + 0x20)) ?: @"-";
-        int32_t fid  = *(int32_t *)((uint8_t *)vo + 0x28);
-        int32_t idx  = *(int32_t *)((uint8_t *)vo + 0x2C);
-        int32_t fx   = *(int32_t *)((uint8_t *)vo + 0xEC);
-        int32_t suit = *(int32_t *)((uint8_t *)vo + 0xF0);
-        [s4 appendFormat:@"ID=%d %@ 门派=%d(%@) I%d Fx=%d Suit=%d Model=%@\n",
-         id, nm, fid, XKEForceName(fid), idx, fx, suit, XKEStr(vo,0x40)];
-    }
-    NSString *head = [NSString stringWithFormat:
-      @"=== 装扮探测 v19 ===\n武器=%d 特效样本=%d 通用=%d 外装=%d\n",
-      wpTotal, fxCount, genTotal, exTotal];
-    NSArray *segs = @[[head stringByAppendingString:s1], s2, s3, s4];
-    xkeProbeSegs = segs;
-    // 完整数据落盘（剪贴板分段发不便时可用 Filza 取）
-    NSString *all = [segs componentsJoinedByString:@"\n\n"];
-    NSString *path = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/xke_probe2.txt"];
-    [all writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil];
-    XKELog(@"探测2 完成: 武器=%d 特效=%d 通用=%d 外装=%d 共%lu字",
-           wpTotal, fxCount, genTotal, exTotal, (unsigned long)all.length);
-    return segs;
-}
-
 #pragma mark - ===== 全局 UI 状态 =====
-// ★ v159：自动连招模块 UI（状态变量见文件上方连招段）
-static UIButton *xkeComboBtn = nil;      // ▶连招 / ■停止 主开关
-static UIButton *xkeComboSetBtn = nil;   // 连招设置
-static UIButton *xkeDiagBtn = nil;       // 一键诊断
-static UIView *xkeComboPanel = nil;      // 设置面板（主）
-static UIView *xkeComboSkillPicker = nil;// 技能选择子面板
-static UIView *xkeComboLibPanel = nil;   // 循环库面板
-static NSMutableArray *xkeComboEditing = nil;  // 正在编辑的循环（技能项数组）
-static UITextField *xkeComboNoteTf = nil;      // 备注输入
-static UITextField *xkeComboIdTf = nil;        // v159：手填技能ID输入
-static UIView *xkeSkillLibPanel = nil;          // v159：技能库面板
-static NSArray *xkeSkillLibItems = nil;         // v159：当前技能库列表
-static UIView *xkeSlotDiagPanel = nil;            // v159：槽位诊断面板
+// ★ v187：抽屉式 UI —— 主屏只留 侠客按钮 + ☰功能抽屉 + 已固定的功能按钮
+static UIButton *xkeComboBtn = nil;      // ▶连招 / ■停止（固定到主屏时）
+static UIButton *xkeDrawerBtn = nil;     // ☰ 功能抽屉
+static NSMutableArray *xkePinnedBtns = nil;
+static UIView *xkeDrawerMask = nil;
+static NSArray *XKEDrawerItems(void);
+static NSArray *XKEPinKeys(void);
+static void XKEPinKeysSet(NSArray *a);
+static int XKEPinItemIndex(NSString *key);
+static void XKEOpenDrawer(void);
+static void XKECloseDrawer(void);
+static void XKEAddPinnedButton(int idx);
+static void XKEXToast(NSString *msg);
+static void XKEDoToggleCombo(void);
+static void XKEDoOpenWardrobe(void);
 
 static UIWindow *xkeWindow = nil;
 static UIView *xkePass = nil;
@@ -947,14 +486,9 @@ static UIView *xkeWardrobePanel = nil;
 static NSArray *xkeWardrobeAll = nil;
 static UILabel *xkeWardrobeTitle = nil, *xkeStatus = nil;
 static NSMutableArray *xkeHeroBtns = nil;   // 所有侠客按钮（按 slot 顺序）
-static UIButton *xkeNewBtn = nil, *xkeListBtn = nil, *xkeWardBtn = nil;
-static UIButton *xkeHideBtn = nil;
-static UILabel *xkeHintLabel = nil;         // 绿字（挂在 listBtn 下方）
 static BOOL xkeAllHidden = NO;   // 全部按键隐藏状态
 static void XKESetAllHidden(BOOL hidden);
 static void XKERebuildHitTable(void);
-
-static XKEHitTable *xkeHitForWindow(void) { return &gHit; }
 
 #pragma mark - ===== 自定义 Window =====
 @interface XKEWindow : UIWindow @end
@@ -1071,6 +605,12 @@ static void XKESavePos(int slot, CGPoint c) {
 - (void)listHeroes:(id)s;
 - (void)onNewLong:(UILongPressGestureRecognizer *)g;
 - (void)onHideLong:(UILongPressGestureRecognizer *)g;
+- (void)openDrawer:(id)s;
+- (void)closeDrawer:(id)s;
+- (void)drawerMaskTap:(UITapGestureRecognizer *)g;
+- (void)drawerItemTap:(UIButton *)b;
+- (void)drawerItemLong:(UILongPressGestureRecognizer *)g;
+- (void)pinLong:(UILongPressGestureRecognizer *)g;
 @property (nonatomic, strong) UITextField *tf;
 @property (nonatomic, strong) UITextField *nameTf;
 @property (nonatomic, assign) int slot;
@@ -1167,6 +707,53 @@ static XKEHelper *xkeHelper = nil;
 }
 - (void)onHideLong:(UILongPressGestureRecognizer *)g {
     if (g.state == UIGestureRecognizerStateBegan) XKESetAllHidden(YES);   // 按音量键恢复
+}
+#pragma mark v187 抽屉 / 固定
+- (void)openDrawer:(id)s { XKEOpenDrawer(); }
+- (void)closeDrawer:(id)s { XKECloseDrawer(); }
+- (void)drawerMaskTap:(UITapGestureRecognizer *)g { XKECloseDrawer(); }
+- (void)drawerItemTap:(UIButton *)b {
+    NSArray *items = XKEDrawerItems();
+    int idx = (int)b.tag;
+    if (idx < 0 || idx >= (int)items.count) return;
+    NSString *key = items[idx][@"key"];
+    XKECloseDrawer();
+    if ([key isEqualToString:@"combo"]) XKEDoToggleCombo();
+    else if ([key isEqualToString:@"wardrobe"]) XKEDoOpenWardrobe();
+    else if ([key isEqualToString:@"list"]) { [self listHeroes:nil]; XKEXToast(@"ID对照表已复制到剪贴板"); }
+    else if ([key isEqualToString:@"new"]) XKEBuildEdit(XKEHeroCount(), YES);
+    else if ([key isEqualToString:@"hide"]) XKESetAllHidden(YES);
+}
+- (void)drawerItemLong:(UILongPressGestureRecognizer *)g {
+    if (g.state != UIGestureRecognizerStateBegan) return;
+    int idx = (int)g.view.tag;
+    NSArray *items = XKEDrawerItems();
+    if (idx < 0 || idx >= (int)items.count) return;
+    NSString *key = items[idx][@"key"];
+    NSMutableArray *pins = [XKEPinKeys() mutableCopy];
+    if ([pins containsObject:key]) { XKEXToast([NSString stringWithFormat:@"%@ 已在主屏", items[idx][@"title"]]); return; }
+    [pins addObject:key];
+    XKEPinKeysSet(pins);
+    XKEAddPinnedButton(idx);
+    XKERebuildHitTable();
+    XKEXToast([NSString stringWithFormat:@"已固定 %@ 到主屏", items[idx][@"title"]]);
+    XKECloseDrawer();
+}
+- (void)pinLong:(UILongPressGestureRecognizer *)g {
+    if (g.state != UIGestureRecognizerStateBegan) return;
+    int idx = (int)g.view.tag;
+    NSArray *items = XKEDrawerItems();
+    if (idx < 0 || idx >= (int)items.count) return;
+    NSString *key = items[idx][@"key"];
+    NSMutableArray *pins = [XKEPinKeys() mutableCopy];
+    [pins removeObject:key];
+    XKEPinKeysSet(pins);
+    UIView *v = g.view;
+    [v removeFromSuperview];
+    if (xkePinnedBtns) [xkePinnedBtns removeObject:v];
+    if (v == xkeComboBtn) xkeComboBtn = nil;
+    XKERebuildHitTable();
+    XKEXToast([NSString stringWithFormat:@"已取消固定 %@", items[idx][@"title"]]);
 }
 @end
 
@@ -1719,17 +1306,6 @@ static const int kXKEFi200[] = {
         [ud setInteger:iid forKey:key];
         [ud synchronize];
         xkeStatus.text = [NSString stringWithFormat:@"已本地试穿 %d（别人看不到）", iid];
-        // ★ 外装：查官方映射拿头像ID，让左上角头像本地跟着变
-        if (cat == 0) {
-            int32_t pid = 0;
-            @try { pid = XKEPortraitIDByExterior(iid); }
-            @catch (NSException *e) { XKELog(@"头像映射异常: %@", [e reason]); }
-            if (pid > 0) {
-                @try { XKERefreshPortrait(pid); }
-                @catch (NSException *e) { XKELog(@"头像刷新异常: %@", [e reason]); }
-                XKELog(@"外装%d -> 头像%d", iid, pid);
-            }
-        }
     }
 }
 
@@ -1843,7 +1419,8 @@ static UIButton *XKEWdBtn(NSString *t, CGFloat x, CGFloat y, CGFloat w, CGFloat 
 }
 - (void)presetExport:(id)s {
     NSArray *list = XKEWdPresetList();
-    NSData *data = [NSJSONSerialization dataWithJSONObject:list options:0 error:nil];
+    NSDictionary *pack = @{@"version": @1, @"presets": list};
+    NSData *data = [NSJSONSerialization dataWithJSONObject:pack options:0 error:nil];
     if (!data) { xkeStatus.text = @"导出失败"; return; }
     NSString *json = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
     [UIPasteboard generalPasteboard].string = json;
@@ -1855,10 +1432,19 @@ static UIButton *XKEWdBtn(NSString *t, CGFloat x, CGFloat y, CGFloat w, CGFloat 
     if (!js.length) { xkeStatus.text = @"剪贴板为空"; return; }
     NSData *d = [js dataUsingEncoding:NSUTF8StringEncoding];
     id obj = [NSJSONSerialization JSONObjectWithData:d options:0 error:nil];
-    if (![obj isKindOfClass:[NSArray class]]) { xkeStatus.text = @"剪贴板不是预设格式"; return; }
+    NSArray *arr = nil;
+    if ([obj isKindOfClass:[NSDictionary class]]) {
+        id pv = ((NSDictionary *)obj)[@"presets"];
+        if ([pv isKindOfClass:[NSArray class]]) arr = pv;
+        NSNumber *ver = ((NSDictionary *)obj)[@"version"];
+        XKELog(@"预设导入 version=%@", ver ?: @"?");
+    } else if ([obj isKindOfClass:[NSArray class]]) {
+        arr = (NSArray *)obj;   // 兼容旧格式（纯数组）
+    }
+    if (!arr) { xkeStatus.text = @"剪贴板不是预设格式"; return; }
     NSMutableArray *list = [XKEWdPresetList() mutableCopy];
     int added = 0;
-    for (id it in (NSArray *)obj) {
+    for (id it in arr) {
         if (![it isKindOfClass:[NSDictionary class]]) continue;
         NSDictionary *p = it;
         if (![p[@"name"] isKindOfClass:[NSString class]]) continue;
@@ -1879,23 +1465,16 @@ static void XKERebuildHitTable(void) {
     NSMutableArray *views = [NSMutableArray array];
     if (!xkeAllHidden) {
         if (xkeHeroBtns) [views addObjectsFromArray:xkeHeroBtns];
-        if (xkeNewBtn && !xkeNewBtn.hidden)  [views addObject:xkeNewBtn];
-        if (xkeListBtn && !xkeListBtn.hidden) [views addObject:xkeListBtn];
-        if (xkeWardBtn && !xkeWardBtn.hidden) [views addObject:xkeWardBtn];
-        if (xkeHideBtn && !xkeHideBtn.hidden) [views addObject:xkeHideBtn];
-        if (xkeComboBtn && !xkeComboBtn.hidden) [views addObject:xkeComboBtn];
+        if (xkeDrawerBtn && !xkeDrawerBtn.hidden) [views addObject:xkeDrawerBtn];
+        for (UIView *v in xkePinnedBtns) if (!v.hidden) [views addObject:v];
     }
     XKEHitRebuild(views);
 }
 // ★ 隐藏/显示全部悬浮按键；隐藏时命中表清空 -> 区域完全穿透到游戏
 static void XKESetAllHidden(BOOL hidden) {
     xkeAllHidden = hidden;
-    // ★ 逐个判空，字面量数组 @[] 遇 nil 会崩
-    if (xkeListBtn) [xkeListBtn setHidden:hidden];
-    if (xkeWardBtn) [xkeWardBtn setHidden:hidden];
-    if (xkeNewBtn) [xkeNewBtn setHidden:hidden];
-    if (xkeHideBtn) [xkeHideBtn setHidden:hidden];
-    if (xkeComboBtn) [xkeComboBtn setHidden:hidden];
+    if (xkeDrawerBtn) [xkeDrawerBtn setHidden:hidden];
+    for (UIView *v in xkePinnedBtns) [v setHidden:hidden];
     for (UIView *v in xkeHeroBtns) if ([v isKindOfClass:[UIView class]]) [v setHidden:hidden];
     XKERebuildHitTable();
     XKELog(@"全部按键%@", hidden ? @"已隐藏" : @"已恢复");
@@ -1937,45 +1516,13 @@ static void XKEAddHeroButton(int slot) {
     XKERebuildHitTable();
 }
 
-#pragma mark - ===== v159 连招 UI（可视化选技能）=====
-@interface XKEComboHelper : NSObject <UITextFieldDelegate>
+#pragma mark - ===== v187 连招助手（仅开关）=====
+@interface XKEComboHelper : NSObject
 - (void)toggleCombo:(id)s;
-- (void)openComboSettings:(id)s;
-- (void)openLibrary:(id)s;
-- (void)oneKeyDiag:(id)s;
-- (void)loadAllSlots:(id)s;
-- (void)addManualSkill:(id)s;
-- (void)showSkillLibrary:(id)s;
-- (void)showSlotDiag:(id)s;
-- (void)testCastSlot:(UIButton *)sender;
-- (void)closeSlotDiag:(id)s;
-- (void)addFromLibrary:(UIButton *)sender;
-- (void)closeSkillLib:(id)s;
-- (void)rebuildComboPanel:(id)s;
-- (void)moveSlotUp:(id)s;
-- (void)moveSlotDown:(id)s;
-- (void)delSlot:(id)s;
-- (void)openComboSettingsSafe;
+- (void)comboToast:(NSString *)msg;
 - (void)toggleComboSafe;
 @end
 static XKEComboHelper *xkeComboHelper = nil;
-
-// 小工具：造一个按钮
-static UIButton *XKECBtn(NSString *title, CGFloat x, CGFloat y, CGFloat w, CGFloat h,
-                         UIColor *fg, UIColor *bd, id target, SEL action) {
-    UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
-    [b setFrame:CGRectMake(x,y,w,h)];
-    [b setTitle:title forState:UIControlStateNormal];
-    [b setTitleColor:fg forState:UIControlStateNormal];
-    [b setBackgroundColor:[UIColor colorWithWhite:0.15 alpha:0.95]];
-    [[b layer] setCornerRadius:5];
-    [[b layer] setBorderColor:bd.CGColor];
-    [[b layer] setBorderWidth:1.2];
-    b.titleLabel.font = [UIFont systemFontOfSize:12];
-    b.titleLabel.numberOfLines = 2;
-    [b addTarget:target action:action forControlEvents:UIControlEventTouchUpInside];
-    return b;
-}
 
 #pragma mark - ===== v185 自定义连招引擎（UIBattleSkill:OnPress + 读条等待）=====
 // Android 已实测通过：一直点当前技能直到确认触发(CD跳变/槽位变化) -> 换下一个；
@@ -2114,12 +1661,45 @@ static void XKECTick(void) {
     }
 }
 
+static int XKECaptainKind(void) {
+    NSString *r = nil;
+    @try {
+        r = XKELuaStr(@"local a,cp=pcall(function() return UserData.GetLocalCaptainCardPlayer() end) if a and cp then local b,k=pcall(function() return cp.kind end) return tostring(b and k or 'NA') end return 'NA'");
+    } @catch (NSException *e) { r = nil; }
+    return (r.length && ![r isEqualToString:@"NA"]) ? [r intValue] : 0;
+}
+// v187：一个侠客(kind)一套循环；没存过就用叶英这套默认
+static NSArray *XKECSeqForKind(int kind) {
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    NSString *key = [NSString stringWithFormat:@"xke_combo_seq_%d", kind];
+    NSString *str = [ud stringForKey:key];
+    if (!str.length) {
+        str = @"8208,8167,9538,13519,8210,8213,8167,9538";
+        [ud setObject:str forKey:key];
+        [ud synchronize];
+        XKELog(@"连招 侠客kind=%d 首次使用，写入默认循环", kind);
+    }
+    NSMutableArray *out = [NSMutableArray array];
+    for (NSString *seg in [str componentsSeparatedByString:@","]) {
+        int v = [seg intValue];
+        if (v > 0) [out addObject:@(v)];
+    }
+    if (!out.count) [out addObjectsFromArray:@[@8208, @8167, @9538, @13519, @8210, @8213, @8167, @9538]];
+    return out;
+}
 static void XKECStart(void) {
-    if (!gXKECSeq) gXKECSeq = @[@8208, @8167, @9538, @13519, @8210, @8213, @8167, @9538];
-    if (!gXKECGaps) gXKECGaps = @[@0, @0, @0, @0, @0, @0, @0, @0];
+    int kind = XKECaptainKind();
+    gXKECSeq = XKECSeqForKind(kind);
+    NSMutableArray *gaps = [NSMutableArray array];
+    for (NSUInteger i = 0; i < gXKECSeq.count; i++) [gaps addObject:@0];
+    gXKECGaps = gaps;
+    // 读条阈值：可调参数 xke_combo_bar_thresh（默认 0.15）
+    double bt = [[NSUserDefaults standardUserDefaults] doubleForKey:@"xke_combo_bar_thresh"];
+    if (bt <= 0.0 || bt > 1.0) bt = 0.15;
+    gXKECBarThresh = bt;
     NSString *r = nil;
     @try { r = XKELuaStr([NSString stringWithUTF8String:kXKECHelperLua]); } @catch (NSException *e) { r = [e reason]; }
-    XKELog(@"连招 初始化 -> %@", r ?: @"nil");
+    XKELog(@"连招 初始化 -> %@ (kind=%d 步数=%lu 读条阈值=%.2f)", r ?: @"nil", kind, (unsigned long)gXKECSeq.count, gXKECBarThresh);
     gXKEComboRunning = YES;
     gXKEComboGen++;
     gXKECIdx = 0; gXKECPhase = 1; gXKECHasPending = NO; gXKECCurId = 0; gXKECPre = 0;
@@ -2128,7 +1708,7 @@ static void XKECStart(void) {
     gXKECTimer = [NSTimer scheduledTimerWithTimeInterval:0.03 repeats:YES block:^(NSTimer *t) {
         @try { XKECTick(); } @catch (NSException *e) { XKELog(@"连招 tick 异常: %@", [e reason]); }
     }];
-    XKELog(@"★ 自定义连招开始（8208-8167-9538-13519-8210-8213-8167-9538, 读条<=0.15）");
+    XKELog(@"★ 自定义连招开始（kind=%d 步数=%lu 读条<=%.2f）", kind, (unsigned long)gXKECSeq.count, gXKECBarThresh);
 }
 
 static void XKECStop(void) {
@@ -2140,14 +1720,12 @@ static void XKECStop(void) {
 
 @implementation XKEComboHelper
 - (void)toggleCombo:(id)s {
-    @try {
-    [self toggleComboSafe];
-    } @catch (NSException *e) {
+    @try { [self toggleComboSafe]; } @catch (NSException *e) {
         XKELog(@"★ 连招开关异常(已拦截): %@ %@", [e name], [e reason]);
     }
 }
 - (void)toggleComboSafe {
-    // v185：自定义连招引擎（UIBattleSkill:OnPress + CD跳变判定 + 9538读条等待）
+    // v187：自定义连招引擎（UIBattleSkill:OnPress + CD跳变判定 + 9538读条等待）
     if (gXKEComboRunning) {
         XKECStop();
         [xkeComboBtn setTitle:@"▶连招" forState:UIControlStateNormal];
@@ -2159,284 +1737,7 @@ static void XKECStop(void) {
         [xkeComboBtn setTitle:@"■停止" forState:UIControlStateNormal];
         [xkeComboBtn setTitleColor:[UIColor colorWithRed:1.0 green:0.45 blue:0.35 alpha:1]
                            forState:UIControlStateNormal];
-        [self comboToast:@"自定义连招已开"];
     }
-}
-
-- (BOOL)textFieldShouldReturn:(UITextField *)tf { [tf resignFirstResponder]; return YES; }
-
-#pragma mark 一键诊断（复制给开发者）
-- (void)oneKeyDiag:(id)s {
-    // v159：纯 Objective-C，绝不调用 Lua，保证不闪退
-    NSMutableString *d = [NSMutableString string];
-    [d appendString:@"===== XKE 连招诊断 v186=====\n"];
-    [d appendFormat:@"base=0x%lx iOS=%@\n", (unsigned long)XKEBase(), [UIDevice currentDevice].systemVersion];
-    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
-    [d appendFormat:@"手填角色ID: %@\n", [ud stringForKey:@"xke_ac_char_manual"] ?: @"(空)"];
-    [d appendFormat:@"探测进度标记: %@\n", [ud stringForKey:@"xke_probe_step"] ?: @"(无)"];
-    [d appendFormat:@"探测结果缓存: %@\n", [ud stringForKey:@"xke_probe_result"] ?: @"(无)"];
-    @try {
-        NSString *pp = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/xke_probe_steps.txt"];
-        NSString *steps = [NSString stringWithContentsOfFile:pp encoding:NSUTF8StringEncoding error:nil];
-        if (steps.length) [d appendFormat:@"\n===== 探测步骤 =====\n%@\n", steps];
-    } @catch (NSException *e) {}
-    NSString *manual = [ud stringForKey:@"xke_ac_char_manual"];
-    if (manual.length) {
-        [d appendFormat:@"当前循环: %@\n",
-            [ud stringForKey:[NSString stringWithFormat:@"xke_ac_v128_cur_%@", manual]] ?: @"(空)"];
-    }
-    [d appendFormat:@"循环库套数: %lu\n", (unsigned long)[XKEComboLibrary() count]];
-    // v159：实时读 AutoFight 技能按钮（自动战斗开着时才有数据）
-    @try {
-        typedef void *(*ACFnInst)(const void *);
-        ACFnInst afGet = (ACFnInst)(XKEBase() + 0x3ECA794);   // AutoFight.get_Instance()
-        void *af = afGet(NULL);
-        [d appendFormat:@"\n===== AutoFight实时 =====\nInstance=%p\n", af];
-        if (XKEValidPtr(af)) {
-            BOOL afOn = *(BOOL *)((uint8_t *)af + 0x8);       // static bool _autoFight @0x8
-            [d appendFormat:@"_autoFight(实例+8)=%d\n", afOn];
-            void *arr = *(void **)((uint8_t *)af + 0x10);      // _skillButtons @0x10
-            [d appendFormat:@"_skillButtons=%p\n", arr];
-            if (XKEValidPtr(arr)) {
-                int cnt = *(int *)((uint8_t *)arr + 0x18);     // Il2CppArray count (arm64)
-                [d appendFormat:@"按钮数=%d\n", cnt];
-                if (cnt>=0 && cnt<=32) {
-                    void **data = (void **)((uint8_t *)arr + 0x20);  // items (arm64, 8字节指针)
-                    for (int k=0;k<cnt;k++) {
-                        void *sb = data[k];
-                        if (!XKEValidPtr(sb)) { [d appendFormat:@"  按钮%d=空\n",k]; continue; }
-                        int type = *(int *)((uint8_t *)sb + 0x38);   // skillType
-                        int cc   = *(int *)((uint8_t *)sb + 0x30);   // castCount
-                        void *go = *(void **)((uint8_t *)sb + 0x10); // skillBtn GameObject
-                        NSArray *tn = @[@"普攻",@"主动技能",@"触发技能",@"闪避/防御",@"羁绊技能"];
-                        [d appendFormat:@"  按钮%d: type=%d(%@) cast=%d btn=%p\n",
-                            k, type, (type>=0&&type<tn.count)?tn[type]:@"?", cc, go];
-                    }
-                }
-            }
-            void *normal = *(void **)((uint8_t *)af + 0x40);    // normalCastSkill @0x40
-            [d appendFormat:@"normalCastSkill=%p\n", normal];
-        }
-    } @catch (NSException *e) { [d appendFormat:@"AutoFight读取异常: %@\n",[e reason]]; }
-    // v184：纯只读诊断(删除会导致闪退的table包装/debug.getinfo)
-    @try {
-        NSString *code = @"local M=SkillOnekeyMacro "
-          "if type(M)~='table' then return 'no M' end "
-          "local o={} for _,n in ipairs({'OnActivate','InitMacroQueue','GoToNextMacro','CastSkill'}) do "
-          "o[#o+1]=n..'='..type(M[n]) end return table.concat(o,'|') ";
-        NSString *r=nil;
-        @try { r=XKELuaStr(code); } @catch (NSException *e) { r=@"EX"; }
-        [d appendFormat:@"\\n===== v184只读 =====\\n%@\\n", r ?: @"nil"];
-    } @catch (NSException *e) { [d appendFormat:@"\\n只读异常: %@\\n", [e reason]]; }
-    // 读之前可能抓到的演示参数
-    @try {
-        NSString *pp = @"/var/mobile/Documents/xke_startdemo.txt";
-        NSString *captured = [NSString stringWithContentsOfFile:pp encoding:NSUTF8StringEncoding error:nil];
-        if (captured.length) [d appendFormat:@"\\n===== 演示参数(抓到) =====\\n%@\\n", captured];
-    } @catch (NSException *e) {}
-    @try {
-        NSString *lp = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/xke_switcher.log"];
-        NSString *log = [NSString stringWithContentsOfFile:lp encoding:NSUTF8StringEncoding error:nil];
-        if (log.length) {
-            NSUInteger from = log.length > 3000 ? log.length - 3000 : 0;
-            [d appendFormat:@"\n===== 日志末尾 =====\n%@\n", [log substringFromIndex:from]];
-        } else { [d appendString:@"\n(日志为空)\n"]; }
-    } @catch (NSException *e) { [d appendFormat:@"\n日志读取异常: %@\n", [e reason]]; }
-    [UIPasteboard generalPasteboard].string = d;
-    XKELog(@"诊断已复制(%lu字)", (unsigned long)d.length);
-    @try {
-        UILabel *toast = [[UILabel alloc] initWithFrame:CGRectMake(0, [xkeWindow bounds].size.height*0.5,
-                            [xkeWindow bounds].size.width, 40)];
-        toast.text = @"诊断已复制，粘贴发给开发者";
-        toast.textColor = [UIColor whiteColor];
-        toast.backgroundColor = [UIColor colorWithWhite:0 alpha:0.8];
-        toast.textAlignment = NSTextAlignmentCenter;
-        toast.font = [UIFont boldSystemFontOfSize:14];
-        [xkeWindow addSubview:toast];
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2*NSEC_PER_SEC)),
-                       dispatch_get_main_queue(), ^{ [toast removeFromSuperview]; });
-    } @catch (NSException *e) {}
-}
-
-#pragma mark 主设置面板
-// 从外部进入设置：加载当前角色的循环
-- (void)openComboSettings:(id)s {
-    NSString *ch0 = XKEComboChar();
-    xkeComboEditing = [XKEComboCurrent(ch0) mutableCopy];
-    if (!xkeComboEditing) xkeComboEditing = [NSMutableArray array];
-    [self rebuildComboPanel:nil];
-}
-// 内部重建（保留 xkeComboEditing，不从存储覆盖）—— 修v159载入槽位丢失的bug
-- (void)rebuildComboPanel:(id)s {
-    @try {
-        [self openComboSettingsSafe];
-    } @catch (NSException *e) {
-        XKELog(@"★ 连招面板异常(已拦截): %@ %@", [e name], [e reason]);
-        if (xkeComboPanel) { [xkeComboPanel removeFromSuperview]; xkeComboPanel = nil; }
-        gHit.overlayActive = NO;
-    }
-}
-// 真正的面板构建（可被上面 try/catch 兜底）
-- (void)openComboSettingsSafe {
-    if (gXKEComboRunning) XKEComboStop();
-    if (xkeComboBtn) {
-        [xkeComboBtn setTitle:@"▶连招" forState:UIControlStateNormal];
-        [xkeComboBtn setTitleColor:[UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1]
-                           forState:UIControlStateNormal];
-    }
-    // ★ 修复闪退：字面量数组 @[] 不能含 nil，必须逐个判空移除
-    if (xkeComboPanel) [xkeComboPanel removeFromSuperview];
-    if (xkeComboSkillPicker) [xkeComboSkillPicker removeFromSuperview];
-    if (xkeComboLibPanel) [xkeComboLibPanel removeFromSuperview];
-    xkeComboPanel = xkeComboSkillPicker = xkeComboLibPanel = nil;
-    NSString *ch = XKEComboChar();
-    // v159：不在这里重新加载（数据由 openComboSettings/loadAllSlots 准备好），避免覆盖
-
-    CGRect sf = [xkeWindow bounds];
-    CGFloat bw = 300;
-    CGFloat bh = MIN(sf.size.height - 20, 420);
-    CGFloat py = MAX(10, (sf.size.height - bh)/2);
-    xkeComboPanel = [[UIView alloc] initWithFrame:CGRectMake((sf.size.width-bw)/2, py, bw, bh)];
-    [xkeComboPanel setBackgroundColor:[UIColor colorWithRed:0.08 green:0.09 blue:0.13 alpha:0.98]];
-    [[xkeComboPanel layer] setCornerRadius:10];
-    [[xkeComboPanel layer] setBorderColor:[UIColor colorWithRed:0.95 green:0.78 blue:0.25 alpha:1].CGColor];
-    [[xkeComboPanel layer] setBorderWidth:1.2];
-    [xkeWindow addSubview:xkeComboPanel];
-    gHit.overlayActive = YES;
-    // v159：顶部醒目 ✕ 关闭
-    UIButton *xBtn1 = XKECBtn(@"✕", bw-34, 4, 28, 24, [UIColor whiteColor],
-        [UIColor colorWithRed:1 green:0.4 blue:0.35 alpha:1], self, @selector(closeComboPanel:));
-    [xkeComboPanel addSubview:xBtn1];
-
-    UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(8,6,bw-16,22)];
-    title.text = [NSString stringWithFormat:@"自动连招 · 角色 %@", ch];
-    title.textColor = [UIColor colorWithRed:0.95 green:0.78 blue:0.25 alpha:1];
-    title.font = [UIFont boldSystemFontOfSize:13];
-    title.textAlignment = NSTextAlignmentCenter;
-    [xkeComboPanel addSubview:title];
-
-    // 当前循环槽位列表（可排序：每行 序号.槽位X  ▲ ▼ ✕）
-    UIScrollView *row = [[UIScrollView alloc] initWithFrame:CGRectMake(8,32,bw-16, MAX(60, bh-250))];
-    row.backgroundColor = [UIColor colorWithWhite:0.05 alpha:0.6];
-    [[row layer] setCornerRadius:6];
-    CGFloat rowH = 30;
-    for (int i=0; i<(int)xkeComboEditing.count; i++) {
-        NSDictionary *it = xkeComboEditing[i];
-        CGFloat yy = 4 + i*(rowH+2);
-        UILabel *lab = [[UILabel alloc] initWithFrame:CGRectMake(8, yy, 130, rowH)];
-        lab.text = [NSString stringWithFormat:@"%d. %@", i+1, it[@"name"]];
-        lab.textColor = [UIColor colorWithRed:0.7 green:0.95 blue:0.75 alpha:1];
-        lab.font = [UIFont boldSystemFontOfSize:13];
-        [row addSubview:lab];
-        UIButton *up = XKECBtn(@"▲", 140, yy, 40, rowH, [UIColor whiteColor],
-             [UIColor colorWithRed:0.5 green:0.9 blue:0.6 alpha:1], self, @selector(moveSlotUp:));
-        up.tag = 1000+i; [row addSubview:up];
-        UIButton *dn = XKECBtn(@"▼", 184, yy, 40, rowH, [UIColor whiteColor],
-             [UIColor colorWithRed:0.5 green:0.9 blue:0.6 alpha:1], self, @selector(moveSlotDown:));
-        dn.tag = 1000+i; [row addSubview:dn];
-        UIButton *del = XKECBtn(@"✕", 228, yy, 44, rowH, [UIColor whiteColor],
-             [UIColor colorWithRed:1 green:0.45 blue:0.35 alpha:1], self, @selector(delSlot:));
-        del.tag = 1000+i; [row addSubview:del];
-    }
-    row.contentSize = CGSizeMake(bw-16, 8 + xkeComboEditing.count*(rowH+2));
-    [xkeComboPanel addSubview:row];
-
-    // 备注输入
-    xkeComboNoteTf = [[UITextField alloc] initWithFrame:CGRectMake(12, bh-180, bw-24,26)];
-    xkeComboNoteTf.borderStyle = UITextBorderStyleRoundedRect;
-    xkeComboNoteTf.backgroundColor = [UIColor whiteColor];
-    xkeComboNoteTf.font = [UIFont systemFontOfSize:12];
-    xkeComboNoteTf.placeholder = @"备注名（如：天策爆发循环）";
-    xkeComboNoteTf.text = [[NSUserDefaults standardUserDefaults] stringForKey:@"xke_ac_v159_lastnote"] ?: @"";
-    xkeComboNoteTf.delegate = self;
-    [xkeComboPanel addSubview:xkeComboNoteTf];
-
-    // v159：诊断 + 读取技能库 并排
-    [xkeComboPanel addSubview:XKECBtn(@"🔧槽位诊断", 12, bh-214, (bw-30)/2, 26,
-        [UIColor colorWithRed:1 green:0.55 blue:0.3 alpha:1],
-        [UIColor colorWithRed:1 green:0.55 blue:0.3 alpha:1], self, @selector(showSlotDiag:))];
-    [xkeComboPanel addSubview:XKECBtn(@"📋读取技能", 18+(bw-30)/2, bh-214, (bw-30)/2, 26,
-        [UIColor colorWithRed:1.0 green:0.8 blue:0.3 alpha:1],
-        [UIColor colorWithRed:1.0 green:0.8 blue:0.3 alpha:1], self, @selector(showSkillLibrary:))];
-    // v159：手填技能ID输入 + 添加按钮
-    xkeComboIdTf = [[UITextField alloc] initWithFrame:CGRectMake(12, bh-148, bw-96, 26)];
-    xkeComboIdTf.borderStyle = UITextBorderStyleRoundedRect;
-    xkeComboIdTf.backgroundColor = [UIColor whiteColor];
-    xkeComboIdTf.font = [UIFont systemFontOfSize:13];
-    xkeComboIdTf.placeholder = @"技能ID(如100010)或 名称=ID";
-    xkeComboIdTf.keyboardType = UIKeyboardTypeNumbersAndPunctuation;
-    xkeComboIdTf.delegate = self;
-    [xkeComboPanel addSubview:xkeComboIdTf];
-    [xkeComboPanel addSubview:XKECBtn(@"＋添加", bw-80, bh-148, 68, 26,
-        [UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1],
-        [UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1], self, @selector(addManualSkill:))];
-
-    // 操作按钮：从底部往上排，两行各30高，行距4，底部留8pt间隙，绝不超出面板
-    CGFloat btnH = 30, gapY = 4, bottomPad = 8;
-    CGFloat row2Y = bh - bottomPad - btnH;          // 第二行(应用/关闭)
-    CGFloat row1Y = row2Y - gapY - btnH;            // 第一行(保存/循环库)
-    [xkeComboPanel addSubview:XKECBtn(@"保存循环", 12, row1Y, (bw-30)/2, btnH,
-        [UIColor colorWithRed:0.95 green:0.78 blue:0.25 alpha:1],
-        [UIColor colorWithRed:0.95 green:0.78 blue:0.25 alpha:1], self, @selector(saveToLibrary:))];
-    [xkeComboPanel addSubview:XKECBtn(@"循环库", 18+(bw-30)/2, row1Y, (bw-30)/2, btnH,
-        [UIColor colorWithRed:0.4 green:0.75 blue:1.0 alpha:1],
-        [UIColor colorWithRed:0.4 green:0.75 blue:1.0 alpha:1], self, @selector(openLibrary:))];
-    [xkeComboPanel addSubview:XKECBtn(@"应用循环", 12, row2Y, (bw-30)/2, btnH,
-        [UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1],
-        [UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1], self, @selector(applyCurrent:))];
-    [xkeComboPanel addSubview:XKECBtn(@"关闭", 18+(bw-30)/2, row2Y, (bw-30)/2, btnH,
-        [UIColor lightGrayColor], [UIColor lightGrayColor], self, @selector(closeComboPanel:))];
-}
-
-#pragma mark 技能选择子面板
-- (void)openSkillPicker:(id)s {
-    NSString *tag = nil;
-    NSArray *skills = XKEComboReadSkills(&tag);
-    CGRect sf = [xkeWindow bounds];
-    CGFloat bw = MIN(300, sf.size.width-24);
-    CGFloat bh = MIN(420, sf.size.height-24);
-    CGFloat py = MAX(12, (sf.size.height-bh)/2);
-    xkeComboSkillPicker = [[UIView alloc] initWithFrame:CGRectMake((sf.size.width-bw)/2, py, bw, bh)];
-    [xkeComboSkillPicker setBackgroundColor:[UIColor colorWithRed:0.06 green:0.07 blue:0.11 alpha:0.99]];
-    [[xkeComboSkillPicker layer] setCornerRadius:10];
-    [[xkeComboSkillPicker layer] setBorderColor:[UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1].CGColor];
-    [[xkeComboSkillPicker layer] setBorderWidth:1.2];
-    [xkeWindow addSubview:xkeComboSkillPicker];
-    UIButton *xBtn2 = XKECBtn(@"✕", bw-34, 4, 28, 24, [UIColor whiteColor],
-        [UIColor colorWithRed:1 green:0.4 blue:0.35 alpha:1], self, @selector(closeSkillPicker:));
-    [xkeComboSkillPicker addSubview:xBtn2];
-
-    UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(8,6,bw-16,22)];
-    title.text = [NSString stringWithFormat:@"选择技能槽位（共%lu个，点一下加入循环）", (unsigned long)skills.count];
-    title.textColor = [UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1];
-    title.font = [UIFont boldSystemFontOfSize:12];
-    title.textAlignment = NSTextAlignmentCenter;
-    [xkeComboSkillPicker addSubview:title];
-
-    UIScrollView *list = [[UIScrollView alloc] initWithFrame:CGRectMake(8,32,bw-16,bh-80)];
-    list.backgroundColor = [UIColor clearColor];
-    CGFloat ly = 4;
-    if (skills.count == 0) {
-        UILabel *none = [[UILabel alloc] initWithFrame:CGRectMake(8,20,bw-32,60)];
-        none.text = @"没读到技能槽位。\n请先进战斗地图/练功房，再点『新建技能』重试";
-        none.textColor = [UIColor orangeColor]; none.font = [UIFont systemFontOfSize:11]; none.numberOfLines = 3;
-        [list addSubview:none]; ly = 80;
-    }
-    for (int i=0; i<(int)skills.count; i++) {
-        NSDictionary *it = skills[i];
-        NSString *t = [NSString stringWithFormat:@"%@  (ID %@)", it[@"name"], it[@"id"]];
-        UIButton *b = XKECBtn(t, 6, ly, bw-28, 32,
-            [UIColor whiteColor], [UIColor colorWithWhite:0.4 alpha:1], self, @selector(pickSkill:));
-        b.tag = 2000+i;
-        b.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
-        [list addSubview:b];
-        ly += 36;
-    }
-    list.contentSize = CGSizeMake(bw-16, ly+8);
-    [xkeComboSkillPicker addSubview:list];
-
-    [xkeComboSkillPicker addSubview:XKECBtn(@"关闭", 12, bh-42, bw-24, 32,
-        [UIColor lightGrayColor], [UIColor lightGrayColor], self, @selector(closeSkillPicker:))];
 }
 - (void)comboToast:(NSString *)msg {
     @try {
@@ -2452,296 +1753,161 @@ static void XKECStop(void) {
                        dispatch_get_main_queue(), ^{ [toast removeFromSuperview]; });
     } @catch (NSException *e) {}
 }
-// 一键载入全部技能栏槽位到循环（按顺序 1..N）
-- (void)loadAllSlots:(id)s {
-    gXKESkillCache = nil;   // v159：强制重新探测当前槽位
-    NSString *tag = nil;
-    NSArray *slots = XKEComboReadSkills(&tag);
-    if (!xkeComboEditing) xkeComboEditing = [NSMutableArray array];
-    [xkeComboEditing removeAllObjects];
-    [xkeComboEditing addObjectsFromArray:slots];
-    XKELog(@"连招 载入全部槽位 %lu 个", (unsigned long)slots.count);
-    [self comboToast:[NSString stringWithFormat:@"已载入 %lu 个槽位", (unsigned long)slots.count]];
-    [self rebuildComboPanel:nil];
+@end
+
+#pragma mark - ===== v187 抽屉式功能面板 + 长按固定到主屏 =====
+static NSArray *XKEDrawerItems(void) {
+    return @[
+      @{@"key":@"combo",    @"title":@"连招"},
+      @{@"key":@"wardrobe", @"title":@"装扮"},
+      @{@"key":@"list",     @"title":@"ID对照表"},
+      @{@"key":@"new",      @"title":@"新建侠客"},
+      @{@"key":@"hide",     @"title":@"隐藏全部"},
+    ];
 }
-- (void)pickSkill:(UIButton *)sender {
-    NSString *tag=nil;
-    NSArray *skills = XKEComboReadSkills(&tag);
-    NSInteger i = sender.tag - 2000;
-    if (i<0 || i>=(NSInteger)skills.count) return;
-    if (!xkeComboEditing) xkeComboEditing = [NSMutableArray array];
-    [xkeComboEditing addObject:skills[i]];   // ★ 不设上限，一直往后加
-    XKELog(@"连招 加入槽位 %@（当前%lu招）", skills[i][@"name"], (unsigned long)xkeComboEditing.count);
-    [self comboToast:[NSString stringWithFormat:@"已加 %@（共%lu招）", skills[i][@"name"], (unsigned long)xkeComboEditing.count]];
-    [self closeSkillPicker:nil];
-    [self rebuildComboPanel:nil];   // 重建设置面板显示技能按钮排
+static int XKEPinItemIndex(NSString *key) {
+    NSArray *items = XKEDrawerItems();
+    for (int i = 0; i < (int)items.count; i++)
+        if ([items[i][@"key"] isEqualToString:key]) return i;
+    return -1;
 }
-- (void)closeSkillPicker:(id)s {
-    [xkeComboSkillPicker removeFromSuperview]; xkeComboSkillPicker = nil;
+static NSArray *XKEPinKeys(void) {
+    NSString *s = [[NSUserDefaults standardUserDefaults] stringForKey:@"xke_pin_keys"];
+    return s.length ? [s componentsSeparatedByString:@","] : @[];
 }
-// v159：槽位诊断面板 - 列出11个槽位，点击测试CastSkill(槽位)
-- (void)showSlotDiag:(id)s {
-    if (xkeSlotDiagPanel) { [xkeSlotDiagPanel removeFromSuperview]; xkeSlotDiagPanel=nil; }
-    CGRect sf=[xkeWindow bounds];
-    CGFloat bw=MIN(300, sf.size.width-24);
-    CGFloat bh=MIN(440, sf.size.height-24);
-    CGFloat py=MAX(12,(sf.size.height-bh)/2);
-    xkeSlotDiagPanel=[[UIView alloc] initWithFrame:CGRectMake((sf.size.width-bw)/2,py,bw,bh)];
-    [xkeSlotDiagPanel setBackgroundColor:[UIColor colorWithRed:0.06 green:0.07 blue:0.11 alpha:0.99]];
-    [[xkeSlotDiagPanel layer] setCornerRadius:10];
-    [[xkeSlotDiagPanel layer] setBorderColor:[UIColor colorWithRed:1 green:0.55 blue:0.3 alpha:1].CGColor];
-    [[xkeSlotDiagPanel layer] setBorderWidth:1.2];
-    [xkeWindow addSubview:xkeSlotDiagPanel];
-    [xkeSlotDiagPanel addSubview:XKECBtn(@"✕",bw-34,4,28,24,[UIColor whiteColor],
-        [UIColor colorWithRed:1 green:0.4 blue:0.35 alpha:1],self,@selector(closeSlotDiag:))];
-    UILabel *tt=[[UILabel alloc] initWithFrame:CGRectMake(8,6,bw-50,34)];
-    tt.text=@"槽位诊断：点一个，看角色放哪个技能\n(日志记 OK/FAIL)";
-    tt.textColor=[UIColor colorWithRed:1 green:0.55 blue:0.3 alpha:1];
-    tt.font=[UIFont boldSystemFontOfSize:11]; tt.numberOfLines=2; tt.textAlignment=NSTextAlignmentCenter;
-    [xkeSlotDiagPanel addSubview:tt];
-    NSArray *labels=@[@"槽位1(技能1)",@"槽位2(技能2)",@"槽位3(技能3)",@"槽位4(技能4)",
-                      @"槽位5(触发1)",@"槽位6(触发2)",@"槽位7(触发3)",
-                      @"槽位8(普攻)",@"槽位9(防御)",@"槽位10(羁绊)",@"槽位11(跳跃)"];
-    UIScrollView *list=[[UIScrollView alloc] initWithFrame:CGRectMake(8,44,bw-16,bh-90)];
-    CGFloat ly=4;
-    for (int i=0;i<(int)labels.count;i++) {
-        UIButton *b=XKECBtn(labels[i],6,ly,bw-28,30,[UIColor whiteColor],
-            [UIColor colorWithRed:0.5 green:0.8 blue:0.5 alpha:1],self,@selector(testCastSlot:));
-        b.tag=4000+(i+1);  // 槽位号 1..11
-        [list addSubview:b]; ly+=34;
-    }
-    list.contentSize=CGSizeMake(bw-16,ly+8);
-    [xkeSlotDiagPanel addSubview:list];
-    [xkeSlotDiagPanel addSubview:XKECBtn(@"关闭",12,bh-42,bw-24,32,[UIColor lightGrayColor],
-        [UIColor lightGrayColor],self,@selector(closeSlotDiag:))];
+static void XKEPinKeysSet(NSArray *a) {
+    [[NSUserDefaults standardUserDefaults] setObject:[a componentsJoinedByString:@","] forKey:@"xke_pin_keys"];
+    [[NSUserDefaults standardUserDefaults] synchronize];
 }
-- (void)testCastSlot:(UIButton *)sender {
-    int slot=(int)sender.tag-4000;
-    NSString *lua=[NSString stringWithFormat:
-      @"local ok=pcall(function() Lua2CS.CastSkill(%d) end) if ok then return '1' end "
-       "local ok2=pcall(function() SkillData.CastSkill(%d,1) end) if ok2 then return '1' end return '0'", slot, slot];
-    NSString *r=nil;
-    @try { r=XKELuaStr(lua); } @catch (NSException *e) { r=[e reason]; }
-    XKELog(@"槽位诊断: CastSkill(槽位%d) -> %@", slot, r ?: @"nil");
-    [self comboToast:[NSString stringWithFormat:@"槽位%d -> %@", slot, r ?: @"nil"]];
+static void XKEXToast(NSString *msg) {
+    @try {
+        UILabel *toast = [[UILabel alloc] initWithFrame:CGRectMake(0, [xkeWindow bounds].size.height*0.42,
+                            [xkeWindow bounds].size.width, 40)];
+        toast.text = msg;
+        toast.textColor = [UIColor whiteColor];
+        toast.backgroundColor = [UIColor colorWithWhite:0 alpha:0.85];
+        toast.textAlignment = NSTextAlignmentCenter;
+        toast.font = [UIFont boldSystemFontOfSize:15];
+        [xkeWindow addSubview:toast];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5*NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{ [toast removeFromSuperview]; });
+    } @catch (NSException *e) {}
 }
-- (void)closeSlotDiag:(id)s {
-    [xkeSlotDiagPanel removeFromSuperview]; xkeSlotDiagPanel=nil;
+static void XKEDoToggleCombo(void) {
+    if (xkeComboHelper) [xkeComboHelper toggleCombo:nil];
 }
-// v159：读取当前侠客技能库（用已验证的 SkillRecipeList 读真实技能ID）
-- (void)showSkillLibrary:(id)s {
-    // 用已验证的 Lua：读 cp.SkillRecipeList 每个元素的 Id
-    NSString *lua = @"local ok,cp=pcall(function() return UserData.GetLocalCaptainCardPlayer() end) "
-      "if not ok or not cp then return '' end "
-      "local orl,rl=pcall(function() return cp.SkillRecipeList end) "
-      "if not orl or type(rl)~='table' then return '' end "
-      "local out={} for k,v in pairs(rl) do local id=nil "
-      "for _,f in ipairs({'Id','ID','RecipeID','recipeId','SkillID','skillId','id'}) do "
-      "local ok2,val=pcall(function() return v[f] end) if ok2 and val and tonumber(val) then id=tonumber(val) break end end "
-      "if id and id>1000 then out[#out+1]=tostring(id) end end "
-      "return table.concat(out,',')";
-    NSString *csv = nil;
-    @try { csv = XKELuaStr(lua); } @catch (NSException *e) {}
-    NSMutableArray *items = [NSMutableArray array];
-    int idx=1;
-    for (NSString *part in [csv componentsSeparatedByString:@","]) {
-        int sid = [part intValue];
-        if (sid>1000) {
-            [items addObject:@{@"id":@(sid), @"name":[NSString stringWithFormat:@"技能%d-%d", ((idx-1)/3)+1, ((idx-1)%3)+1]}];
-            idx++;
+static void XKEDoOpenWardrobe(void) {
+    if (xkeWardrobeHelper) [xkeWardrobeHelper open:nil];
+}
+static void XKEAddPinnedButton(int idx) {
+    NSArray *items = XKEDrawerItems();
+    if (idx < 0 || idx >= (int)items.count) return;
+    NSDictionary *it = items[idx];
+    NSString *key = it[@"key"];
+    UIFont *f = [UIFont boldSystemFontOfSize:14];
+    CGFloat w = [it[@"title"] sizeWithAttributes:@{NSFontAttributeName:f}].width + 14;
+    XKEDragBtn *b = [XKEDragBtn buttonWithType:UIButtonTypeCustom];
+    [b setFrame:CGRectMake(0, 0, w, 26)];
+    [b setTitle:it[@"title"] forState:UIControlStateNormal];
+    [b setTitleColor:[UIColor colorWithRed:0.55 green:0.85 blue:1 alpha:1] forState:UIControlStateNormal];
+    [b setBackgroundColor:[UIColor colorWithWhite:0.15 alpha:0.8]];
+    [[b layer] setCornerRadius:5];
+    [[b layer] setBorderColor:[UIColor colorWithRed:0.55 green:0.85 blue:1 alpha:1].CGColor];
+    [[b layer] setBorderWidth:1.5];
+    [b.titleLabel setFont:f];
+    b.tag = idx;
+    [b addTarget:xkeHelper action:@selector(drawerItemTap:) forControlEvents:UIControlEventTouchUpInside];
+    NSString *pk = [NSString stringWithFormat:@"xke_pin_pos_%@", key];
+    [(XKEDragBtn *)b setPosKey:pk];
+    CGPoint c = CGPointMake(80, 120 + idx*32);
+    NSString *ps = [[NSUserDefaults standardUserDefaults] stringForKey:pk];
+    if (ps) { NSArray *a=[ps componentsSeparatedByString:@","]; if (a.count==2) c=CGPointMake([a[0] floatValue],[a[1] floatValue]); }
+    [b setCenter:c];
+    UILongPressGestureRecognizer *lp = [[UILongPressGestureRecognizer alloc] initWithTarget:xkeHelper action:@selector(pinLong:)];
+    [lp setMinimumPressDuration:0.7];
+    [b addGestureRecognizer:lp];
+    [b addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:b action:@selector(onPan:)]];
+    [xkePass addSubview:b];
+    if (xkePinnedBtns) [xkePinnedBtns addObject:b];
+    if ([key isEqualToString:@"combo"]) {
+        xkeComboBtn = b;   // 连招开关按钮（标题随状态更新）
+        if (gXKEComboRunning) {
+            [b setTitle:@"■停止" forState:UIControlStateNormal];
+            [b setTitleColor:[UIColor colorWithRed:1.0 green:0.45 blue:0.35 alpha:1] forState:UIControlStateNormal];
         }
     }
-    xkeSkillLibItems = items;
-    XKELog(@"技能库读取 %lu 个: %@", (unsigned long)items.count, csv ?: @"nil");
-    if (xkeSkillLibPanel) { [xkeSkillLibPanel removeFromSuperview]; xkeSkillLibPanel=nil; }
-    CGRect sf=[xkeWindow bounds];
-    CGFloat bw=MIN(300, sf.size.width-24);
-    CGFloat bh=MIN(420, sf.size.height-24);
-    CGFloat py=MAX(12,(sf.size.height-bh)/2);
-    xkeSkillLibPanel=[[UIView alloc] initWithFrame:CGRectMake((sf.size.width-bw)/2,py,bw,bh)];
-    [xkeSkillLibPanel setBackgroundColor:[UIColor colorWithRed:0.06 green:0.07 blue:0.11 alpha:0.99]];
-    [[xkeSkillLibPanel layer] setCornerRadius:10];
-    [[xkeSkillLibPanel layer] setBorderColor:[UIColor colorWithRed:1 green:0.8 blue:0.3 alpha:1].CGColor];
-    [[xkeSkillLibPanel layer] setBorderWidth:1.2];
-    [xkeWindow addSubview:xkeSkillLibPanel];
-    [xkeSkillLibPanel addSubview:XKECBtn(@"✕",bw-34,4,28,24,[UIColor whiteColor],
-        [UIColor colorWithRed:1 green:0.4 blue:0.35 alpha:1],self,@selector(closeSkillLib:))];
-    UILabel *tt=[[UILabel alloc] initWithFrame:CGRectMake(8,6,bw-50,22)];
-    tt.text=[NSString stringWithFormat:@"当前技能 (%lu个,点选加入)",(unsigned long)items.count];
-    tt.textColor=[UIColor colorWithRed:1 green:0.8 blue:0.3 alpha:1];
-    tt.font=[UIFont boldSystemFontOfSize:12]; tt.textAlignment=NSTextAlignmentCenter;
-    [xkeSkillLibPanel addSubview:tt];
-    UIScrollView *list=[[UIScrollView alloc] initWithFrame:CGRectMake(8,32,bw-16,bh-80)];
-    CGFloat ly=4;
-    for (int i=0;i<(int)items.count;i++) {
-        UIButton *b=XKECBtn([NSString stringWithFormat:@"%@ (ID %@)",items[i][@"name"],items[i][@"id"]],
-            6,ly,bw-28,32,[UIColor whiteColor],[UIColor colorWithWhite:0.4 alpha:1],self,@selector(addFromLibrary:));
-        b.tag=3000+i; b.contentHorizontalAlignment=UIControlContentHorizontalAlignmentLeft;
-        [list addSubview:b]; ly+=36;
-    }
-    list.contentSize=CGSizeMake(bw-16,ly+8);
-    [xkeSkillLibPanel addSubview:list];
-    if (!items.count) {
-        UILabel *none=[[UILabel alloc] initWithFrame:CGRectMake(10,50,bw-30,60)];
-        none.text=@"没读到技能。请进战斗地图后重试。"; none.textColor=[UIColor orangeColor];
-        none.font=[UIFont systemFontOfSize:11]; none.numberOfLines=2;
-        [xkeSkillLibPanel addSubview:none];
-    }
 }
-- (void)addFromLibrary:(UIButton *)sender {
-    NSInteger i=sender.tag-3000;
-    if (i<0 || i>=(NSInteger)xkeSkillLibItems.count) return;
-    if (!xkeComboEditing) xkeComboEditing=[NSMutableArray array];
-    [xkeComboEditing addObject:xkeSkillLibItems[i]];
-    XKELog(@"连招 从技能库加入 %@ ID%@ 当前%lu招",xkeSkillLibItems[i][@"name"],xkeSkillLibItems[i][@"id"],(unsigned long)xkeComboEditing.count);
-    [self comboToast:[NSString stringWithFormat:@"已加 %@（共%lu招）",xkeSkillLibItems[i][@"name"],(unsigned long)xkeComboEditing.count]];
-    [self closeSkillLib:nil];
-    [self rebuildComboPanel:nil];
+static void XKECloseDrawer(void) {
+    [xkeDrawerMask removeFromSuperview];
+    xkeDrawerMask = nil;
+    gHit.overlayActive = NO;
 }
-- (void)closeSkillLib:(id)s {
-    [xkeSkillLibPanel removeFromSuperview]; xkeSkillLibPanel=nil;
-}
-// v159：手填技能ID添加到循环
-- (void)addManualSkill:(id)s {
-    NSString *raw = [xkeComboIdTf.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
-    if (!raw.length) { [self comboToast:@"请先填技能ID"]; return; }
-    NSString *name = nil;
-    NSString *idStr = raw;
-    NSRange eq = [raw rangeOfString:@"="];
-    if (eq.location != NSNotFound) {
-        name = [raw substringToIndex:eq.location];
-        idStr = [raw substringFromIndex:eq.location+1];
-    }
-    int sid = [idStr intValue];
-    if (sid <= 0) { [self comboToast:@"ID必须是数字"]; return; }
-    if (!xkeComboEditing) xkeComboEditing = [NSMutableArray array];
-    [xkeComboEditing addObject:@{@"id":@(sid), @"name":name ?: [NSString stringWithFormat:@"技能%d", sid]}];
-    xkeComboIdTf.text = @"";
-    XKELog(@"连招 添加技能 %d(%@) 当前%lu招", sid, name ?: @"?", (unsigned long)xkeComboEditing.count);
-    [self comboToast:[NSString stringWithFormat:@"已加 %d（共%lu招）", sid, (unsigned long)xkeComboEditing.count]];
-    [self rebuildComboPanel:nil];
-}
-- (void)moveSlotUp:(id)sender {
-    NSInteger i = ((UIButton *)sender).tag - 1000;
-    if (i<=0 || i>=(NSInteger)xkeComboEditing.count) return;
-    [xkeComboEditing exchangeObjectAtIndex:i withObjectAtIndex:i-1];
-    [self rebuildComboPanel:nil];
-}
-- (void)moveSlotDown:(id)sender {
-    NSInteger i = ((UIButton *)sender).tag - 1000;
-    if (i<0 || i>=(NSInteger)xkeComboEditing.count-1) return;
-    [xkeComboEditing exchangeObjectAtIndex:i withObjectAtIndex:i+1];
-    [self rebuildComboPanel:nil];
-}
-- (void)delSlot:(id)sender {
-    NSInteger i = ((UIButton *)sender).tag - 1000;
-    if (i<0 || i>=(NSInteger)xkeComboEditing.count) return;
-    [xkeComboEditing removeObjectAtIndex:i];
-    [self rebuildComboPanel:nil];
-}
-- (void)tapSkillBtn:(UIButton *)sender {
-    NSInteger i = sender.tag - 1000;
-    if (i<0 || i>=(NSInteger)xkeComboEditing.count) return;
-    NSDictionary *it = xkeComboEditing[i];
-    NSString *msg = [NSString stringWithFormat:@"技能 %ld：%@（ID %@）\n再点一次删除", (long)(i+1), it[@"name"], it[@"id"]];
-    XKELog(@"%@", msg);
-    // 二次点击删除：用按钮标题标记
-    if ([sender.titleLabel.text hasPrefix:@"✕"]) {
-        [xkeComboEditing removeObjectAtIndex:i];
-        [self rebuildComboPanel:nil];
-    } else {
-        [sender setTitle:[NSString stringWithFormat:@"✕%ld.%@", (long)(i+1), it[@"name"]]
-                forState:UIControlStateNormal];
-        [sender setTitleColor:[UIColor colorWithRed:1 green:0.45 blue:0.35 alpha:1] forState:UIControlStateNormal];
-    }
-}
-
-#pragma mark 保存 / 循环库
-- (void)applyCurrent:(id)s {
-    NSString *ch = XKEComboChar();
-    XKEComboSaveCurrent(ch, xkeComboEditing);
-    XKELog(@"连招 应用 %lu 招：%@", (unsigned long)xkeComboEditing.count, XKEComboEncodeSkills(xkeComboEditing));
-    [self closeComboPanel:nil];
-}
-- (void)saveToLibrary:(id)s {
-    if (!xkeComboEditing.count) { XKELog(@"连招 循环为空，未保存"); return; }
-    NSString *note = xkeComboNoteTf.text.length ? xkeComboNoteTf.text : @"未命名循环";
-    NSMutableArray *lib = XKEComboLibrary();
-    [lib addObject:@{@"note":note, @"char":XKEComboChar(),
-                     @"data":XKEComboEncodeSkills(xkeComboEditing),
-                     @"ts":[NSDate date].description}];
-    XKEComboLibSave(lib);
-    [[NSUserDefaults standardUserDefaults] setObject:note forKey:@"xke_ac_v159_lastnote"];
-    [[NSUserDefaults standardUserDefaults] synchronize];
-    XKELog(@"连招 已存入循环库：%@（%lu招，库内%lu套）", note,
-           (unsigned long)xkeComboEditing.count, (unsigned long)lib.count);
-    [self closeComboPanel:nil];
-}
-- (void)openLibrary:(id)s {
+static void XKEOpenDrawer(void) {
+    if (xkeDrawerMask || gHit.overlayActive) return;
     CGRect sf = [xkeWindow bounds];
-    CGFloat bw = MIN(300, sf.size.width-24);
-    CGFloat bh = MIN(420, sf.size.height-24);
-    CGFloat py = MAX(12, (sf.size.height-bh)/2);
-    xkeComboLibPanel = [[UIView alloc] initWithFrame:CGRectMake((sf.size.width-bw)/2, py, bw, bh)];
-    [xkeComboLibPanel setBackgroundColor:[UIColor colorWithRed:0.06 green:0.07 blue:0.11 alpha:0.99]];
-    [[xkeComboLibPanel layer] setCornerRadius:10];
-    [[xkeComboLibPanel layer] setBorderColor:[UIColor colorWithRed:0.4 green:0.75 blue:1 alpha:1].CGColor];
-    [[xkeComboLibPanel layer] setBorderWidth:1.2];
-    [xkeWindow addSubview:xkeComboLibPanel];
-    UIButton *xBtn3 = XKECBtn(@"✕", bw-34, 4, 28, 24, [UIColor whiteColor],
-        [UIColor colorWithRed:1 green:0.4 blue:0.35 alpha:1], self, @selector(closeLibrary:));
-    [xkeComboLibPanel addSubview:xBtn3];
-    UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(8,6,bw-16,22)];
-    title.text = @"循环库（点一套载入）"; title.textColor=[UIColor colorWithRed:0.4 green:0.75 blue:1 alpha:1];
-    title.font=[UIFont boldSystemFontOfSize:13]; title.textAlignment=NSTextAlignmentCenter;
-    [xkeComboLibPanel addSubview:title];
-    UIScrollView *list = [[UIScrollView alloc] initWithFrame:CGRectMake(8,32,bw-16,bh-80)];
-    NSMutableArray *lib = XKEComboLibrary();
-    CGFloat ly=4;
-    if (!lib.count) {
-        UILabel *none=[[UILabel alloc] initWithFrame:CGRectMake(8,20,bw-32,50)];
-        none.text=@"(空) 先在设置里保存一套循环"; none.textColor=[UIColor lightGrayColor]; none.font=[UIFont systemFontOfSize:11];
-        [list addSubview:none]; ly=70;
+    xkeDrawerMask = [[UIView alloc] initWithFrame:sf];
+    xkeDrawerMask.backgroundColor = [UIColor colorWithWhite:0 alpha:0.45];
+    [xkeWindow addSubview:xkeDrawerMask];
+    gHit.overlayActive = YES;
+    UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:xkeHelper action:@selector(drawerMaskTap:)];
+    [tap setCancelsTouchesInView:NO];
+    [xkeDrawerMask addGestureRecognizer:tap];
+
+    NSArray *items = XKEDrawerItems();
+    CGFloat pw = 300, rowH = 46;
+    CGFloat ph = 40 + items.count * rowH + 10;
+    CGFloat x0 = (sf.size.width - pw) / 2;
+    CGFloat y0 = (sf.size.height - ph) / 2;
+    UIView *box = [[UIView alloc] initWithFrame:CGRectMake(x0, y0, pw, ph)];
+    box.backgroundColor = [UIColor colorWithRed:0.08 green:0.09 blue:0.13 alpha:0.98];
+    [[box layer] setCornerRadius:10];
+    [[box layer] setBorderColor:[UIColor colorWithRed:0.95 green:0.78 blue:0.25 alpha:1].CGColor];
+    [[box layer] setBorderWidth:1.2];
+    [xkeDrawerMask addSubview:box];
+
+    UILabel *t = [[UILabel alloc] initWithFrame:CGRectMake(10, 6, pw-50, 22)];
+    t.text = @"功能抽屉（长按一项 = 固定到主屏）";
+    t.textColor = [UIColor colorWithRed:0.95 green:0.78 blue:0.25 alpha:1];
+    t.font = [UIFont boldSystemFontOfSize:12];
+    [box addSubview:t];
+    UIButton *x = [UIButton buttonWithType:UIButtonTypeSystem];
+    [x setFrame:CGRectMake(pw-34, 4, 28, 24)];
+    [x setTitle:@"✕" forState:UIControlStateNormal];
+    [x setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    [x setBackgroundColor:[UIColor colorWithRed:0.75 green:0.15 blue:0.15 alpha:1]];
+    [[x layer] setCornerRadius:5];
+    [x addTarget:xkeHelper action:@selector(closeDrawer:) forControlEvents:UIControlEventTouchUpInside];
+    [box addSubview:x];
+
+    NSArray *pins = XKEPinKeys();
+    for (int i = 0; i < (int)items.count; i++) {
+        NSDictionary *it = items[i];
+        CGFloat yy = 36 + i * rowH;
+        UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
+        [b setFrame:CGRectMake(10, yy, pw-20, 38)];
+        [b setBackgroundColor:[UIColor colorWithWhite:0.15 alpha:0.95]];
+        [[b layer] setCornerRadius:6];
+        [[b layer] setBorderColor:[UIColor colorWithRed:0.45 green:0.6 blue:0.8 alpha:1].CGColor];
+        [[b layer] setBorderWidth:1];
+        BOOL pinned = [pins containsObject:it[@"key"]];
+        [b setTitle:[NSString stringWithFormat:@"%@%@", it[@"title"], pinned ? @"  ✓已固定" : @""]
+            forState:UIControlStateNormal];
+        [b setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+        [b.titleLabel setFont:[UIFont boldSystemFontOfSize:14]];
+        b.tag = i;
+        [b addTarget:xkeHelper action:@selector(drawerItemTap:) forControlEvents:UIControlEventTouchUpInside];
+        UILongPressGestureRecognizer *lp = [[UILongPressGestureRecognizer alloc] initWithTarget:xkeHelper action:@selector(drawerItemLong:)];
+        [lp setMinimumPressDuration:0.6];
+        [b addGestureRecognizer:lp];
+        [box addSubview:b];
     }
-    for (int i=0;i<(int)lib.count;i++) {
-        NSDictionary *d=lib[i];
-        NSArray *sk=XKEComboParseSkills(d[@"data"]);
-        NSString *t=[NSString stringWithFormat:@"%@ · %lu招 · %@", d[@"note"], (unsigned long)sk.count, d[@"char"]];
-        UIButton *b=XKECBtn(t,6,ly,bw-28,32,[UIColor whiteColor],[UIColor colorWithWhite:0.4 alpha:1],self,@selector(loadLibrary:));
-        b.tag=3000+i;
-        [list addSubview:b]; ly+=36;
-    }
-    list.contentSize=CGSizeMake(bw-16,ly+8);
-    [xkeComboLibPanel addSubview:list];
-    [xkeComboLibPanel addSubview:XKECBtn(@"关闭",12,bh-42,bw-24,32,[UIColor lightGrayColor],[UIColor lightGrayColor],self,@selector(closeLibrary:))];
 }
-- (void)loadLibrary:(UIButton *)sender {
-    NSInteger i=sender.tag-3000;
-    NSMutableArray *lib=XKEComboLibrary();
-    if (i<0||i>=(NSInteger)lib.count) return;
-    NSDictionary *d=lib[i];
-    xkeComboEditing=[XKEComboParseSkills(d[@"data"]) mutableCopy];
-    XKEComboSaveCurrent(XKEComboChar(), xkeComboEditing);
-    if (d[@"note"]) [[NSUserDefaults standardUserDefaults] setObject:d[@"note"] forKey:@"xke_ac_v159_lastnote"];
-    [[NSUserDefaults standardUserDefaults] synchronize];
-    XKELog(@"连招 从循环库载入：%@", d[@"note"]);
-    [self closeLibrary:nil];
-    [self rebuildComboPanel:nil];
-}
-- (void)closeLibrary:(id)s { [xkeComboLibPanel removeFromSuperview]; xkeComboLibPanel=nil; }
-- (void)closeComboPanel:(id)s {
-    [xkeComboNoteTf resignFirstResponder];
-    [xkeComboPanel removeFromSuperview]; xkeComboPanel=nil;
-    [xkeComboSkillPicker removeFromSuperview]; xkeComboSkillPicker=nil;
-    [xkeComboLibPanel removeFromSuperview]; xkeComboLibPanel=nil;
-    gHit.overlayActive=NO;
-}
-@end
 
 static void XKEBuildUI(void) {
     if (xkeWindow) return;
     if (!xkeHelper) xkeHelper = [[XKEHelper alloc] init];
     if (!xkeWardrobeHelper) xkeWardrobeHelper = [[XKEWardrobeHelper alloc] init];
+    if (!xkeComboHelper) xkeComboHelper = [[XKEComboHelper alloc] init];
     CGSize ls = XKERealSizeLocal();
     UIWindowScene *scene = XKERealSceneLocal();
     CGRect realBounds = CGRectMake(0, 0, ls.width, ls.height);
@@ -2764,138 +1930,39 @@ static void XKEBuildUI(void) {
     if (n < 0) n = 0; if (n > 12) n = 12;
     for (int i = 0; i < n; i++) XKEAddHeroButton(i);
 
-    // 按文字宽度算按钮宽度，贴合文字一圈（★ 字号大四号 10→14）
+    // ★ v187：抽屉式主界面 —— 侠客按钮 + ☰功能抽屉 + 已固定的功能按钮
     UIFont *fSmall = [UIFont boldSystemFontOfSize:14];
-    UIFont *fMid   = [UIFont boldSystemFontOfSize:14];
-    CGFloat (^fitW)(NSString *, UIFont *, CGFloat) = ^CGFloat(NSString *t, UIFont *f, CGFloat pad) {
-        return [t sizeWithAttributes:@{NSFontAttributeName:f}].width + pad;
-    };
-    CGFloat lh = 26;   // 外框缩小，文字字号不变
-    CGFloat lw = fitW(@"ID对照表", fSmall, 8);
-    CGFloat ww = fitW(@"装扮", fSmall, 8);
-    CGFloat nw = fitW(@"新建", fSmall, 8);
-    CGFloat hw = fitW(@"隐藏", fSmall, 8);
-    CGFloat gap = 6;
+    CGFloat lh = 26;
+    // 抽屉按钮
+    xkeDrawerBtn = [XKEDragBtn buttonWithType:UIButtonTypeCustom];
+    CGFloat dw = 64;
+    [xkeDrawerBtn setFrame:CGRectMake(0, 0, dw, lh)];
+    CGPoint dc = CGPointMake(12 + dw/2, 12 + lh/2);
+    NSString *dps = [[NSUserDefaults standardUserDefaults] stringForKey:@"xke_drawer_pos"];
+    if (dps) { NSArray *a=[dps componentsSeparatedByString:@","]; if (a.count==2) dc=CGPointMake([a[0] floatValue],[a[1] floatValue]); }
+    [xkeDrawerBtn setCenter:dc];
+    [(XKEDragBtn *)xkeDrawerBtn setPosKey:@"xke_drawer_pos"];
+    [xkeDrawerBtn setTitle:@"☰ 功能" forState:UIControlStateNormal];
+    [xkeDrawerBtn setTitleColor:[UIColor colorWithRed:0.95 green:0.78 blue:0.25 alpha:1] forState:UIControlStateNormal];
+    [xkeDrawerBtn setBackgroundColor:[UIColor colorWithWhite:0.15 alpha:0.85]];
+    [[xkeDrawerBtn layer] setCornerRadius:5];
+    [[xkeDrawerBtn layer] setBorderColor:[UIColor colorWithRed:0.95 green:0.78 blue:0.25 alpha:1].CGColor];
+    [[xkeDrawerBtn layer] setBorderWidth:1.5];
+    [xkeDrawerBtn.titleLabel setFont:fSmall];
+    [xkeDrawerBtn addTarget:xkeHelper action:@selector(openDrawer:) forControlEvents:UIControlEventTouchUpInside];
+    [xkeDrawerBtn addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:xkeDrawerBtn action:@selector(onPan:)]];
+    [xkePass addSubview:xkeDrawerBtn];
 
-    // ★ 四个按钮作为一整组水平居中（隐藏按钮也计入）
-    CGFloat totalW = hw + gap + ww + gap + lw + gap + nw;
-    CGFloat leftX = (ls.width - totalW) / 2;
-    CGPoint lc = CGPointMake(leftX + hw + gap + ww + gap + lw/2, ls.height*0.033);
-    NSString *lps = [[NSUserDefaults standardUserDefaults] stringForKey:@"xke_list_pos2"];
-    if (lps) {
-        NSArray *a = [lps componentsSeparatedByString:@","];
-        if (a.count == 2) lc = CGPointMake([a[0] floatValue], [a[1] floatValue]);
+    // 已固定的功能按钮（长按抽屉里的项可固定到主屏；长按固定按钮可取消）
+    xkePinnedBtns = [NSMutableArray array];
+    NSUserDefaults *ud0 = [NSUserDefaults standardUserDefaults];
+    if ([ud0 objectForKey:@"xke_pin_keys"] == nil) {
+        XKEPinKeysSet(@[@"combo", @"wardrobe"]);   // 首次默认固定 连招+装扮
     }
-    lc.x = MAX(lw/2, MIN(lc.x, ls.width-lw/2));
-    lc.y = MAX(lh/2, MIN(lc.y, ls.height-lh/2));
-    xkeListBtn = [XKEDragBtn buttonWithType:UIButtonTypeCustom];
-    [xkeListBtn setFrame:CGRectMake(0,0,lw,lh)];
-    [xkeListBtn setCenter:lc];
-    [(XKEDragBtn *)xkeListBtn setPosKey:@"xke_list_pos2"];
-    [xkeListBtn setTitle:@"ID对照表" forState:UIControlStateNormal];
-    [xkeListBtn setTitleColor:[UIColor colorWithRed:0.95 green:0.78 blue:0.25 alpha:1] forState:UIControlStateNormal];
-    [xkeListBtn setBackgroundColor:[UIColor colorWithWhite:0.15 alpha:0.8]];
-    [[xkeListBtn layer] setCornerRadius:5];
-    [[xkeListBtn layer] setBorderColor:[UIColor colorWithRed:0.95 green:0.78 blue:0.25 alpha:1].CGColor];
-    [[xkeListBtn layer] setBorderWidth:1.5];
-    [[xkeListBtn titleLabel] setFont:fSmall];
-    [xkeListBtn addTarget:xkeHelper action:@selector(listHeroes:) forControlEvents:UIControlEventTouchUpInside];
-    [xkeListBtn addGestureRecognizer:[[UIPanGestureRecognizer alloc]
-                                      initWithTarget:xkeListBtn action:@selector(onPan:)]];
-    // ★ 绿字描述已按需求删除
-    [xkePass addSubview:xkeListBtn];
-
-    // 「装扮」按钮（ID 对照表左边，贴文字）
-    xkeWardBtn = [XKEDragBtn buttonWithType:UIButtonTypeCustom];
-    CGFloat wardX = lc.x - lw/2 - gap - ww;
-    NSString *wps = [[NSUserDefaults standardUserDefaults] stringForKey:@"xke_ward_pos2"];
-    if (wps) { NSArray *a=[wps componentsSeparatedByString:@","]; if (a.count==2) wardX=[a[0] floatValue]-ww/2; }
-    [xkeWardBtn setFrame:CGRectMake(wardX, lc.y - lh/2, ww, lh)];
-    [(XKEDragBtn *)xkeWardBtn setPosKey:@"xke_ward_pos2"];
-    [xkeWardBtn setTitle:@"装扮" forState:UIControlStateNormal];
-    [xkeWardBtn setTitleColor:[UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1] forState:UIControlStateNormal];
-    [xkeWardBtn setBackgroundColor:[UIColor colorWithWhite:0.15 alpha:0.8]];
-    [[xkeWardBtn layer] setCornerRadius:5];
-    [[xkeWardBtn layer] setBorderColor:[UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1].CGColor];
-    [[xkeWardBtn layer] setBorderWidth:1.5];
-    [[xkeWardBtn titleLabel] setFont:fSmall];
-    [xkeWardBtn addTarget:xkeWardrobeHelper action:@selector(open:) forControlEvents:UIControlEventTouchUpInside];
-    [xkeWardBtn addGestureRecognizer:[[UIPanGestureRecognizer alloc]
-                                      initWithTarget:xkeWardBtn action:@selector(onPan:)]];
-    [xkePass addSubview:xkeWardBtn];
-
-    // 「新建」按钮：★ 放到 ID 对照表右边，不可移动（长按动态添加）
-    xkeNewBtn = [XKEDragBtn buttonWithType:UIButtonTypeCustom];
-    CGFloat newX = lc.x + lw/2 + gap;
-    NSString *nps = [[NSUserDefaults standardUserDefaults] stringForKey:@"xke_new_pos2"];
-    if (nps) { NSArray *a=[nps componentsSeparatedByString:@","]; if (a.count==2) newX=[a[0] floatValue]-nw/2; }
-    [xkeNewBtn setFrame:CGRectMake(newX, lc.y - lh/2, nw, lh)];
-    [(XKEDragBtn *)xkeNewBtn setPosKey:@"xke_new_pos2"];
-    [xkeNewBtn setTitle:@"新建" forState:UIControlStateNormal];
-    [xkeNewBtn setTitleColor:[UIColor colorWithRed:0.35 green:0.65 blue:1.0 alpha:1] forState:UIControlStateNormal];  // 蓝色，与绿色装扮区分
-    [xkeNewBtn setBackgroundColor:[UIColor colorWithWhite:0.15 alpha:0.85]];
-    [[xkeNewBtn layer] setCornerRadius:5];
-    [[xkeNewBtn layer] setBorderColor:[UIColor colorWithRed:0.35 green:0.65 blue:1.0 alpha:1].CGColor];
-    [[xkeNewBtn layer] setBorderWidth:1.5];
-    [[xkeNewBtn titleLabel] setFont:fSmall];
-    UILongPressGestureRecognizer *nlp = [[UILongPressGestureRecognizer alloc]
-                                         initWithTarget:xkeHelper action:@selector(onNewLong:)];
-    [nlp setMinimumPressDuration:0.7];
-    [xkeNewBtn addGestureRecognizer:nlp];
-    [xkeNewBtn addGestureRecognizer:[[UIPanGestureRecognizer alloc]
-                                     initWithTarget:xkeNewBtn action:@selector(onPan:)]];
-    [xkePass addSubview:xkeNewBtn];
-
-    // ★「隐藏」按钮：装扮按钮左边；长按隐藏全部按键（含自己），按音量键恢复
-    xkeHideBtn = [XKEDragBtn buttonWithType:UIButtonTypeCustom];
-    CGFloat hideX = wardX - gap - hw;
-    NSString *hps = [[NSUserDefaults standardUserDefaults] stringForKey:@"xke_hide_pos"];
-    if (hps) { NSArray *a=[hps componentsSeparatedByString:@","]; if (a.count==2) hideX=[a[0] floatValue]-hw/2; }
-    [xkeHideBtn setFrame:CGRectMake(hideX, lc.y - lh/2, hw, lh)];
-    [(XKEDragBtn *)xkeHideBtn setPosKey:@"xke_hide_pos"];
-    [xkeHideBtn setTitle:@"隐藏" forState:UIControlStateNormal];
-    [xkeHideBtn setTitleColor:[UIColor colorWithRed:0.95 green:0.55 blue:0.3 alpha:1] forState:UIControlStateNormal];
-    [xkeHideBtn setBackgroundColor:[UIColor colorWithWhite:0.15 alpha:0.8]];
-    [[xkeHideBtn layer] setCornerRadius:5];
-    [[xkeHideBtn layer] setBorderColor:[UIColor colorWithRed:0.95 green:0.55 blue:0.3 alpha:1].CGColor];
-    [[xkeHideBtn layer] setBorderWidth:1.5];
-    [[xkeHideBtn titleLabel] setFont:fSmall];
-    // ★ 长按才隐藏（防误触），按音量键恢复
-    UILongPressGestureRecognizer *hlp = [[UILongPressGestureRecognizer alloc]
-                                          initWithTarget:xkeHelper action:@selector(onHideLong:)];
-    [hlp setMinimumPressDuration:0.7];
-    [xkeHideBtn addGestureRecognizer:hlp];
-    [xkeHideBtn addGestureRecognizer:[[UIPanGestureRecognizer alloc]
-                                      initWithTarget:xkeHideBtn action:@selector(onPan:)]];
-    [xkePass addSubview:xkeHideBtn];
-
-    // ★ v159：连招按钮（左对齐独立一行，避开右侧侠客按钮，不与主行重叠）
-    if (!xkeComboHelper) xkeComboHelper = [[XKEComboHelper alloc] init];
-    CGFloat cy = lc.y + lh + 14;
-    // 用最长文字算统一宽度，避免「连招设置」文字溢出重叠
-    CGFloat cw = fitW(@"连招设置", fSmall, 14);
-    xkeComboBtn = [XKEDragBtn buttonWithType:UIButtonTypeCustom];
-    [xkeComboBtn setFrame:CGRectMake(0,0,cw,lh)];
-    CGPoint cc = CGPointMake(12 + cw/2, cy);
-    NSString *cps = [[NSUserDefaults standardUserDefaults] stringForKey:@"xke_combo_pos"];
-    if (cps) { NSArray *a=[cps componentsSeparatedByString:@","]; if (a.count==2) cc=CGPointMake([a[0] floatValue],[a[1] floatValue]); }
-    [xkeComboBtn setCenter:cc];
-    [(XKEDragBtn *)xkeComboBtn setPosKey:@"xke_combo_pos"];
-    [xkeComboBtn setTitle:@"▶连招" forState:UIControlStateNormal];
-    [xkeComboBtn setTitleColor:[UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1] forState:UIControlStateNormal];
-    [xkeComboBtn setBackgroundColor:[UIColor colorWithWhite:0.15 alpha:0.8]];
-    [[xkeComboBtn layer] setCornerRadius:5];
-    [[xkeComboBtn layer] setBorderColor:[UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1].CGColor];
-    [[xkeComboBtn layer] setBorderWidth:1.5];
-    [[xkeComboBtn titleLabel] setFont:fSmall];
-    [xkeComboBtn addTarget:xkeComboHelper action:@selector(toggleCombo:) forControlEvents:UIControlEventTouchUpInside];
-    [xkeComboBtn addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:xkeComboBtn action:@selector(onPan:)]];
-    [xkePass addSubview:xkeComboBtn];
-
-    // v184：移除「连招设置」按钮（实验功能已废弃，面板UI遮挡根源）
-
-
-    // v186：移除「诊断」按钮
+    for (NSString *k in XKEPinKeys()) {
+        int idx = XKEPinItemIndex(k);
+        if (idx >= 0) XKEAddPinnedButton(idx);
+    }
 
     // 状态提示对象保留（各处赋值安全），但★ 不再显示绿色状态字
     xkeStatus = [[UILabel alloc] initWithFrame:CGRectMake(0,0,1,1)];
@@ -2903,7 +1970,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v186 UI 创建, base=0x%lx 按钮数=%d 连招+预设版就绪", (unsigned long)XKEBase(), n);
+    XKELog(@"v187 UI 创建, base=0x%lx 侠客数=%d 抽屉版就绪", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -2967,7 +2034,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v186 注入（连招+装扮预设+FxIndex修复）===");
+    XKELog(@"=== XKE v187 注入（抽屉UI+连招按侠客+预设）===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
