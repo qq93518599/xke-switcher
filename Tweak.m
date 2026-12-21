@@ -544,6 +544,7 @@ static UIButton *xkeComboBtn = nil;      // ▶连招 / ■停止（固定到主
 static UIButton *xkeDrawerBtn = nil;     // ☰ 功能抽屉
 static NSMutableArray *xkePinnedBtns = nil;
 static UIView *xkeDrawerMask = nil;
+static UIView *xkeDrawerBox = nil;
 static NSArray *XKEDrawerItems(void);
 static NSArray *XKEPinKeys(void);
 static void XKEPinKeysSet(NSArray *a);
@@ -787,7 +788,12 @@ static XKEHelper *xkeHelper = nil;
 #pragma mark v187 抽屉 / 固定
 - (void)openDrawer:(id)s { XKEOpenDrawer(); }
 - (void)closeDrawer:(id)s { XKECloseDrawer(); }
-- (void)drawerMaskTap:(UITapGestureRecognizer *)g { XKECloseDrawer(); }
+- (void)drawerMaskTap:(UITapGestureRecognizer *)g {
+    // v188：点在抽屉框内部不算点遮罩（否则会先关抽屉导致按钮点击失效）
+    CGPoint pt = [g locationInView:xkeDrawerMask];
+    if (xkeDrawerBox && XKEHitContains(pt, [xkeDrawerBox frame])) return;
+    XKECloseDrawer();
+}
 - (void)drawerItemTap:(UIButton *)b {
     NSArray *items = XKEDrawerItems();
     int idx = (int)b.tag;
@@ -1612,6 +1618,8 @@ static const char *kXKECHelperLua =
 "    if type(s)=='table' and s.nCurrentSkillID==id then\n"
 "      if s._bShowSkill==false then return 'hidden:'..i end\n"
 "      local pre=__xke_cd(s)\n"
+"      -- v188：冷却还久就先不按（等待CD期间反复按同一技能会被游戏判成长按 -> 弹出技能详情）\n"
+"      if s.bInCD and pre > 0.25 then return 'waitcd:'..i..':'..string.format('%.3f',pre) end\n"
 "      local ok,e=pcall(function() s:OnPress(true) end)\n"
 "      if not ok then return 'err:'..tostring(e) end\n"
 "      _G.__xke_cur=s; _G.__xke_curi=i\n"
@@ -1651,7 +1659,7 @@ static NSArray *gXKECGaps = nil;
 static int gXKECIdx = 0, gXKECPhase = 0, gXKECCurId = 0;
 static double gXKECPre = 0, gXKECDownt = 0, gXKECTrigt = 0, gXKECNextAt = 0, gXKECBarStart = 0;
 static BOOL gXKECHasPending = NO, gXKECBarHigh = NO;
-static double gXKECBarThresh = 0.15;
+static double gXKECBarThresh = 0.20;
 static NSTimer *gXKECTimer = nil;
 
 static void XKECNextSkill(void) {
@@ -1705,6 +1713,8 @@ static void XKECTick(void) {
             } else if (r && ([r hasPrefix:@"none"] || [r hasPrefix:@"hidden"])) {
                 if (id == 8213) { XKELog(@"连招 跳过 8213(未触发)"); XKECNextSkill(); }
                 else gXKECNextAt = now + 0.030;
+            } else if (r && [r hasPrefix:@"waitcd:"]) {
+                gXKECNextAt = now + 0.050;   // 冷却中：等一会再试，不按
             } else {
                 gXKECNextAt = now + 0.030;
             }
@@ -1771,7 +1781,7 @@ static void XKECStart(void) {
     gXKECGaps = gaps;
     // 读条阈值：可调参数 xke_combo_bar_thresh（默认 0.15）
     double bt = [[NSUserDefaults standardUserDefaults] doubleForKey:@"xke_combo_bar_thresh"];
-    if (bt <= 0.0 || bt > 1.0) bt = 0.15;
+    if (bt <= 0.0 || bt > 1.0) bt = 0.20;
     gXKECBarThresh = bt;
     NSString *r = nil;
     @try { r = XKELuaStr([NSString stringWithUTF8String:kXKECHelperLua]); } @catch (NSException *e) { r = [e reason]; }
@@ -1834,7 +1844,7 @@ static void XKECStop(void) {
 #pragma mark - ===== v187 抽屉式功能面板 + 长按固定到主屏 =====
 static NSArray *XKEDrawerItems(void) {
     return @[
-      @{@"key":@"combo",    @"title":@"连招"},
+      @{@"key":@"combo",    @"title":@"一键连招"},
       @{@"key":@"wardrobe", @"title":@"装扮"},
       @{@"key":@"list",     @"title":@"ID对照表"},
       @{@"key":@"new",      @"title":@"新建侠客"},
@@ -1880,10 +1890,10 @@ static void XKEAddPinnedButton(int idx) {
     if (idx < 0 || idx >= (int)items.count) return;
     NSDictionary *it = items[idx];
     NSString *key = it[@"key"];
-    UIFont *f = [UIFont boldSystemFontOfSize:14];
-    CGFloat w = [it[@"title"] sizeWithAttributes:@{NSFontAttributeName:f}].width + 14;
+    UIFont *f = [UIFont boldSystemFontOfSize:16];
+    CGFloat w = [it[@"title"] sizeWithAttributes:@{NSFontAttributeName:f}].width + 20;
     XKEDragBtn *b = [XKEDragBtn buttonWithType:UIButtonTypeCustom];
-    [b setFrame:CGRectMake(0, 0, w, 26)];
+    [b setFrame:CGRectMake(0, 0, w, 34)];
     [b setTitle:it[@"title"] forState:UIControlStateNormal];
     [b setTitleColor:[UIColor colorWithRed:0.55 green:0.85 blue:1 alpha:1] forState:UIControlStateNormal];
     [b setBackgroundColor:[UIColor colorWithWhite:0.15 alpha:0.8]];
@@ -1895,7 +1905,7 @@ static void XKEAddPinnedButton(int idx) {
     [b addTarget:xkeHelper action:@selector(drawerItemTap:) forControlEvents:UIControlEventTouchUpInside];
     NSString *pk = [NSString stringWithFormat:@"xke_pin_pos_%@", key];
     [(XKEDragBtn *)b setPosKey:pk];
-    CGPoint c = CGPointMake(80, 120 + idx*32);
+    CGPoint c = CGPointMake(90, 120 + idx*42);
     NSString *ps = [[NSUserDefaults standardUserDefaults] stringForKey:pk];
     if (ps) { NSArray *a=[ps componentsSeparatedByString:@","]; if (a.count==2) c=CGPointMake([a[0] floatValue],[a[1] floatValue]); }
     [b setCenter:c];
@@ -1916,6 +1926,7 @@ static void XKEAddPinnedButton(int idx) {
 static void XKECloseDrawer(void) {
     [xkeDrawerMask removeFromSuperview];
     xkeDrawerMask = nil;
+    xkeDrawerBox = nil;
     gHit.overlayActive = NO;
 }
 static void XKEOpenDrawer(void) {
@@ -1930,8 +1941,8 @@ static void XKEOpenDrawer(void) {
     [xkeDrawerMask addGestureRecognizer:tap];
 
     NSArray *items = XKEDrawerItems();
-    CGFloat pw = 300, rowH = 46;
-    CGFloat ph = 40 + items.count * rowH + 10;
+    CGFloat pw = 330, rowH = 54;
+    CGFloat ph = 44 + items.count * rowH + 10;
     CGFloat x0 = (sf.size.width - pw) / 2;
     CGFloat y0 = (sf.size.height - ph) / 2;
     UIView *box = [[UIView alloc] initWithFrame:CGRectMake(x0, y0, pw, ph)];
@@ -1940,6 +1951,7 @@ static void XKEOpenDrawer(void) {
     [[box layer] setBorderColor:[UIColor colorWithRed:0.95 green:0.78 blue:0.25 alpha:1].CGColor];
     [[box layer] setBorderWidth:1.2];
     [xkeDrawerMask addSubview:box];
+    xkeDrawerBox = box;
 
     UILabel *t = [[UILabel alloc] initWithFrame:CGRectMake(10, 6, pw-50, 22)];
     t.text = @"功能抽屉（长按一项 = 固定到主屏）";
@@ -1958,9 +1970,9 @@ static void XKEOpenDrawer(void) {
     NSArray *pins = XKEPinKeys();
     for (int i = 0; i < (int)items.count; i++) {
         NSDictionary *it = items[i];
-        CGFloat yy = 36 + i * rowH;
+        CGFloat yy = 40 + i * rowH;
         UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
-        [b setFrame:CGRectMake(10, yy, pw-20, 38)];
+        [b setFrame:CGRectMake(10, yy, pw-20, 44)];
         [b setBackgroundColor:[UIColor colorWithWhite:0.15 alpha:0.95]];
         [[b layer] setCornerRadius:6];
         [[b layer] setBorderColor:[UIColor colorWithRed:0.45 green:0.6 blue:0.8 alpha:1].CGColor];
@@ -1969,7 +1981,7 @@ static void XKEOpenDrawer(void) {
         [b setTitle:[NSString stringWithFormat:@"%@%@", it[@"title"], pinned ? @"  ✓已固定" : @""]
             forState:UIControlStateNormal];
         [b setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
-        [b.titleLabel setFont:[UIFont boldSystemFontOfSize:14]];
+        [b.titleLabel setFont:[UIFont boldSystemFontOfSize:16]];
         b.tag = i;
         [b addTarget:xkeHelper action:@selector(drawerItemTap:) forControlEvents:UIControlEventTouchUpInside];
         UILongPressGestureRecognizer *lp = [[UILongPressGestureRecognizer alloc] initWithTarget:xkeHelper action:@selector(drawerItemLong:)];
@@ -2046,7 +2058,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v187 UI 创建, base=0x%lx 侠客数=%d 抽屉版就绪", (unsigned long)XKEBase(), n);
+    XKELog(@"v188 UI 创建, base=0x%lx 侠客数=%d 抽屉版就绪", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -2110,7 +2122,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v187 注入（抽屉UI+连招按侠客+预设）===");
+    XKELog(@"=== XKE v188 注入（抽屉点击即用+冷却不按）===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
