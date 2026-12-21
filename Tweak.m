@@ -1850,7 +1850,7 @@ static UIButton *XKECBtn(NSString *title, CGFloat x, CGFloat y, CGFloat w, CGFlo
 - (void)oneKeyDiag:(id)s {
     // v159：纯 Objective-C，绝不调用 Lua，保证不闪退
     NSMutableString *d = [NSMutableString string];
-    [d appendString:@"===== XKE 连招诊断 v179（只读全面诊断）=====\n"];
+    [d appendString:@"===== XKE 连招诊断 v180（只读全面诊断）=====\n"];
     [d appendFormat:@"base=0x%lx iOS=%@\n", (unsigned long)XKEBase(), [UIDevice currentDevice].systemVersion];
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
     [d appendFormat:@"手填角色ID: %@\n", [ud stringForKey:@"xke_ac_char_manual"] ?: @"(空)"];
@@ -1899,28 +1899,28 @@ static UIButton *XKECBtn(NSString *title, CGFloat x, CGFloat y, CGFloat w, CGFlo
             [d appendFormat:@"normalCastSkill=%p\n", normal];
         }
     } @catch (NSException *e) { [d appendFormat:@"AutoFight读取异常: %@\n",[e reason]]; }
-    // v179：功能验证——构造自定义macro调官方引擎(全部pcall保护)
+    // v180：正确激活——设_G.macro/_G.state全局再调OnActivate(基于字节码_ENV分析)
     @try {
         NSString *code = @"local out={} "
           "local function add(s) out[#out+1]=s end "
-          // 1) 读macro[2]作为模板(真实技能序列)
+          // 1) 构造macro(用macro[2]真实技能序列)
           "local src=SkillOnekeyMacroTab and SkillOnekeyMacroTab[2] "
-          "if type(src)~='table' then return 'no src macro' end "
+          "if type(src)~='table' then return 'no src' end "
           "local macro={} for i=1,#src do macro[i]=src[i] end add('macro项数='..#macro) "
-          // 2) 构造state(尝试空表)
-          "local state={} "
-          // 3) 逐个尝试调用引擎入口
-          "local a,b=pcall(function() return SkillOnekeyMacro.InitMacroQueue(macro) end) add('Init(macro)='..tostring(a)..','..tostring(b)) "
-          "local c,d=pcall(function() return SkillOnekeyMacro.InitMacroQueue(macro,state) end) add('Init(macro,state)='..tostring(c)..','..tostring(d)) "
-          "local e,f=pcall(function() return SkillOnekeyMacro.OnActivate(macro,state) end) add('OnActivate(m,s)='..tostring(e)..','..tostring(f)) "
-          "local g,h=pcall(function() return SkillOnekeyMacro.OnActivate(macro) end) add('OnActivate(m)='..tostring(g)..','..tostring(h)) "
-          // 4) 尝试无参(用引擎内部默认)
-          "local i2,j2=pcall(function() return SkillOnekeyMacro.OnActivate() end) add('OnActivate()='..tostring(i2)..','..tostring(j2)) "
+          // 2) 设置全局变量(引擎从_ENV读)
+          "_G.macro=macro _G.state={} add('set G.macro='..type(_G.macro)..' G.state='..type(_G.state)) "
+          // 3) 调OnActivate(无参,引擎读全局)
+          "local a,b=pcall(function() return SkillOnekeyMacro.OnActivate() end) add('OnActivate()='..tostring(a)..','..tostring(b)) "
+          // 4) 读回状态看引擎是否消费
+          "add('after G.state='..type(_G.state)) "
+          "if type(_G.state)=='table' then local n=0 for _ in pairs(_G.state) do n=n+1 end add('state字段数='..n) end "
+          // 5) 也试InitMacroQueue无参
+          "local c,d=pcall(function() return SkillOnekeyMacro.InitMacroQueue() end) add('Init()='..tostring(c)..','..tostring(d)) "
           "return table.concat(out,'|') ";
         NSString *one = nil;
         @try { one = XKELuaStr(code); } @catch (NSException *e) { one = [@"EX:" stringByAppendingString:[e reason] ?: @""]; }
-        [d appendFormat:@"\\n===== v179引擎激活测试 =====\\n%@\\n", one ?: @"nil"];
-    } @catch (NSException *e) { [d appendFormat:@"\\n引擎激活异常: %@\\n", [e reason]]; }
+        [d appendFormat:@"\\n===== v180全局激活测试 =====\\n%@\\n", one ?: @"nil"];
+    } @catch (NSException *e) { [d appendFormat:@"\\n全局激活异常: %@\\n", [e reason]]; }
     // 读之前可能抓到的演示参数
     @try {
         NSString *pp = @"/var/mobile/Documents/xke_startdemo.txt";
@@ -2585,7 +2585,7 @@ static void XKEBuildUI(void) {
     [xkeComboBtn addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:xkeComboBtn action:@selector(onPan:)]];
     [xkePass addSubview:xkeComboBtn];
 
-    // v179：移除「连招设置」按钮（实验功能已废弃，面板UI遮挡根源）
+    // v180：移除「连招设置」按钮（实验功能已废弃，面板UI遮挡根源）
 
 
     // ★ v159：一键诊断按钮（复制角色/技能探测/日志末尾到剪贴板，方便排查闪退）
@@ -2613,7 +2613,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v179 UI 创建, base=0x%lx 按钮数=%d 干净版就绪", (unsigned long)XKEBase(), n);
+    XKELog(@"v180 UI 创建, base=0x%lx 按钮数=%d 干净版就绪", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -2677,7 +2677,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v179 注入（引擎激活测试）===");
+    XKELog(@"=== XKE v180 注入（全局激活测试）===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
