@@ -1850,7 +1850,7 @@ static UIButton *XKECBtn(NSString *title, CGFloat x, CGFloat y, CGFloat w, CGFlo
 - (void)oneKeyDiag:(id)s {
     // v159：纯 Objective-C，绝不调用 Lua，保证不闪退
     NSMutableString *d = [NSMutableString string];
-    [d appendString:@"===== XKE 连招诊断 v172（只读全面诊断）=====\n"];
+    [d appendString:@"===== XKE 连招诊断 v173（只读全面诊断）=====\n"];
     [d appendFormat:@"base=0x%lx iOS=%@\n", (unsigned long)XKEBase(), [UIDevice currentDevice].systemVersion];
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
     [d appendFormat:@"手填角色ID: %@\n", [ud stringForKey:@"xke_ac_char_manual"] ?: @"(空)"];
@@ -1899,28 +1899,26 @@ static UIButton *XKECBtn(NSString *title, CGFloat x, CGFloat y, CGFloat w, CGFlo
             [d appendFormat:@"normalCastSkill=%p\n", normal];
         }
     } @catch (NSException *e) { [d appendFormat:@"AutoFight读取异常: %@\n",[e reason]]; }
-    // v172：深挖一键宏引擎共享状态表(upvalue)——纯只读
+    // v173：精确定位宏队列——所有upvalue名 + _G宏相关全局(纯只读)
     @try {
         NSString *code = @"local out={} "
           "local function add(s) out[#out+1]=s end "
-          "local f=SkillOnekeyMacro and SkillOnekeyMacro.OnActivate "
-          "if type(f)~='function' then return 'no OnActivate' end "
-          "local n,u=debug.getupvalue(f,1) "
-          "add('up1='..tostring(n)..'='..tostring(u)) "
-          "if type(u)=='table' then "
-          "for k,v in pairs(u) do local ok,desc=pcall(function() "
-          "local t=type(v) "
-          "if t=='table' then local inner={} local m=0 for kk,vv in pairs(v) do m=m+1 if m<=15 then inner[#inner+1]=tostring(kk)..'='..tostring(vv) end end "
-          "return 'table{'..table.concat(inner,',')..'}' "
-          "elseif t=='function' then return 'function' "
-          "else return t..'='..tostring(v) end end) "
-          "add(tostring(k)..'='..(ok and desc or '?')) end "
-          "end "
-          "local s=table.concat(out,'|') if #s>6000 then s=s:sub(1,6000) end return s ";
+          // 1) 每个引擎函数的所有upvalue名字
+          "for _,fn in ipairs({'OnActivate','GoToNextMacro','InitMacroQueue','CastSkill'}) do "
+          "local f=SkillOnekeyMacro and SkillOnekeyMacro[fn] "
+          "if type(f)=='function' and debug and debug.getupvalue then "
+          "local us={} local i=1 while true do local n,v=debug.getupvalue(f,i) if not n then break end "
+          "us[#us+1]=i..':'..tostring(n)..'('..type(v)..')' i=i+1 if i>15 then break end end "
+          "add(fn..'UPS:'..table.concat(us,',')) end end "
+          // 2) _G里所有宏/state相关顶层键
+          "for k,v in pairs(_G) do local s=tostring(k):lower() "
+          "if s:find('macro') or s=='state' or s:find('tbmacro') or s:find('onekey') then "
+          "add('G:'..tostring(k)..'='..type(v)..'='..tostring(v)) end end "
+          "local z=table.concat(out,'|') if #z>6000 then z=z:sub(1,6000) end return z ";
         NSString *one = nil;
         @try { one = XKELuaStr(code); } @catch (NSException *e) { one = [@"EX:" stringByAppendingString:[e reason] ?: @""]; }
-        [d appendFormat:@"\\n===== v172宏状态表 =====\\n%@\\n", one ?: @"nil"];
-    } @catch (NSException *e) { [d appendFormat:@"\\n状态表诊断异常: %@\\n", [e reason]]; }
+        [d appendFormat:@"\\n===== v173队列定位 =====\\n%@\\n", one ?: @"nil"];
+    } @catch (NSException *e) { [d appendFormat:@"\\n队列定位异常: %@\\n", [e reason]]; }
     // 读之前可能抓到的演示参数
     @try {
         NSString *pp = @"/var/mobile/Documents/xke_startdemo.txt";
@@ -2585,7 +2583,7 @@ static void XKEBuildUI(void) {
     [xkeComboBtn addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:xkeComboBtn action:@selector(onPan:)]];
     [xkePass addSubview:xkeComboBtn];
 
-    // v172：移除「连招设置」按钮（实验功能已废弃，面板UI遮挡根源）
+    // v173：移除「连招设置」按钮（实验功能已废弃，面板UI遮挡根源）
 
 
     // ★ v159：一键诊断按钮（复制角色/技能探测/日志末尾到剪贴板，方便排查闪退）
@@ -2613,7 +2611,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v172 UI 创建, base=0x%lx 按钮数=%d 干净版就绪", (unsigned long)XKEBase(), n);
+    XKELog(@"v173 UI 创建, base=0x%lx 按钮数=%d 干净版就绪", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -2677,7 +2675,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v172 注入（宏状态表诊断）===");
+    XKELog(@"=== XKE v173 注入（队列定位诊断）===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
