@@ -39,6 +39,9 @@ static const uintptr_t RVA_GET_PORTRAIT_BY_EX = 0x425F014;   // Lua2CSData.GetPo
 static const uintptr_t RVA_RUN_LUA_STRING     = 0x3ED2DD4;   // AutoRunAction.RunLuaString(string)
 static const uintptr_t RVA_LUA_GET_INSTANCE   = 0x41B2F18;   // Lua.get_Instance()
 static const uintptr_t RVA_CASTSKILL_IL2CPP    = 0x408FA20;   // SkillCastAdpater.CastSkill(int,int) RVA
+// v160：inline hook 状态（诊断需要读，故声明在前）
+static volatile int gCastHits = 0;
+static volatile BOOL gCastHooked = NO;
 // v160：JX3MAuto.AutoFight（游戏官方自动战斗，_skillButtons=当前装备技能栏）
 static const uintptr_t RVA_AF_GET_INSTANCE = 0x3ECA794;   // AutoFight.get_Instance()
 static const uintptr_t RVA_AF_CAST_SKILL   = 0x3ECB5BC;   // AutoFight.CastSkill() 私有
@@ -2673,8 +2676,6 @@ static void XKESetupVolumeListener(void) {
 #pragma mark - ===== v160: inline hook CastSkill 记录技能ID =====
 static uint8_t gCastOrig[16] = {0};
 static uint8_t gCastTramp[32] = {0};
-static volatile int gCastHits = 0;
-static volatile BOOL gCastHooked = NO;
 typedef BOOL (*XKECastSkillFn)(int, int);
 
 static BOOL xke_hooked_cast(int skillID, int level) {
