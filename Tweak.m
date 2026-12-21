@@ -1850,7 +1850,7 @@ static UIButton *XKECBtn(NSString *title, CGFloat x, CGFloat y, CGFloat w, CGFlo
 - (void)oneKeyDiag:(id)s {
     // v159：纯 Objective-C，绝不调用 Lua，保证不闪退
     NSMutableString *d = [NSMutableString string];
-    [d appendString:@"===== XKE 连招诊断 v181（只读全面诊断）=====\n"];
+    [d appendString:@"===== XKE 连招诊断 v182（只读全面诊断）=====\n"];
     [d appendFormat:@"base=0x%lx iOS=%@\n", (unsigned long)XKEBase(), [UIDevice currentDevice].systemVersion];
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
     [d appendFormat:@"手填角色ID: %@\n", [ud stringForKey:@"xke_ac_char_manual"] ?: @"(空)"];
@@ -1899,28 +1899,19 @@ static UIButton *XKECBtn(NSString *title, CGFloat x, CGFloat y, CGFloat w, CGFlo
             [d appendFormat:@"normalCastSkill=%p\n", normal];
         }
     } @catch (NSException *e) { [d appendFormat:@"AutoFight读取异常: %@\n",[e reason]]; }
-    // v181：debug.getinfo拿引擎函数源码(纯只读)——写到文件避免8192限制
+    // v182：从UI侧找"演示"启动函数(纯只读,安全,不用debug.getinfo)
     @try {
-        NSString *code = @"local fns={'OnActivate','InitMacroQueue','GoToNextMacro','CastSkill'} "
-          "local f=io.open('/var/mobile/Documents/xke_macro_src.txt','w') "
-          "if not f then return 'no file' end "
-          "for _,n in ipairs(fns) do local fn=SkillOnekeyMacro and SkillOnekeyMacro[n] "
-          "if type(fn)=='function' and debug and debug.getinfo then "
-          "local ok,info=pcall(function() return debug.getinfo(fn,'S') end) "
-          "if ok and info then f:write('=== '..n..' source ===\n') "
-          "f:write(tostring(info.source)..'\n') f:write('linedefined='..tostring(info.linedefined)..'\n') end "
-          "end end f:close() return 'done' ";
-        NSString *one = nil;
-        @try { one = XKELuaStr(code); } @catch (NSException *e) { one = [@"EX:" stringByAppendingString:[e reason] ?: @""]; }
-        [d appendFormat:@"\\n===== v181源码提取: %@ =====\\n", one ?: @"nil"];
-        NSString *pp=@"/var/mobile/Documents/xke_macro_src.txt";
-        NSString *src=[NSString stringWithContentsOfFile:pp encoding:NSUTF8StringEncoding error:nil];
-        if (src.length) {
-            // 写进诊断(截断3000)
-            NSUInteger len=src.length>3000?3000:src.length;
-            [d appendFormat:@"%@\n", [src substringToIndex:len]];
-        } else { [d appendString:@"(源码文件为空)\n"]; }
-    } @catch (NSException *e) { [d appendFormat:@"\\n源码提取异常: %@\\n", [e reason]]; }
+        NSArray *tnames=@[@"UIPractiseComboView",@"UIPractiseComboCell",@"UIPractiseAllComboView",@"UIPractiseComboCategory"];
+        for (NSString *tn in tnames) {
+            NSString *code=[NSString stringWithFormat:
+              @"local t=%@ if type(t)~='table' then return type(t) end local o={} "
+              "for k,v in pairs(t) do if type(v)=='function' then o[#o+1]=tostring(k)..'()' end end "
+              "local s=table.concat(o,',') if #s>1500 then s=s:sub(1,1500) end return s", tn];
+            NSString *one=nil;
+            @try { one=XKELuaStr(code); } @catch (NSException *e) { one=@"EX"; }
+            [d appendFormat:@"\\n[UI %@] %@\\n", tn, one ?: @"nil"];
+        }
+    } @catch (NSException *e) { [d appendFormat:@"\\nUI诊断异常: %@\\n", [e reason]]; }
     // 读之前可能抓到的演示参数
     @try {
         NSString *pp = @"/var/mobile/Documents/xke_startdemo.txt";
@@ -2585,7 +2576,7 @@ static void XKEBuildUI(void) {
     [xkeComboBtn addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:xkeComboBtn action:@selector(onPan:)]];
     [xkePass addSubview:xkeComboBtn];
 
-    // v181：移除「连招设置」按钮（实验功能已废弃，面板UI遮挡根源）
+    // v182：移除「连招设置」按钮（实验功能已废弃，面板UI遮挡根源）
 
 
     // ★ v159：一键诊断按钮（复制角色/技能探测/日志末尾到剪贴板，方便排查闪退）
@@ -2613,7 +2604,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v181 UI 创建, base=0x%lx 按钮数=%d 干净版就绪", (unsigned long)XKEBase(), n);
+    XKELog(@"v182 UI 创建, base=0x%lx 按钮数=%d 干净版就绪", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -2677,7 +2668,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v181 注入（源码提取）===");
+    XKELog(@"=== XKE v182 注入（UI诊断）===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
