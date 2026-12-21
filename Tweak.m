@@ -1703,7 +1703,6 @@ static void XKERebuildHitTable(void) {
         if (xkeWardBtn && !xkeWardBtn.hidden) [views addObject:xkeWardBtn];
         if (xkeHideBtn && !xkeHideBtn.hidden) [views addObject:xkeHideBtn];
         if (xkeComboBtn && !xkeComboBtn.hidden) [views addObject:xkeComboBtn];
-        if (xkeComboSetBtn && !xkeComboSetBtn.hidden) [views addObject:xkeComboSetBtn];
         if (xkeDiagBtn && !xkeDiagBtn.hidden) [views addObject:xkeDiagBtn];
     }
     XKEHitRebuild(views);
@@ -1717,7 +1716,6 @@ static void XKESetAllHidden(BOOL hidden) {
     if (xkeNewBtn) [xkeNewBtn setHidden:hidden];
     if (xkeHideBtn) [xkeHideBtn setHidden:hidden];
     if (xkeComboBtn) [xkeComboBtn setHidden:hidden];
-    if (xkeComboSetBtn) [xkeComboSetBtn setHidden:hidden];
     if (xkeDiagBtn) [xkeDiagBtn setHidden:hidden];
     for (UIView *v in xkeHeroBtns) if ([v isKindOfClass:[UIView class]]) [v setHidden:hidden];
     XKERebuildHitTable();
@@ -1852,7 +1850,7 @@ static UIButton *XKECBtn(NSString *title, CGFloat x, CGFloat y, CGFloat w, CGFlo
 - (void)oneKeyDiag:(id)s {
     // v159：纯 Objective-C，绝不调用 Lua，保证不闪退
     NSMutableString *d = [NSMutableString string];
-    [d appendString:@"===== XKE 连招诊断 v162（只读全面诊断）=====\n"];
+    [d appendString:@"===== XKE 连招诊断 v163（只读全面诊断）=====\n"];
     [d appendFormat:@"base=0x%lx iOS=%@\n", (unsigned long)XKEBase(), [UIDevice currentDevice].systemVersion];
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
     [d appendFormat:@"手填角色ID: %@\n", [ud stringForKey:@"xke_ac_char_manual"] ?: @"(空)"];
@@ -1901,7 +1899,7 @@ static UIButton *XKECBtn(NSString *title, CGFloat x, CGFloat y, CGFloat w, CGFlo
             [d appendFormat:@"normalCastSkill=%p\n", normal];
         }
     } @catch (NSException *e) { [d appendFormat:@"AutoFight读取异常: %@\n",[e reason]]; }
-    // v162：修正诊断——dump Practise命名空间 + 所有Current路径
+    // v163：修正诊断——dump Practise命名空间 + 所有Current路径
     @try {
         NSString *lua = @"local out={} "
           "local function add(s) out[#out+1]=s end "
@@ -1936,7 +1934,7 @@ static UIButton *XKECBtn(NSString *title, CGFloat x, CGFloat y, CGFloat w, CGFlo
           "add('PCFns:'..table.concat(ks,',')) end "
           "return table.concat(out,'|') ";
         NSString *r = XKELuaStr(lua);
-        [d appendFormat:@"\\n===== v162练功房诊断 =====\\n%@\\n", r ?: @"nil"];
+        [d appendFormat:@"\\n===== v163练功房诊断 =====\\n%@\\n", r ?: @"nil"];
     } @catch (NSException *e) { [d appendFormat:@"\\n练功房诊断异常: %@\\n", [e reason]]; }
     @try {
         NSString *lp = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/xke_switcher.log"];
@@ -2596,28 +2594,13 @@ static void XKEBuildUI(void) {
     [xkeComboBtn addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:xkeComboBtn action:@selector(onPan:)]];
     [xkePass addSubview:xkeComboBtn];
 
-    xkeComboSetBtn = [XKEDragBtn buttonWithType:UIButtonTypeCustom];
-    [xkeComboSetBtn setFrame:CGRectMake(0,0,cw,lh)];
-    CGPoint sc = CGPointMake(12 + cw + gap + cw/2, cy);
-    NSString *sps = [[NSUserDefaults standardUserDefaults] stringForKey:@"xke_comboset_pos"];
-    if (sps) { NSArray *a=[sps componentsSeparatedByString:@","]; if (a.count==2) sc=CGPointMake([a[0] floatValue],[a[1] floatValue]); }
-    [xkeComboSetBtn setCenter:sc];
-    [(XKEDragBtn *)xkeComboSetBtn setPosKey:@"xke_comboset_pos"];
-    [xkeComboSetBtn setTitle:@"连招设置" forState:UIControlStateNormal];
-    [xkeComboSetBtn setTitleColor:[UIColor colorWithRed:0.95 green:0.78 blue:0.25 alpha:1] forState:UIControlStateNormal];
-    [xkeComboSetBtn setBackgroundColor:[UIColor colorWithWhite:0.15 alpha:0.8]];
-    [[xkeComboSetBtn layer] setCornerRadius:5];
-    [[xkeComboSetBtn layer] setBorderColor:[UIColor colorWithRed:0.95 green:0.78 blue:0.25 alpha:1].CGColor];
-    [[xkeComboSetBtn layer] setBorderWidth:1.5];
-    [[xkeComboSetBtn titleLabel] setFont:fSmall];
-    [xkeComboSetBtn addTarget:xkeComboHelper action:@selector(openComboSettings:) forControlEvents:UIControlEventTouchUpInside];
-    [xkeComboSetBtn addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:xkeComboSetBtn action:@selector(onPan:)]];
-    [xkePass addSubview:xkeComboSetBtn];
+    // v163：移除「连招设置」按钮（实验功能已废弃，面板UI遮挡根源）
+
 
     // ★ v159：一键诊断按钮（复制角色/技能探测/日志末尾到剪贴板，方便排查闪退）
     xkeDiagBtn = [XKEDragBtn buttonWithType:UIButtonTypeCustom];
     [xkeDiagBtn setFrame:CGRectMake(0,0,cw,lh)];
-    CGPoint dc = CGPointMake(12 + 2*(cw+gap) + cw/2, cy);
+    CGPoint dc = CGPointMake(12 + cw + gap + cw/2, cy);
     NSString *dps = [[NSUserDefaults standardUserDefaults] stringForKey:@"xke_diag_pos"];
     if (dps) { NSArray *a=[dps componentsSeparatedByString:@","]; if (a.count==2) dc=CGPointMake([a[0] floatValue],[a[1] floatValue]); }
     [xkeDiagBtn setCenter:dc];
@@ -2639,7 +2622,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v159 UI 创建, base=0x%lx 按钮数=%d 连招已就绪", (unsigned long)XKEBase(), n);
+    XKELog(@"v163 UI 创建, base=0x%lx 按钮数=%d 干净版就绪", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -2703,7 +2686,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v162 注入（只读诊断版）===");
+    XKELog(@"=== XKE v163 注入（干净版：自动战斗）===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
