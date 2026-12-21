@@ -1852,7 +1852,7 @@ static UIButton *XKECBtn(NSString *title, CGFloat x, CGFloat y, CGFloat w, CGFlo
 - (void)oneKeyDiag:(id)s {
     // v159：纯 Objective-C，绝不调用 Lua，保证不闪退
     NSMutableString *d = [NSMutableString string];
-    [d appendString:@"===== XKE 连招诊断 v161（只读全面诊断）=====\n"];
+    [d appendString:@"===== XKE 连招诊断 v162（只读全面诊断）=====\n"];
     [d appendFormat:@"base=0x%lx iOS=%@\n", (unsigned long)XKEBase(), [UIDevice currentDevice].systemVersion];
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
     [d appendFormat:@"手填角色ID: %@\n", [ud stringForKey:@"xke_ac_char_manual"] ?: @"(空)"];
@@ -1901,40 +1901,43 @@ static UIButton *XKECBtn(NSString *title, CGFloat x, CGFloat y, CGFloat w, CGFlo
             [d appendFormat:@"normalCastSkill=%p\n", normal];
         }
     } @catch (NSException *e) { [d appendFormat:@"AutoFight读取异常: %@\n",[e reason]]; }
-    // v161：全面只读诊断——练功房连招表 + 技能方案接口（Lua层）
+    // v162：修正诊断——dump Practise命名空间 + 所有Current路径
     @try {
         NSString *lua = @"local out={} "
           "local function add(s) out[#out+1]=s end "
-          // 1) Practise 命名空间是否存在
-          "add('Practise='..tostring(type(Practise))) "
-          // 2) Practise.Current
-          "local okc,pc=pcall(function() return Practise and Practise.PractiseCombo and Practise.PractiseCombo.Current end) "
-          "if not okc then local okc2,pc2=pcall(function() return Practise and Practise.Current end) if okc2 then pc=pc2 okc=true end end "
-          "add('Current='..tostring(okc)..','..tostring(pc)) "
-          // 3) PractiseCombo 类方法是否存在
-          "if pc then "
-          "local a,n=pcall(function() return pc.GetComboCount and pc:GetComboCount() end) add('ComboCount='..tostring(a)..','..tostring(n)) "
-          "if a and type(n)=='number' and n>0 then "
-          "for i=0,math.min(n-1,20) do "
-          "local okci,ci=pcall(function() return pc.GetComboInfoByIndex and pc:GetComboInfoByIndex(i) end) "
-          "if okci and ci then local s='C'..i "
-          "for _,f in ipairs({'nComboID','nType','szDisplayName','nCategory'}) do local okv,v=pcall(function() return ci[f] end) if okv then s=s..','..f..'='..tostring(v) end end "
-          "add(s) end end end "
+          // 1) dump Practise 表所有键
+          "if type(Practise)=='table' then local ks={} for k,v in pairs(Practise) do ks[#ks+1]=tostring(k)..'('..type(v)..')' end "
+          "add('PractiseKeys:'..table.concat(ks,',')) end "
+          // 2) 所有可能的 Current 路径
+          "local paths={'Practise.PractiseCombo.Current','Practise.Current','PractiseCombo.Current',"
+          "'Practise.PractiseCombo.get_Current','JX3MAuto.PractiseCombo.Current'} "
+          "local cur=nil "
+          "for _,p in ipairs(paths) do local ok,v=pcall(function() local f=_G "
+          "for seg in p:gmatch('[^.]+') do f=f[seg] end return f end) "
+          "if ok and v then add('FOUND:'..p..'='..tostring(v)) cur=cur or v end end "
+          // 3) 若拿到cur，dump它的方法+调GetComboCount/GetComboInfoByIndex
+          "if cur then "
+          "local ms={} if type(cur)=='table' then for k,v in pairs(cur) do ms[#ms+1]=tostring(k) end "
+          "add('curMethods:'..table.concat(ms,',')) end "
+          "local okn,n=pcall(function() return cur.GetComboCount and cur:GetComboCount() end) "
+          "add('ComboCount='..tostring(okn)..','..tostring(n)) "
+          "if okn and type(n)=='number' then for i=0,math.min(n-1,20) do "
+          "local okci,ci=pcall(function() return cur.GetComboInfoByIndex and cur:GetComboInfoByIndex(i) end) "
+          "if okci and ci then local z='C'..i "
+          "for _,f in ipairs({'nComboID','nType','szDisplayName','nCategory','skillId','nSkillID'}) do "
+          "local okv,v=pcall(function() return ci[f] end) if okv then z=z..','..f..'='..tostring(v) end end "
+          "add(z) end end end "
           "end "
-          // 4) TableManager 练功房连招表
-          "local okt,t=pcall(function() return TableManager and TableManager.get_PractiseComboTable and TableManager:get_PractiseComboTable() end) "
-          "add('ComboTable='..tostring(okt)..','..tostring(t)) "
-          // 5) 技能方案接口存在性
-          "local oka,ats=pcall(function() return JX3MAuto and JX3MAuto.AutoTraversalSkill and JX3MAuto.AutoTraversalSkill.get_Instance and JX3MAuto.AutoTraversalSkill.get_Instance() end) "
-          "add('ATS='..tostring(oka)..','..tostring(ats)) "
-          "if oka and ats then "
-          "local okm,m=pcall(function() return ats.GetSkillCastSchemeByRecipeIndex and ats:GetSkillCastSchemeByRecipeIndex(0) end) "
-          "add('Scheme0='..tostring(okm)..','..tostring(m)) "
-          "end "
+          // 4) Combo 类(全局) —— dump.cs 686xxx Combo._UIComboShowTime
+          "if type(Combo)=='table' then local ks={} for k,v in pairs(Combo) do if type(v)=='function' then ks[#ks+1]=tostring(k) end end "
+          "add('ComboFns:'..table.concat(ks,',')) end "
+          "if type(Practise)=='table' and type(Practise.PractiseCombo)=='table' then "
+          "local ks={} for k,v in pairs(Practise.PractiseCombo) do if type(v)=='function' then ks[#ks+1]=tostring(k) end end "
+          "add('PCFns:'..table.concat(ks,',')) end "
           "return table.concat(out,'|') ";
         NSString *r = XKELuaStr(lua);
-        [d appendFormat:@"\n===== v161连招表诊断 =====\n%@\n", r ?: @"nil"];
-    } @catch (NSException *e) { [d appendFormat:@"\n连招表诊断异常: %@\n", [e reason]]; }
+        [d appendFormat:@"\\n===== v162练功房诊断 =====\\n%@\\n", r ?: @"nil"];
+    } @catch (NSException *e) { [d appendFormat:@"\\n练功房诊断异常: %@\\n", [e reason]]; }
     @try {
         NSString *lp = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/xke_switcher.log"];
         NSString *log = [NSString stringWithContentsOfFile:lp encoding:NSUTF8StringEncoding error:nil];
@@ -2700,7 +2703,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v161 注入（只读诊断版）===");
+    XKELog(@"=== XKE v162 注入（只读诊断版）===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
