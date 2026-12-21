@@ -1850,7 +1850,7 @@ static UIButton *XKECBtn(NSString *title, CGFloat x, CGFloat y, CGFloat w, CGFlo
 - (void)oneKeyDiag:(id)s {
     // v159：纯 Objective-C，绝不调用 Lua，保证不闪退
     NSMutableString *d = [NSMutableString string];
-    [d appendString:@"===== XKE 连招诊断 v182（只读全面诊断）=====\n"];
+    [d appendString:@"===== XKE 连招诊断 v183（只读全面诊断）=====\n"];
     [d appendFormat:@"base=0x%lx iOS=%@\n", (unsigned long)XKEBase(), [UIDevice currentDevice].systemVersion];
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
     [d appendFormat:@"手填角色ID: %@\n", [ud stringForKey:@"xke_ac_char_manual"] ?: @"(空)"];
@@ -1899,19 +1899,41 @@ static UIButton *XKECBtn(NSString *title, CGFloat x, CGFloat y, CGFloat w, CGFlo
             [d appendFormat:@"normalCastSkill=%p\n", normal];
         }
     } @catch (NSException *e) { [d appendFormat:@"AutoFight读取异常: %@\n",[e reason]]; }
-    // v182：从UI侧找"演示"启动函数(纯只读,安全,不用debug.getinfo)
+    // v183：包装SkillOnekeyMacro函数记录官方演示真实调用参数(纯Lua table,安全)
     @try {
-        NSArray *tnames=@[@"UIPractiseComboView",@"UIPractiseComboCell",@"UIPractiseAllComboView",@"UIPractiseComboCategory"];
-        for (NSString *tn in tnames) {
-            NSString *code=[NSString stringWithFormat:
-              @"local t=%@ if type(t)~='table' then return type(t) end local o={} "
-              "for k,v in pairs(t) do if type(v)=='function' then o[#o+1]=tostring(k)..'()' end end "
-              "local s=table.concat(o,',') if #s>1500 then s=s:sub(1,1500) end return s", tn];
-            NSString *one=nil;
-            @try { one=XKELuaStr(code); } @catch (NSException *e) { one=@"EX"; }
-            [d appendFormat:@"\\n[UI %@] %@\\n", tn, one ?: @"nil"];
-        }
-    } @catch (NSException *e) { [d appendFormat:@"\\nUI诊断异常: %@\\n", [e reason]]; }
+        NSString *logPath = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/xke_hook.txt"];
+        NSString *code = [NSString stringWithFormat:
+          @"local M=SkillOnekeyMacro "
+          "if type(M)~='table' then return 'no M' end "
+          "local PATH='%@' "
+          "local function dump(...) "
+          "local n=select('#',...) local o={} "
+          "for i=1,n do local v=select(i,...) local t=type(v) "
+          "if t=='table' then local inn={} local m=0 for k,vv in pairs(v) do m=m+1 if m<=12 then "
+          "local vt=type(vv) if vt=='table' then inn[#inn+1]=tostring(k)..'={}' "
+          "elseif vt=='function' then inn[#inn+1]=tostring(k)..'()' "
+          "else inn[#inn+1]=tostring(k)..'='..tostring(vv) end end end "
+          "o[#o+1]='{t'..m..':'..table.concat(inn,',')..'}' "
+          "else o[#o+1]=t..'='..tostring(v) end end "
+          "return table.concat(o,';') end "
+          "local wrapped={} "
+          "for _,name in ipairs({'OnActivate','InitMacroQueue','GoToNextMacro','CastSkill'}) do "
+          "local orig=M[name] "
+          "if type(orig)=='function' and not M['__xke_'..name] then "
+          "M['__xke_'..name]=orig "
+          "M[name]=function(...) local f=io.open(PATH,'a') if f then "
+          "f:write(name..'('..dump(...)..')\n') f:close() end return orig(...) end "
+          "wrapped[#wrapped+1]=name end end "
+          "return 'wrapped:'..table.concat(wrapped,',')", logPath];
+        NSString *one = nil;
+        @try { one = XKELuaStr(code); } @catch (NSException *e) { one = [@"EX:" stringByAppendingString:[e reason] ?: @""]; }
+        [d appendFormat:@"\\n===== v183包装: %@ =====\\n", one ?: @"nil"];
+        NSString *captured = [NSString stringWithContentsOfFile:logPath encoding:NSUTF8StringEncoding error:nil];
+        if (captured.length) {
+            NSUInteger len = captured.length > 4000 ? 4000 : captured.length;
+            [d appendFormat:@"\\n===== 演示调用记录 =====\\n%@\\n", [captured substringFromIndex:captured.length-len]];
+        } else { [d appendString:@"\\n(还没记录——请点诊断后去点官方演示,再回来点诊断)\\n"]; }
+    } @catch (NSException *e) { [d appendFormat:@"\\n包装异常: %@\\n", [e reason]]; }
     // 读之前可能抓到的演示参数
     @try {
         NSString *pp = @"/var/mobile/Documents/xke_startdemo.txt";
@@ -2576,7 +2598,7 @@ static void XKEBuildUI(void) {
     [xkeComboBtn addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:xkeComboBtn action:@selector(onPan:)]];
     [xkePass addSubview:xkeComboBtn];
 
-    // v182：移除「连招设置」按钮（实验功能已废弃，面板UI遮挡根源）
+    // v183：移除「连招设置」按钮（实验功能已废弃，面板UI遮挡根源）
 
 
     // ★ v159：一键诊断按钮（复制角色/技能探测/日志末尾到剪贴板，方便排查闪退）
@@ -2604,7 +2626,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v182 UI 创建, base=0x%lx 按钮数=%d 干净版就绪", (unsigned long)XKEBase(), n);
+    XKELog(@"v183 UI 创建, base=0x%lx 按钮数=%d 干净版就绪", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -2668,7 +2690,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v182 注入（UI诊断）===");
+    XKELog(@"=== XKE v183 注入（引擎调用记录）===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
