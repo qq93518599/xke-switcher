@@ -589,23 +589,39 @@ static void XKEFxRefreshTick(int gen, int iid, int n) {
 
 // ★ v159：直接改 WeaponRepresentTableVo.FxIndex（堆上对象，不碰 __TEXT、不抢时机）
 //   dump.cs:762743 <FxIndex>k__BackingField @0x88；WP_VO_FX 已定义
+// ★ v186：改写 WeaponRepresentTableVo.FxIndex。
+//   原来只扫 1..60 段；叶英等侠客的 weaponRepresentID 在 100 万段(1000033)，
+//   必须把队长当前 weaponRepresentID 对应的段也纳入改写，否则读到 FxIndex=0 → 普通特效。
 static void XKENativeSetFxIndex(int fxval) {
     XKEFnVoById getWp = (XKEFnVoById)(XKEBase() + RVA_GET_WEAPON_VO);
     int changed = 0;
     NSString *wid = XKEReadStr(XKERunLua(
       @"local a,cp=pcall(function() return UserData.GetLocalCaptainCardPlayer() end) if a and cp then local b,x=pcall(function() return cp.weaponRepresentID end) return tostring(b and x or 'NA') end return 'NA'"));
-    XKELog(@"v159 队长武器ID=%@ 目标FxIndex=%d", wid ?: @"NA", fxval);
-    // ★ v159：每次点行把 1..60 段统一重写为目标值（1=原版超武 / 2=复刻超武），覆盖上次残留
+    XKELog(@"v186 队长武器ID=%@ 目标FxIndex=%d", wid ?: @"NA", fxval);
+    // 1..60 段
     for (int32_t id = 1; id <= 60; id++) {
         uint8_t *vo = (uint8_t *)getWp(id, NULL);
         if (!XKEValidPtr(vo)) continue;
         int32_t *fx = (int32_t *)(vo + WP_VO_FX);
-        if (*fx != fxval) {
-            *fx = fxval;
-            changed++;
+        if (*fx != fxval) { *fx = fxval; changed++; }
+    }
+    // ★ v186：队长当前 weaponRepresentID 相关段（含 100000/200000/1000000/2000000 段）
+    int wrep = (wid && ![wid isEqualToString:@"NA"]) ? [wid intValue] : 0;
+    if (wrep > 0) {
+        int base = wrep % 100000;
+        NSMutableSet *cand = [NSMutableSet set];
+        int ids[] = { base, 100000 + base, 200000 + base, wrep,
+                      100000 + wrep, 200000 + wrep, 1000000 + base, 2000000 + base };
+        for (int i = 0; i < 8; i++) if (ids[i] > 0) [cand addObject:@(ids[i])];
+        for (NSNumber *num in cand) {
+            int32_t id = [num intValue];
+            uint8_t *vo = (uint8_t *)getWp(id, NULL);
+            if (!XKEValidPtr(vo)) continue;
+            int32_t *fx = (int32_t *)(vo + WP_VO_FX);
+            if (*fx != fxval) { *fx = fxval; changed++; }
         }
     }
-    XKELog(@"v159 已改 FxIndex=%d 的 Vo 数=%d", fxval, changed);
+    XKELog(@"v186 已改 FxIndex=%d 的 Vo 数=%d（wrep=%d）", fxval, changed, wrep);
 }
 
 // ★ 官方映射：外装ID -> 头像ID（C# 静态，隐藏 MethodInfo*）
@@ -646,6 +662,70 @@ static void XKERefreshPortrait(int32_t pid) {
     @try { XKERunLua(lua); }
     @catch (NSException *e) { XKELog(@"头像刷新异常: %@", [e reason]); }
 }
+#pragma mark - ===== v186 装扮预设 + 剪贴板分享 =====
+static NSString *kXKEWdCurExt  = @"xke_wd_cur_ext";
+static NSString *kXKEWdCurGen  = @"xke_wd_cur_gen";
+static NSString *kXKEWdCurWp   = @"xke_wd_cur_wp";
+static NSString *kXKEWdCurSwEx = @"xke_wd_cur_sw_ex";
+static NSString *kXKEWdCurSwFx = @"xke_wd_cur_sw_fx";
+static NSString *kXKEWdPresets = @"xke_wd_presets";
+static UIView *xkePresetPanel = nil;
+static UIScrollView *xkePresetScroll = nil;
+static UITextField *xkePresetNameTf = nil;
+
+static NSArray *XKEWdPresetList(void) {
+    NSArray *a = [[NSUserDefaults standardUserDefaults] arrayForKey:kXKEWdPresets];
+    return a ?: @[];
+}
+static void XKEWdPresetSave(NSArray *a) {
+    [[NSUserDefaults standardUserDefaults] setObject:a forKey:kXKEWdPresets];
+    [[NSUserDefaults standardUserDefaults] synchronize];
+}
+static NSDictionary *XKEWdCurrent(void) {
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    return @{ @"ext": @([ud integerForKey:kXKEWdCurExt]),
+              @"gen": @([ud integerForKey:kXKEWdCurGen]),
+              @"wp": @([ud integerForKey:kXKEWdCurWp]),
+              @"sw_ex": @([ud integerForKey:kXKEWdCurSwEx]),
+              @"sw_fx": @([ud integerForKey:kXKEWdCurSwFx]) };
+}
+static void XKEApplySuperEx(int32_t iid) {
+    NSString *lua = [NSString stringWithFormat:
+      @"FitOnData.MainCharacterFitOnWeaponRepresent(%d); UIHelper.PushEvent(UIEventType.ChangeWeaponRepresent,0,0); return 'EX'", iid];
+    @try { XKERunLua(lua); } @catch (NSException *e) { XKELog(@"超武外观异常: %@", [e reason]); }
+}
+static void XKEApplySuperFx(int32_t iid) {
+    int fxval = (iid >= 200000) ? 2 : 1;
+    @try { XKENativeSetFxIndex(fxval); } @catch (NSException *e) { XKELog(@"特效Fx异常: %@", [e reason]); }
+    NSString *lua = [NSString stringWithFormat:
+      @"local log={} "
+       "local ok=pcall(function() "
+       "FitOnData.MainCharacterFitOnWeaponTrackRepresent(%d) "
+       "if Lua2CS and Lua2CS.MainCharacterFitOnWeaponTrackRepresent then pcall(function() Lua2CS.MainCharacterFitOnWeaponTrackRepresent(%d) end) end "
+       "local a,cp=pcall(function() return UserData.GetLocalCaptainCardPlayer() end) "
+       "if a and cp then pcall(function() cp.UpdateAniTrack(%d) end) end "
+       "UIHelper.PushEvent(UIEventType.ChangeWeaponTrackRepresent,0,0) "
+       "end) return tostring(ok)", iid,iid,iid];
+    @try { XKERunLua(lua); } @catch (NSException *e) { XKELog(@"超武特效异常: %@", [e reason]); }
+    gXKEFxGen++;
+    XKEFxRefreshTick(gXKEFxGen, iid, 60);
+}
+static void XKEWdApplyPreset(NSDictionary *p) {
+    int ext = [p[@"ext"] intValue], gen = [p[@"gen"] intValue], wp = [p[@"wp"] intValue];
+    int sex = [p[@"sw_ex"] intValue], sfx = [p[@"sw_fx"] intValue];
+    if (ext > 0) {
+        @try { XKEApplyWardrobe(0, ext); } @catch (NSException *e) {}
+        int32_t pid = 0;
+        @try { pid = XKEPortraitIDByExterior(ext); } @catch (NSException *e) {}
+        if (pid > 0) @try { XKERefreshPortrait(pid); } @catch (NSException *e) {}
+    }
+    if (gen > 0) @try { XKEApplyWardrobe(1, gen); } @catch (NSException *e) {}
+    if (wp > 0)  @try { XKEApplyWardrobe(2, wp); }  @catch (NSException *e) {}
+    if (sex > 0) @try { XKEApplySuperEx(sex); } @catch (NSException *e) {}
+    if (sfx > 0) @try { XKEApplySuperFx(sfx); } @catch (NSException *e) {}
+    XKELog(@"预设切换: ext=%d gen=%d wp=%d sw_ex=%d sw_fx=%d", ext, gen, wp, sex, sfx);
+}
+
 static NSString *XKEDescObj(void *o) {
     if (!o) return @"(null)";
     if (!XKEValidPtr(o)) return [NSString stringWithFormat:@"可疑指针 %p", o];
@@ -1192,7 +1272,14 @@ static void XKEBuildEdit(int slot, BOOL isNew) {
 - (void)rescan:(id)s;
 - (void)panelTap:(UITapGestureRecognizer *)g;
 - (void)toggleSection:(UIButton *)b;
-- (void)luaProbe:(id)s;
+- (void)openPresets:(id)s;
+- (void)closePresets:(id)s;
+- (void)reloadPresetList;
+- (void)presetApply:(UIButton *)b;
+- (void)presetDelete:(UIButton *)b;
+- (void)presetSaveCur:(id)s;
+- (void)presetExport:(id)s;
+- (void)presetImport:(id)s;
 @end
 static XKEWardrobeHelper *xkeWardrobeHelper = nil;
 static UIView *xkeWardBox = nil;
@@ -1380,20 +1467,15 @@ static const int kXKEFi200[] = {
         [cb addTarget:self action:sels[i] forControlEvents:UIControlEventTouchUpInside];
         [xkeWardBox addSubview:cb];
     }
-    // ★ 临时探测按钮（叶英排查）
-    UILabel *tip = [[UILabel alloc] initWithFrame:CGRectMake(10, 70, pw-100, 20)];
-    [tip setText:@"点组名折叠 · 点击试穿，切场景会还原"];
-    [tip setTextColor:[UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1]];
-    [tip setFont:[UIFont systemFontOfSize:9]];
-    [xkeWardBox addSubview:tip];
+    // v186：移除「叶英排查」按钮，原位置改为「预设」入口
     UIButton *lp = [UIButton buttonWithType:UIButtonTypeSystem];
     [lp setFrame:CGRectMake(pw-86, 66, 78, 26)];
-    [lp setTitle:@"叶英排查" forState:UIControlStateNormal];
+    [lp setTitle:@"预设" forState:UIControlStateNormal];
     [lp setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
-    [lp setBackgroundColor:[UIColor colorWithRed:0.48 green:0.25 blue:0.68 alpha:1]];
+    [lp setBackgroundColor:[UIColor colorWithRed:0.30 green:0.55 blue:0.75 alpha:1]];
     [[lp layer] setCornerRadius:6];
-    [[lp titleLabel] setFont:[UIFont boldSystemFontOfSize:10]];
-    [lp addTarget:self action:@selector(luaProbe:) forControlEvents:UIControlEventTouchUpInside];
+    [[lp titleLabel] setFont:[UIFont boldSystemFontOfSize:11]];
+    [lp addTarget:self action:@selector(openPresets:) forControlEvents:UIControlEventTouchUpInside];
     [xkeWardBox addSubview:lp];
 
     UITableView *tv = [[UITableView alloc] initWithFrame:CGRectMake(8, 94, pw-16, ph-142)
@@ -1423,6 +1505,7 @@ static const int kXKEFi200[] = {
 }
 - (void)close:(id)s {
     // 只移除视图，不碰游戏装扮状态
+    if (xkePresetPanel) { [xkePresetPanel removeFromSuperview]; xkePresetPanel = nil; xkePresetScroll = nil; xkePresetNameTf = nil; }
     [xkeWardrobePanel removeFromSuperview];
     xkeWardrobePanel = nil; xkeWardBox = nil;
     xkeWardrobeTitle = nil; self.table = nil;
@@ -1433,30 +1516,6 @@ static const int kXKEFi200[] = {
     CGPoint p = [g locationInView:xkeWardrobePanel];
     if (xkeWardBox && !XKEHitContains(p, [xkeWardBox frame])) [self close:nil];
 }
-- (void)luaProbe:(id)s {
-    NSMutableString *out = [NSMutableString string];
-    [out appendFormat:@"=== 叶英排查 ===\nbase=0x%lx\n",(unsigned long)XKEBase()];
-    // 1. 队长武器ID + fitTrack + 当前场景各类
-    NSArray *t1=@[
-      @"local a,cp=pcall(function() return UserData.GetLocalCaptainCardPlayer() end) local s={} if a and cp then local b,w=pcall(function() return cp.weaponRepresentID end) local c,k=pcall(function() return cp.kind end) s[#s+1]='kind='..tostring(c and k or 'NA')..',wrep='..tostring(b and w or 'NA') end s[#s+1]='fitTrack='..tostring(FitOnData.GetMainCharacterFitOnWeaponTrackRepresent()) return table.concat(s,',')"
-    ];
-    for (NSString *c in t1) { NSString *r=@""; @try{r=XKEReadStr(XKERunLua(c)) ?: @"nil";}@catch(NSException *e){r=[e reason];} [out appendFormat:@"%@ -> %@\n",c,r]; }
-    // 2. native 读 getWp 各段的 FxIndex/AniTrackID
-    XKEFnVoById getWp=(XKEFnVoById)(XKEBase()+RVA_GET_WEAPON_VO);
-    int ids[]={33,100033,200033,10,100010,200010};
-    for(int i=0;i<6;i++){
-        uint8_t *vo=(uint8_t*)getWp(ids[i],NULL);
-        if(XKEValidPtr(vo)){
-            int32_t fx=*(int32_t*)(vo+WP_VO_FX);
-            int32_t an=*(int32_t*)(vo+0x84);
-            [out appendFormat:@"getWp(%d): fx=%d an=%d\n",ids[i],fx,an];
-        } else [out appendFormat:@"getWp(%d): NULL\n",ids[i]];
-    }
-    [UIPasteboard generalPasteboard].string=out;
-    XKELog(@"%@",out);
-    xkeStatus.text=@"叶英排查已复制到剪贴板";
-}
-
 - (void)cat0:(id)s { [self reloadCat:0]; }
 - (void)cat1:(id)s { [self reloadCat:1]; }
 - (void)cat2:(id)s { [self reloadCat:2]; }
@@ -1641,42 +1700,24 @@ static const int kXKEFi200[] = {
     }
     int32_t iid = (int32_t)[d[@"id"] intValue];
     int cat = [d[@"cat"] intValue];
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
     if (cat == 3) {
-        // ★ 按「所在组」决定函数，传该行自己的 ID
         BOOL isFx = [d[@"func"] isEqualToString:@"FX"];
         if (isFx) {
-            // ★ v159：200xxx 段是复刻超武，FxIndex=2；100xxx 段是原版超武，FxIndex=1
-            int fxval = (iid >= 200000) ? 2 : 1;
-            @try { XKENativeSetFxIndex(fxval); }
-            @catch (NSException *e) { XKELog(@"v159 异常: %@", [e reason]); }
+            @try { XKEApplySuperFx(iid); } @catch (NSException *e) { XKELog(@"v186 特效异常: %@", [e reason]); }
+            [ud setInteger:iid forKey:kXKEWdCurSwFx];
+        } else {
+            @try { XKEApplySuperEx(iid); } @catch (NSException *e) { XKELog(@"v186 外观异常: %@", [e reason]); }
+            [ud setInteger:iid forKey:kXKEWdCurSwEx];
         }
-        NSString *lua = isFx
-          ? [NSString stringWithFormat:
-              @"local log={} "
-               "local ok=pcall(function() "
-               "FitOnData.MainCharacterFitOnWeaponTrackRepresent(%d) "
-               "if Lua2CS and Lua2CS.MainCharacterFitOnWeaponTrackRepresent then pcall(function() Lua2CS.MainCharacterFitOnWeaponTrackRepresent(%d) end) end "
-               "local a,cp=pcall(function() return UserData.GetLocalCaptainCardPlayer() end) "
-               "if a and cp then pcall(function() cp.UpdateAniTrack(%d) end) end "
-               "UIHelper.PushEvent(UIEventType.ChangeWeaponTrackRepresent,0,0) "
-               "end) return tostring(ok)", iid,iid,iid]
-          : [NSString stringWithFormat:
-              @"FitOnData.MainCharacterFitOnWeaponRepresent(%d); UIHelper.PushEvent(UIEventType.ChangeWeaponRepresent,0,0); return 'EX'", iid];
-        @try {
-            void *rv = XKERunLua(lua);
-            NSString *rs = XKEReadStr(rv);
-            if (rs && isFx) XKELog(@"超武装备 v117: %@", rs);
-        } @catch (NSException *e) { XKELog(@"超武装备异常: %@", [e reason]); }
-        // ★ v117：v115 已成功参数（30 秒 / 0.5 秒）
-        if (isFx) {
-            gXKEFxGen++;
-            XKEFxRefreshTick(gXKEFxGen, iid, 60);
-            XKELog(@"启动持续刷 gen=%d id=%d", gXKEFxGen, iid);
-        }
+        [ud synchronize];
         xkeStatus.text = [NSString stringWithFormat:@"已装备%@ %d", isFx ? @"特效" : @"外观", iid];
     } else {
         @try { XKEApplyWardrobe(cat, iid); }
         @catch (NSException *e) { XKELog(@"试穿异常: %@", [e reason]); }
+        NSString *key = (cat == 0) ? kXKEWdCurExt : (cat == 1 ? kXKEWdCurGen : kXKEWdCurWp);
+        [ud setInteger:iid forKey:key];
+        [ud synchronize];
         xkeStatus.text = [NSString stringWithFormat:@"已本地试穿 %d（别人看不到）", iid];
         // ★ 外装：查官方映射拿头像ID，让左上角头像本地跟着变
         if (cat == 0) {
@@ -1691,6 +1732,146 @@ static const int kXKEFi200[] = {
         }
     }
 }
+
+#pragma mark - ===== v186 预设面板 =====
+static UIButton *XKEWdBtn(NSString *t, CGFloat x, CGFloat y, CGFloat w, CGFloat h, id tgt, SEL sel, UIColor *bg) {
+    UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
+    [b setFrame:CGRectMake(x, y, w, h)];
+    [b setTitle:t forState:UIControlStateNormal];
+    [b setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    [b setBackgroundColor:bg];
+    [[b layer] setCornerRadius:5];
+    b.titleLabel.font = [UIFont boldSystemFontOfSize:11];
+    [b addTarget:tgt action:sel forControlEvents:UIControlEventTouchUpInside];
+    return b;
+}
+- (void)openPresets:(id)s {
+    if (xkePresetPanel || !xkeWardBox) return;
+    CGRect sf = [xkeWardBox bounds];
+    CGFloat pw = 320, ph = 380;
+    if (pw > sf.size.width - 16) pw = sf.size.width - 16;
+    if (ph > sf.size.height - 16) ph = sf.size.height - 16;
+    xkePresetPanel = [[UIView alloc] initWithFrame:CGRectMake((sf.size.width-pw)/2, (sf.size.height-ph)/2, pw, ph)];
+    xkePresetPanel.backgroundColor = [UIColor colorWithRed:0.08 green:0.09 blue:0.13 alpha:0.99];
+    [[xkePresetPanel layer] setCornerRadius:10];
+    [[xkePresetPanel layer] setBorderColor:[UIColor colorWithRed:0.95 green:0.78 blue:0.25 alpha:1].CGColor];
+    [[xkePresetPanel layer] setBorderWidth:1.2];
+    [xkeWardBox addSubview:xkePresetPanel];
+    UILabel *t = [[UILabel alloc] initWithFrame:CGRectMake(10, 6, pw-50, 22)];
+    t.text = @"装扮预设（外装+成衣+武器+超武外观+特效）";
+    t.textColor = [UIColor colorWithRed:0.95 green:0.78 blue:0.25 alpha:1];
+    t.font = [UIFont boldSystemFontOfSize:11];
+    [xkePresetPanel addSubview:t];
+    [xkePresetPanel addSubview:XKEWdBtn(@"✕", pw-34, 4, 28, 24, self, @selector(closePresets:), [UIColor colorWithRed:0.75 green:0.15 blue:0.15 alpha:1])];
+    xkePresetScroll = [[UIScrollView alloc] initWithFrame:CGRectMake(8, 32, pw-16, ph-140)];
+    xkePresetScroll.backgroundColor = [UIColor colorWithWhite:0.05 alpha:0.6];
+    [[xkePresetScroll layer] setCornerRadius:6];
+    [xkePresetPanel addSubview:xkePresetScroll];
+    xkePresetNameTf = [[UITextField alloc] initWithFrame:CGRectMake(10, ph-102, pw-100, 28)];
+    xkePresetNameTf.borderStyle = UITextBorderStyleRoundedRect;
+    xkePresetNameTf.backgroundColor = [UIColor whiteColor];
+    xkePresetNameTf.font = [UIFont systemFontOfSize:12];
+    xkePresetNameTf.placeholder = @"预设名（可留空）";
+    [xkePresetPanel addSubview:xkePresetNameTf];
+    [xkePresetPanel addSubview:XKEWdBtn(@"保存当前", pw-86, ph-102, 76, 28, self, @selector(presetSaveCur:), [UIColor colorWithRed:0.35 green:0.7 blue:0.45 alpha:1])];
+    [xkePresetPanel addSubview:XKEWdBtn(@"复制全部配置", 10, ph-66, (pw-28)/2, 28, self, @selector(presetExport:), [UIColor colorWithRed:0.25 green:0.45 blue:0.75 alpha:1])];
+    [xkePresetPanel addSubview:XKEWdBtn(@"粘贴导入", 18+(pw-28)/2, ph-66, (pw-28)/2, 28, self, @selector(presetImport:), [UIColor colorWithRed:0.25 green:0.45 blue:0.75 alpha:1])];
+    [xkePresetPanel addSubview:XKEWdBtn(@"关闭", 10, ph-32, pw-20, 26, self, @selector(closePresets:), [UIColor colorWithRed:0.25 green:0.25 blue:0.3 alpha:1])];
+    [self reloadPresetList];
+}
+- (void)closePresets:(id)s {
+    [xkePresetPanel removeFromSuperview];
+    xkePresetPanel = nil; xkePresetScroll = nil; xkePresetNameTf = nil;
+}
+- (void)reloadPresetList {
+    for (UIView *v in [xkePresetScroll subviews]) [v removeFromSuperview];
+    NSArray *list = XKEWdPresetList();
+    CGFloat y = 4;
+    for (int i = 0; i < (int)list.count; i++) {
+        NSDictionary *p = list[i];
+        UILabel *lab = [[UILabel alloc] initWithFrame:CGRectMake(8, y, 140, 30)];
+        lab.text = [NSString stringWithFormat:@"%d. %@", i+1, p[@"name"] ?: @"预设"];
+        lab.textColor = [UIColor whiteColor];
+        lab.font = [UIFont systemFontOfSize:12];
+        [xkePresetScroll addSubview:lab];
+        UIButton *ap = XKEWdBtn(@"切换", 158, y+2, 52, 26, self, @selector(presetApply:), [UIColor colorWithRed:0.35 green:0.7 blue:0.45 alpha:1]);
+        ap.tag = 1000 + i;
+        [xkePresetScroll addSubview:ap];
+        UIButton *dl = XKEWdBtn(@"删除", 214, y+2, 52, 26, self, @selector(presetDelete:), [UIColor colorWithRed:0.75 green:0.25 blue:0.2 alpha:1]);
+        dl.tag = 1000 + i;
+        [xkePresetScroll addSubview:dl];
+        y += 34;
+    }
+    if (list.count == 0) {
+        UILabel *e = [[UILabel alloc] initWithFrame:CGRectMake(8, 8, 280, 24)];
+        e.text = @"还没有预设，先选好装扮再点「保存当前」";
+        e.textColor = [UIColor colorWithWhite:0.7 alpha:1];
+        e.font = [UIFont systemFontOfSize:11];
+        [xkePresetScroll addSubview:e];
+    }
+    xkePresetScroll.contentSize = CGSizeMake(xkePresetScroll.bounds.size.width, y + 10);
+}
+- (void)presetApply:(UIButton *)b {
+    NSArray *list = XKEWdPresetList();
+    int i = (int)b.tag - 1000;
+    if (i < 0 || i >= (int)list.count) return;
+    NSDictionary *p = list[i];
+    xkeStatus.text = [NSString stringWithFormat:@"切换预设 %@", p[@"name"] ?: @""];
+    @try { XKEWdApplyPreset(p); } @catch (NSException *e) { XKELog(@"预设切换异常: %@", [e reason]); }
+    [self closePresets:nil];
+}
+- (void)presetDelete:(UIButton *)b {
+    NSMutableArray *list = [XKEWdPresetList() mutableCopy];
+    int i = (int)b.tag - 1000;
+    if (i < 0 || i >= (int)list.count) return;
+    [list removeObjectAtIndex:i];
+    XKEWdPresetSave(list);
+    [self reloadPresetList];
+    xkeStatus.text = @"已删除预设";
+}
+- (void)presetSaveCur:(id)s {
+    NSMutableArray *list = [XKEWdPresetList() mutableCopy];
+    NSMutableDictionary *p = [XKEWdCurrent() mutableCopy];
+    NSString *nm = xkePresetNameTf.text.length ? xkePresetNameTf.text
+                                               : [NSString stringWithFormat:@"预设%d", (int)list.count + 1];
+    p[@"name"] = nm;
+    [list addObject:p];
+    XKEWdPresetSave(list);
+    xkePresetNameTf.text = @"";
+    [self reloadPresetList];
+    xkeStatus.text = [NSString stringWithFormat:@"已保存预设 %@", nm];
+}
+- (void)presetExport:(id)s {
+    NSArray *list = XKEWdPresetList();
+    NSData *data = [NSJSONSerialization dataWithJSONObject:list options:0 error:nil];
+    if (!data) { xkeStatus.text = @"导出失败"; return; }
+    NSString *json = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+    [UIPasteboard generalPasteboard].string = json;
+    xkeStatus.text = [NSString stringWithFormat:@"已复制 %d 套预设到剪贴板", (int)list.count];
+    XKELog(@"预设导出 %lu 套: %@", (unsigned long)list.count, json);
+}
+- (void)presetImport:(id)s {
+    NSString *js = [UIPasteboard generalPasteboard].string;
+    if (!js.length) { xkeStatus.text = @"剪贴板为空"; return; }
+    NSData *d = [js dataUsingEncoding:NSUTF8StringEncoding];
+    id obj = [NSJSONSerialization JSONObjectWithData:d options:0 error:nil];
+    if (![obj isKindOfClass:[NSArray class]]) { xkeStatus.text = @"剪贴板不是预设格式"; return; }
+    NSMutableArray *list = [XKEWdPresetList() mutableCopy];
+    int added = 0;
+    for (id it in (NSArray *)obj) {
+        if (![it isKindOfClass:[NSDictionary class]]) continue;
+        NSDictionary *p = it;
+        if (![p[@"name"] isKindOfClass:[NSString class]]) continue;
+        [list addObject:p];
+        added++;
+    }
+    if (added == 0) { xkeStatus.text = @"没有可导入的预设"; return; }
+    XKEWdPresetSave(list);
+    [self reloadPresetList];
+    xkeStatus.text = [NSString stringWithFormat:@"已导入 %d 套，共 %d 套", added, (int)list.count];
+    XKELog(@"预设导入 %d 套", added);
+}
+
 @end
 
 #pragma mark - ===== 构建 UI =====
@@ -1703,7 +1884,6 @@ static void XKERebuildHitTable(void) {
         if (xkeWardBtn && !xkeWardBtn.hidden) [views addObject:xkeWardBtn];
         if (xkeHideBtn && !xkeHideBtn.hidden) [views addObject:xkeHideBtn];
         if (xkeComboBtn && !xkeComboBtn.hidden) [views addObject:xkeComboBtn];
-        if (xkeDiagBtn && !xkeDiagBtn.hidden) [views addObject:xkeDiagBtn];
     }
     XKEHitRebuild(views);
 }
@@ -1716,7 +1896,6 @@ static void XKESetAllHidden(BOOL hidden) {
     if (xkeNewBtn) [xkeNewBtn setHidden:hidden];
     if (xkeHideBtn) [xkeHideBtn setHidden:hidden];
     if (xkeComboBtn) [xkeComboBtn setHidden:hidden];
-    if (xkeDiagBtn) [xkeDiagBtn setHidden:hidden];
     for (UIView *v in xkeHeroBtns) if ([v isKindOfClass:[UIView class]]) [v setHidden:hidden];
     XKERebuildHitTable();
     XKELog(@"全部按键%@", hidden ? @"已隐藏" : @"已恢复");
@@ -1849,7 +2028,7 @@ static NSArray *gXKECGaps = nil;
 static int gXKECIdx = 0, gXKECPhase = 0, gXKECCurId = 0;
 static double gXKECPre = 0, gXKECDownt = 0, gXKECTrigt = 0, gXKECNextAt = 0, gXKECBarStart = 0;
 static BOOL gXKECHasPending = NO, gXKECBarHigh = NO;
-static double gXKECBarThresh = 0.12;
+static double gXKECBarThresh = 0.15;
 static NSTimer *gXKECTimer = nil;
 
 static void XKECNextSkill(void) {
@@ -1949,7 +2128,7 @@ static void XKECStart(void) {
     gXKECTimer = [NSTimer scheduledTimerWithTimeInterval:0.03 repeats:YES block:^(NSTimer *t) {
         @try { XKECTick(); } @catch (NSException *e) { XKELog(@"连招 tick 异常: %@", [e reason]); }
     }];
-    XKELog(@"★ 自定义连招开始（8208-8167-9538-13519-8210-8213-8167-9538, 读条<=0.12）");
+    XKELog(@"★ 自定义连招开始（8208-8167-9538-13519-8210-8213-8167-9538, 读条<=0.15）");
 }
 
 static void XKECStop(void) {
@@ -1990,7 +2169,7 @@ static void XKECStop(void) {
 - (void)oneKeyDiag:(id)s {
     // v159：纯 Objective-C，绝不调用 Lua，保证不闪退
     NSMutableString *d = [NSMutableString string];
-    [d appendString:@"===== XKE 连招诊断 v185（自定义连招版）=====\n"];
+    [d appendString:@"===== XKE 连招诊断 v186=====\n"];
     [d appendFormat:@"base=0x%lx iOS=%@\n", (unsigned long)XKEBase(), [UIDevice currentDevice].systemVersion];
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
     [d appendFormat:@"手填角色ID: %@\n", [ud stringForKey:@"xke_ac_char_manual"] ?: @"(空)"];
@@ -2716,24 +2895,7 @@ static void XKEBuildUI(void) {
     // v184：移除「连招设置」按钮（实验功能已废弃，面板UI遮挡根源）
 
 
-    // ★ v159：一键诊断按钮（复制角色/技能探测/日志末尾到剪贴板，方便排查闪退）
-    xkeDiagBtn = [XKEDragBtn buttonWithType:UIButtonTypeCustom];
-    [xkeDiagBtn setFrame:CGRectMake(0,0,cw,lh)];
-    CGPoint dc = CGPointMake(12 + cw + gap + cw/2, cy);
-    NSString *dps = [[NSUserDefaults standardUserDefaults] stringForKey:@"xke_diag_pos"];
-    if (dps) { NSArray *a=[dps componentsSeparatedByString:@","]; if (a.count==2) dc=CGPointMake([a[0] floatValue],[a[1] floatValue]); }
-    [xkeDiagBtn setCenter:dc];
-    [(XKEDragBtn *)xkeDiagBtn setPosKey:@"xke_diag_pos"];
-    [xkeDiagBtn setTitle:@"诊断" forState:UIControlStateNormal];
-    [xkeDiagBtn setTitleColor:[UIColor colorWithRed:1.0 green:0.75 blue:0.4 alpha:1] forState:UIControlStateNormal];
-    [xkeDiagBtn setBackgroundColor:[UIColor colorWithWhite:0.15 alpha:0.8]];
-    [[xkeDiagBtn layer] setCornerRadius:5];
-    [[xkeDiagBtn layer] setBorderColor:[UIColor colorWithRed:1.0 green:0.75 blue:0.4 alpha:1].CGColor];
-    [[xkeDiagBtn layer] setBorderWidth:1.5];
-    [xkeDiagBtn.titleLabel setFont:fSmall];
-    [xkeDiagBtn addTarget:xkeComboHelper action:@selector(oneKeyDiag:) forControlEvents:UIControlEventTouchUpInside];
-    [xkeDiagBtn addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:xkeDiagBtn action:@selector(onPan:)]];
-    [xkePass addSubview:xkeDiagBtn];
+    // v186：移除「诊断」按钮
 
     // 状态提示对象保留（各处赋值安全），但★ 不再显示绿色状态字
     xkeStatus = [[UILabel alloc] initWithFrame:CGRectMake(0,0,1,1)];
@@ -2741,7 +2903,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v185 UI 创建, base=0x%lx 按钮数=%d 自定义连招版就绪", (unsigned long)XKEBase(), n);
+    XKELog(@"v186 UI 创建, base=0x%lx 按钮数=%d 连招+预设版就绪", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -2805,7 +2967,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v185 注入（自定义连招+读条）===");
+    XKELog(@"=== XKE v186 注入（连招+装扮预设+FxIndex修复）===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
