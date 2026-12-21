@@ -462,6 +462,82 @@ static void XKEWdApplyPreset(NSDictionary *p) {
     XKELog(@"预设切换: ext=%d gen=%d wp=%d sw_ex=%d sw_fx=%d", ext, gen, wp, sex, sfx);
 }
 
+// ===== v187b：恢复装扮名称映射（XKEDecorateItem / 成衣名 仍需要）=====
+// PLAYER_FORCE_ID -> 中文（dump.cs TypeDefIndex 8714）
+static NSString *XKEForceName(int f) {
+    static NSDictionary *m = nil;
+    if (!m) m = @{
+      @1:@"纯阳",@2:@"天策",@3:@"万花",@4:@"七秀",@5:@"少林",@6:@"李复",
+      @7:@"李承恩",@8:@"李旺生",@9:@"秋叶青",@10:@"祁进",@11:@"于睿",
+      @12:@"曹雪阳",@13:@"小七",@14:@"穆师傅",@15:@"东方宇轩",@16:@"高绛婷",
+      @17:@"陈月",@18:@"唐简",@19:@"洛风",@20:@"姬别情",@21:@"玄正",
+      @22:@"朱剑秋",@23:@"叶芷青",@24:@"谷之岚",@25:@"渡会",@26:@"莫雨",
+      @27:@"穆玄英",@28:@"裴元",@29:@"杨宁",@30:@"藏剑弟子",@31:@"叶凡",
+      @32:@"叶炜",@33:@"叶英",@34:@"沈剑心",@35:@"源明雅",@36:@"谢云流",
+      @37:@"王遗风",@38:@"谢渊",@39:@"赵涵雅",@40:@"叶琦菲",@41:@"公孙姊妹",
+      @42:@"卫栖梧",@43:@"拓拔思南",@44:@"五毒弟子",@45:@"曲云",@46:@"孙飞亮",
+      @47:@"阿幼朵",@48:@"卡卢比",@49:@"小邪子",@50:@"方乾",@999:@"通用"};
+    NSString *n = m[@(f)];
+    return n ?: [NSString stringWithFormat:@"F%d", f];
+}
+static NSString *XKEStr(void *vo, int off) {
+    return XKEReadStr(*(void **)((uint8_t *)vo + off)) ?: @"-";
+}
+static NSString *XKEBodyType(NSString *modelName) {
+    if ([modelName hasPrefix:@"Body_F3_"]) return @"萝";
+    if ([modelName hasPrefix:@"Body_F_"])  return @"月";
+    if ([modelName hasPrefix:@"Body_M_"])  return @"日";
+    return @"?";
+}
+// 武器类型拼音 -> 中文（从 RH/LH/Orn/Pet 资源名里提取）
+static NSString *XKEWeaponType(NSString *res) {
+    static NSDictionary *m = nil;
+    if (!m) m = @{
+      @"Jian":@"剑", @"JianQiao":@"剑鞘", @"Qiang":@"枪", @"ShanZi":@"扇",
+      @"Bi":@"笔", @"ChanZhang":@"禅杖", @"QuanTao":@"拳套", @"ShuQin":@"琴",
+      @"San":@"伞", @"Dao":@"刀", @"WanDao":@"弯刀", @"Diao":@"雕",
+      @"FoZhu":@"佛珠", @"Deng":@"灯", @"FaZhang":@"法杖", @"WanOu":@"玩偶",
+      @"FuChen":@"拂尘", @"Gong":@"弓", @"ZhenNang":@"针囊", @"DiZi":@"笛",
+      @"Shu":@"书", @"Fu":@"符", @"horse":@"坐骑", @"Pet":@"宠物"};
+    if (!res || [res isEqualToString:@"-"]) return nil;
+    NSArray *parts = [res componentsSeparatedByString:@"_"];
+    NSString *tail = parts.lastObject;
+    NSString *key = [[tail componentsSeparatedByCharactersInSet:
+        [NSCharacterSet decimalDigitCharacterSet]] firstObject];
+    for (NSString *k in @[@"JianQiao",@"ChanZhang",@"QuanTao",@"ShuQin",@"ShanZi",@"WanDao",@"WanOu",@"FuChen",@"FaZhang",@"ZhenNang",@"FoZhu",@"Jian",@"Qiang",@"Bi",@"San",@"Dao",@"Diao",@"Deng",@"Gong",@"DiZi",@"Shu",@"Fu"]) {
+        if ([tail hasPrefix:k]) return m[k];
+    }
+    return m[key] ?: nil;
+}
+// ★ v116：成衣"第N套"改为具体套装名（用户给定顺序 + 截图识别补齐）
+static NSArray *XKEChengYiNames(void) {
+    return @[@"红楼", @"金雪", @"蓝田", @"墨韵", @"妃栖", @"茶秋", @"绀棠", @"藏莲",
+             @"绝雅", @"盛棠", @"漫罗", @"桥夭", @"雀羽", @"湘忆", @"晓雾", @"篝夜",
+             @"金乌", @"长霄", @"唐宫", @"求凰", @"望阙", @"浣溪", @"芙宴", @"桃筏",
+             @"满堂星", @"挽宸", @"乘烛", @"倾梦", @"醉歌", @"蟠卧-风啸", @"投鞭",
+             @"鹤唳", @"断流",
+             // ↓ 截图识别补齐（系列后续套）
+             @"赤景", @"剖灯", @"烟墨", @"孤离", @"春杏", @"霜枫", @"欢喜", @"燕然",
+             @"昭华", @"沉璧", @"楚天", @"涧生", @"流金", @"夜行", @"燎原", @"子星",
+             @"浮白", @"野兰", @"夏蕊", @"静影", @"遴挑", @"歌乐", @"秦霞", @"云阙",
+             @"洗铅", @"曲水", @"破茧", @"孤云", @"安秋", @"知古", @"轻尘"];
+}
+// 通用外装拼音款名 -> 中文（高置信；其余保留拼音）
+static NSString *XKEGeneralName(NSString *py) {
+    static NSDictionary *m = nil;
+    if (!m) m = @{
+      @"ZhanYeBai":@"夜斩白", @"LuoMuTao":@"罗姆", @"CangHaiJian":@"沧海间",
+      @"CaiYunGui":@"彩云归", @"MoYunQingSui":@"墨韵", @"ZhiXian":@"纸仙鹤",
+      @"TangFeng":@"唐宫", @"QingLuo":@"蔓萝",
+      @"YeSa":@"踏宵客", @"FeiTian":@"煌天", @"TuNian":@"桂宫染",
+      @"QiXi":@"绝雅", @"WuDu":@"湘忆", @"HongYiJiao":@"满堂星",
+      @"XianDai":@"蟠卧", @"XinNian":@"啸人间", @"XiYangYang":@"春寒",
+      @"HuiTaiLang":@"狼烟", @"YanZi":@"衔竹",
+      @"QingLong":@"苍溟", @"TanLing":@"非烟"};
+    NSString *n = m[py];
+    return n ?: py;
+}
+
 #pragma mark - ===== 全局 UI 状态 =====
 // ★ v187：抽屉式 UI —— 主屏只留 侠客按钮 + ☰功能抽屉 + 已固定的功能按钮
 static UIButton *xkeComboBtn = nil;      // ▶连招 / ■停止（固定到主屏时）
