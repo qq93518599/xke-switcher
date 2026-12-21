@@ -1850,7 +1850,7 @@ static UIButton *XKECBtn(NSString *title, CGFloat x, CGFloat y, CGFloat w, CGFlo
 - (void)oneKeyDiag:(id)s {
     // v159：纯 Objective-C，绝不调用 Lua，保证不闪退
     NSMutableString *d = [NSMutableString string];
-    [d appendString:@"===== XKE 连招诊断 v176（只读全面诊断）=====\n"];
+    [d appendString:@"===== XKE 连招诊断 v177（只读全面诊断）=====\n"];
     [d appendFormat:@"base=0x%lx iOS=%@\n", (unsigned long)XKEBase(), [UIDevice currentDevice].systemVersion];
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
     [d appendFormat:@"手填角色ID: %@\n", [ud stringForKey:@"xke_ac_char_manual"] ?: @"(空)"];
@@ -1899,25 +1899,28 @@ static UIButton *XKECBtn(NSString *title, CGFloat x, CGFloat y, CGFloat w, CGFlo
             [d appendFormat:@"normalCastSkill=%p\n", normal];
         }
     } @catch (NSException *e) { [d appendFormat:@"AutoFight读取异常: %@\n",[e reason]]; }
-    // v176：读 CastSkill upvalue#2(疑似状态表)——纯只读
+    // v177：测试4位技能ID释放——读宏技能ID调各种CastSkill变体
     @try {
-        NSString *code = @"local f=SkillOnekeyMacro and SkillOnekeyMacro.CastSkill "
-          "if type(f)~='function' then return 'no func' end "
-          "local n,u=debug.getupvalue(f,2) "
-          "if type(u)~='table' then return 'up2='..type(u)..'='..tostring(u) end "
-          "local o={} local cnt=0 "
-          "for k,v in pairs(u) do cnt=cnt+1 if cnt<=30 then local t=type(v) "
-          "if t=='table' then local inn={} local m=0 for kk,vv in pairs(v) do m=m+1 if m<=12 then "
-          "local vt=type(vv) if vt=='table' then inn[#inn+1]=tostring(kk)..'={..}' "
-          "else inn[#inn+1]=tostring(kk)..'='..tostring(vv) end end end "
-          "o[#o+1]=tostring(k)..':table('..m..'){'..table.concat(inn,',')..'}' "
-          "elseif t=='function' then o[#o+1]=tostring(k)..':fn' "
-          "else o[#o+1]=tostring(k)..'='..tostring(v) end end end "
-          "local z=table.concat(o,'|') if #z>6000 then z=z:sub(1,6000) end return 'cnt='..cnt..'|'..z ";
+        NSString *code = @"local out={} "
+          "local function add(s) out[#out+1]=s end "
+          // 读macro(2)的真实技能ID
+          "local m=SkillOnekeyMacroTab and SkillOnekeyMacroTab[2] "
+          "local sid=nil "
+          "if type(m)=='table' and m[2] then local e=m[2] if type(e)=='table' then sid=e.SkillID end end "
+          "sid=sid or 6573 add('测试技能ID='..tostring(sid)) "
+          // 逐个尝试释放方式(pcall保护)
+          "local a,b=pcall(function() return Lua2CS.CastSkill(sid,1) end) add('CastSkill='..tostring(a)..','..tostring(b)) "
+          "local c,d=pcall(function() return Lua2CS.CastSkillBegin(sid,1,false,0,1) end) add('CastSkillBegin='..tostring(c)..','..tostring(d)) "
+          "local e,f=pcall(function() return Lua2CS.CastSkill(sid) end) add('CastSkill1='..tostring(e)..','..tostring(f)) "
+          // 试 CastSkillXYZ
+          "local g,h=pcall(function() return Lua2CS.CastSkillXYZ(sid,1,0,0,0) end) add('CastSkillXYZ='..tostring(g)..','..tostring(h)) "
+          // 试 SkillCastAdpater
+          "local i2,j2=pcall(function() return SkillCastAdpater.CastSkill(sid,1) end) add('Adapter='..tostring(i2)..','..tostring(j2)) "
+          "return table.concat(out,'|') ";
         NSString *one = nil;
         @try { one = XKELuaStr(code); } @catch (NSException *e) { one = [@"EX:" stringByAppendingString:[e reason] ?: @""]; }
-        [d appendFormat:@"\\n===== v176 CastSkill状态表 =====\\n%@\\n", one ?: @"nil"];
-    } @catch (NSException *e) { [d appendFormat:@"\\n状态表异常: %@\\n", [e reason]]; }
+        [d appendFormat:@"\\n===== v177技能释放测试 =====\\n%@\\n", one ?: @"nil"];
+    } @catch (NSException *e) { [d appendFormat:@"\\n技能测试异常: %@\\n", [e reason]]; }
     // 读之前可能抓到的演示参数
     @try {
         NSString *pp = @"/var/mobile/Documents/xke_startdemo.txt";
@@ -2582,7 +2585,7 @@ static void XKEBuildUI(void) {
     [xkeComboBtn addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:xkeComboBtn action:@selector(onPan:)]];
     [xkePass addSubview:xkeComboBtn];
 
-    // v176：移除「连招设置」按钮（实验功能已废弃，面板UI遮挡根源）
+    // v177：移除「连招设置」按钮（实验功能已废弃，面板UI遮挡根源）
 
 
     // ★ v159：一键诊断按钮（复制角色/技能探测/日志末尾到剪贴板，方便排查闪退）
@@ -2610,7 +2613,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v176 UI 创建, base=0x%lx 按钮数=%d 干净版就绪", (unsigned long)XKEBase(), n);
+    XKELog(@"v177 UI 创建, base=0x%lx 按钮数=%d 干净版就绪", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -2674,7 +2677,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v176 注入（状态表诊断）===");
+    XKELog(@"=== XKE v177 注入（技能释放测试）===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
