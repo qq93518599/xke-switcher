@@ -1850,7 +1850,7 @@ static UIButton *XKECBtn(NSString *title, CGFloat x, CGFloat y, CGFloat w, CGFlo
 - (void)oneKeyDiag:(id)s {
     // v159：纯 Objective-C，绝不调用 Lua，保证不闪退
     NSMutableString *d = [NSMutableString string];
-    [d appendString:@"===== XKE 连招诊断 v170（只读全面诊断）=====\n"];
+    [d appendString:@"===== XKE 连招诊断 v171（只读全面诊断）=====\n"];
     [d appendFormat:@"base=0x%lx iOS=%@\n", (unsigned long)XKEBase(), [UIDevice currentDevice].systemVersion];
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
     [d appendFormat:@"手填角色ID: %@\n", [ud stringForKey:@"xke_ac_char_manual"] ?: @"(空)"];
@@ -1899,34 +1899,30 @@ static UIButton *XKECBtn(NSString *title, CGFloat x, CGFloat y, CGFloat w, CGFlo
             [d appendFormat:@"normalCastSkill=%p\n", normal];
         }
     } @catch (NSException *e) { [d appendFormat:@"AutoFight读取异常: %@\n",[e reason]]; }
-    // v170：深入dump宏配置子table + 函数源码(纯只读)
+    // v171：dump一键宏引擎函数字节码hex + upvalue(纯只读)
     @try {
-        // 1) dump SkillOnekeyMacroTab 前8个宏配置的内部字段
-        for (int idx=1; idx<=8; idx++) {
-            NSString *code = [NSString stringWithFormat:
-              @"local t=SkillOnekeyMacroTab and SkillOnekeyMacroTab[%d] "
-              "if type(t)=='table' then local ks={} local n=0 "
-              "for k,v in pairs(t) do n=n+1 if n<=25 then local ok,sv=pcall(function() "
-              "if type(v)=='table' then local inner={} local m=0 for kk,vv in pairs(v) do m=m+1 if m<=10 then inner[#inner+1]=tostring(kk)..'='..tostring(vv) end end return '{'..table.concat(inner,',')..'}' "
-              "else return tostring(v) end end) ks[#ks+1]=tostring(k)..'='..(ok and sv or '?') end end "
-              "local s=table.concat(ks,',') if #s>1500 then s=s:sub(1,1500) end return 'macro(%d)('..n..'):'..s "
-              "else return 'macro(%d)='..tostring(t) end", idx, idx, idx];
-            NSString *one = nil;
-            @try { one = XKELuaStr(code); } @catch (NSException *e) { one = @"EX"; }
-            [d appendFormat:@"\\n[%d] %@\\n", idx, one ?: @"nil"];
-        }
-        // 2) dump 关键函数源码(string.dump 反编译看调用了什么API)
-        NSArray *fns = @[@"OnActivate", @"InitMacroQueue", @"GoToNextMacro", @"CastSkill", @"EnableDash"];
+        NSArray *fns = @[@"OnActivate", @"InitMacroQueue", @"CastSkill", @"GoToNextMacro"];
         for (NSString *fn in fns) {
             NSString *code = [NSString stringWithFormat:
               @"local f=SkillOnekeyMacro and SkillOnekeyMacro.%@ "
-              "if type(f)=='function' then local ok,src=pcall(function() return string.dump(f) end) "
-              "if ok then return 'len='..#src end return 'nofunc' end return type(f)", fn];
+              "if type(f)~='function' then return 'notfunc' end "
+              "local d=string.dump(f) local hex=(d:gsub('.',function(c) return string.format('%%02X',c:byte()) end)) "
+              "if #hex>7000 then hex=hex:sub(1,7000) end return hex", fn];
             NSString *one = nil;
             @try { one = XKELuaStr(code); } @catch (NSException *e) { one = @"EX"; }
-            [d appendFormat:@"\\n[fn %@] %@\\n", fn, one ?: @"nil"];
+            [d appendFormat:@"\\n[BC %@] %@\\n", fn, one ?: @"nil"];
         }
-    } @catch (NSException *e) { [d appendFormat:@"\\n深入诊断异常: %@\\n", [e reason]]; }
+        // 读 upvalue 名字
+        @try {
+            NSString *upcode = @"local f=SkillOnekeyMacro and SkillOnekeyMacro.OnActivate "
+              "if type(f)~='function' then return 'no' end local o={} "
+              "if debug and debug.getupvalue then local i=1 while true do local n,v=debug.getupvalue(f,i) if not n then break end "
+              "o[#o+1]=i..':'..tostring(n)..'='..tostring(v) i=i+1 if i>20 then break end end end "
+              "return table.concat(o,'|')";
+            NSString *up = XKELuaStr(upcode);
+            [d appendFormat:@"\\n[UPVALUES] %@\\n", up ?: @"nil"];
+        } @catch (NSException *e) { [d appendFormat:@"\\n[UPVALUES] EX %@\\n",[e reason]]; }
+    } @catch (NSException *e) { [d appendFormat:@"\\n字节码诊断异常: %@\\n", [e reason]]; }
     // 读之前可能抓到的演示参数
     @try {
         NSString *pp = @"/var/mobile/Documents/xke_startdemo.txt";
@@ -2591,7 +2587,7 @@ static void XKEBuildUI(void) {
     [xkeComboBtn addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:xkeComboBtn action:@selector(onPan:)]];
     [xkePass addSubview:xkeComboBtn];
 
-    // v170：移除「连招设置」按钮（实验功能已废弃，面板UI遮挡根源）
+    // v171：移除「连招设置」按钮（实验功能已废弃，面板UI遮挡根源）
 
 
     // ★ v159：一键诊断按钮（复制角色/技能探测/日志末尾到剪贴板，方便排查闪退）
@@ -2619,7 +2615,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v170 UI 创建, base=0x%lx 按钮数=%d 干净版就绪", (unsigned long)XKEBase(), n);
+    XKELog(@"v171 UI 创建, base=0x%lx 按钮数=%d 干净版就绪", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -2683,7 +2679,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v170 注入（宏配置深入诊断）===");
+    XKELog(@"=== XKE v171 注入（引擎字节码诊断）===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
