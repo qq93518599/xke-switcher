@@ -1850,7 +1850,7 @@ static UIButton *XKECBtn(NSString *title, CGFloat x, CGFloat y, CGFloat w, CGFlo
 - (void)oneKeyDiag:(id)s {
     // v159：纯 Objective-C，绝不调用 Lua，保证不闪退
     NSMutableString *d = [NSMutableString string];
-    [d appendString:@"===== XKE 连招诊断 v166（只读全面诊断）=====\n"];
+    [d appendString:@"===== XKE 连招诊断 v167（只读全面诊断）=====\n"];
     [d appendFormat:@"base=0x%lx iOS=%@\n", (unsigned long)XKEBase(), [UIDevice currentDevice].systemVersion];
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
     [d appendFormat:@"手填角色ID: %@\n", [ud stringForKey:@"xke_ac_char_manual"] ?: @"(空)"];
@@ -1899,33 +1899,31 @@ static UIButton *XKECBtn(NSString *title, CGFloat x, CGFloat y, CGFloat w, CGFlo
             [d appendFormat:@"normalCastSkill=%p\n", normal];
         }
     } @catch (NSException *e) { [d appendFormat:@"AutoFight读取异常: %@\n",[e reason]]; }
-    // v166：纯只读诊断——绝不写slua类table(写了会崩)，只读dump AutoTraversalSkill
+    // v167：找AutoTraversalSkill真实路径——dump _G顶层相关键+试import(纯只读)
     @try {
         NSString *lua = @"local out={} "
           "local function add(s) out[#out+1]=s end "
-          "local ATS=JX3MAuto and JX3MAuto.AutoTraversalSkill "
-          "add('ATS='..tostring(type(ATS))) "
-          "if ATS then "
-          "add('StartSKillTest='..tostring(type(ATS.StartSKillTest))) "
-          "add('StopSKillTest='..tostring(type(ATS.StopSKillTest))) "
-          "add('IsRunSkillTest='..tostring(type(ATS.IsRunSkillTest))) "
-          "local ok,inst=pcall(function() return ATS.Instance end) "
-          "add('Instance='..tostring(ok)..','..tostring(inst)) "
-          "if ok and inst then "
-          "for _,f in ipairs({'IsRunSkillTest','isRunSkillTest','IsTrainLevel','_skillSlotVo','skillSlotVo',"
-          "'GetCurrCardPlayer','IsMultyKungfuCard'}) do "
-          "local okv,v=pcall(function() return inst[f] end) "
-          "if okv then add(f..'='..tostring(v)) end end "
-          "end "
-          "end "
-          // 只读dump Practice.ComboInfo 类型壳的元表方法
-          "local ci=Practise and Practise.ComboInfo "
-          "if ci then local mt=getmetatable(ci) if mt then local ks={} for k,v in pairs(mt) do ks[#ks+1]=tostring(k) end "
-          "add('ComboInfoMT:'..table.concat(ks,',')) end end "
+          // 1) 关键全局的类型
+          "for _,n in ipairs({'JX3MAuto','AutoTraversalSkill','CS','import','Practise','Lua2CSData'}) do "
+          "add(n..'='..tostring(type(_G[n]))) end "
+          // 2) dump _G 顶层所有含关键字的键名
+          "local ks={} for k,v in pairs(_G) do local s=tostring(k) "
+          "if s:lower():find('auto') or s:lower():find('travers') or s:lower():find('skill') "
+          "or s:lower():find('practise') or s:lower():find('test') or s:lower():find('jx3m') then "
+          "ks[#ks+1]=s..'('..type(v)..')' end end "
+          "add('GKEYS:'..table.concat(ks,',')) "
+          // 3) 试 import 各种路径
+          "if type(import)=='function' then "
+          "for _,p in ipairs({'JX3MAuto.AutoTraversalSkill','AutoTraversalSkill',"
+          "'JX3MAuto.AutoFight'}) do local ok,m=pcall(function() return import(p) end) "
+          "add('import('..p..')='..tostring(ok)..','..tostring(m)) end end "
+          // 4) 遍历 JX3MAuto 若有
+          "if type(JX3MAuto)=='table' then local ks2={} for k,v in pairs(JX3MAuto) do ks2[#ks2+1]=tostring(k)..'('..type(v)..')' end "
+          "add('JX3MAUTO:'..table.concat(ks2,',')) end "
           "return table.concat(out,'|') ";
         NSString *r = XKELuaStr(lua);
-        [d appendFormat:@"\\n===== v166只读诊断 =====\\n%@\\n", r ?: @"nil"];
-    } @catch (NSException *e) { [d appendFormat:@"\\n只读诊断异常: %@\\n", [e reason]]; }
+        [d appendFormat:@"\\n===== v167路径诊断 =====\\n%@\\n", r ?: @"nil"];
+    } @catch (NSException *e) { [d appendFormat:@"\\n路径诊断异常: %@\\n", [e reason]]; }
     // 读之前可能抓到的演示参数
     @try {
         NSString *pp = @"/var/mobile/Documents/xke_startdemo.txt";
@@ -2590,7 +2588,7 @@ static void XKEBuildUI(void) {
     [xkeComboBtn addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:xkeComboBtn action:@selector(onPan:)]];
     [xkePass addSubview:xkeComboBtn];
 
-    // v166：移除「连招设置」按钮（实验功能已废弃，面板UI遮挡根源）
+    // v167：移除「连招设置」按钮（实验功能已废弃，面板UI遮挡根源）
 
 
     // ★ v159：一键诊断按钮（复制角色/技能探测/日志末尾到剪贴板，方便排查闪退）
@@ -2618,7 +2616,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v166 UI 创建, base=0x%lx 按钮数=%d 干净版就绪", (unsigned long)XKEBase(), n);
+    XKELog(@"v167 UI 创建, base=0x%lx 按钮数=%d 干净版就绪", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -2682,7 +2680,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v166 注入（只读诊断）===");
+    XKELog(@"=== XKE v167 注入（路径诊断）===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
