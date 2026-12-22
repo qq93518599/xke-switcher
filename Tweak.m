@@ -2091,13 +2091,13 @@ static void XKECStop(void) {
         [xkeComboBtn setTitle:@"▶连招" forState:UIControlStateNormal];
         [xkeComboBtn setTitleColor:[UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1]
                            forState:UIControlStateNormal];
-        if (xkeDrawerBtn) xkeDrawerBtn.alpha = 0.80;   // v193: 关闭不再 toast；圆点恢复半透明
+        if (xkeDrawerBtn) xkeDrawerBtn.alpha = 1.0;    // v197：关闭 → 恢复不透明
     } else {
         XKECStart();
         [xkeComboBtn setTitle:@"■停止" forState:UIControlStateNormal];
         [xkeComboBtn setTitleColor:[UIColor colorWithRed:1.0 green:0.45 blue:0.35 alpha:1]
                            forState:UIControlStateNormal];
-        if (xkeDrawerBtn) xkeDrawerBtn.alpha = 0.35;   // v193: 运行中圆点更透明
+        if (xkeDrawerBtn) xkeDrawerBtn.alpha = 0.80;   // v197：运行中 → 半透明
     }
 }
 - (void)comboToast:(NSString *)msg {
@@ -2458,7 +2458,7 @@ static void XKEBuildUI(void) {
         [xkeDrawerBtn setAdjustsImageWhenHighlighted:NO];
         [xkeDrawerBtn setContentMode:UIViewContentModeScaleAspectFit];
     }
-    [xkeDrawerBtn setAlpha:0.80];   // 闲置半透明；运行中 0.35
+    [xkeDrawerBtn setAlpha:1.0];    // v197：闲置=正常不透明；运行中=半透明 0.80
     [xkeDrawerBtn addTarget:xkeHelper action:@selector(dotTapped:) forControlEvents:UIControlEventTouchUpInside];
     UITapGestureRecognizer *dtap = [[UITapGestureRecognizer alloc] initWithTarget:xkeHelper action:@selector(dotDoubleTapped:)];
     dtap.numberOfTapsRequired = 2;
@@ -2547,7 +2547,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v196 注入（面板适配+圆点放大+单击连招/双击抽屉+叶英读条0.27）===");
+    XKELog(@"=== XKE v197 注入（圆点透明度反转：闲置不透明/运行半透明）===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
