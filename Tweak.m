@@ -1852,13 +1852,14 @@ static void XKECTickWang(void) {
             gWNextAt = t;
             return;
         }
-        // v199：等 CD 时不再点普攻（只保留每技能后的 1 次普攻），避免"一直按平a"
+        // v200：等 CD 时点普攻（点击，不按住）——放慢到 300ms 一下：既不会"一直刷平a"，也不会"不动"
         if (t - gWHoldStart > 6.0) {   // 等太久 → 每 6 秒打一行调试，看 iOS 上真实字段
             gWHoldStart = t;
             NSString *d = XKELuaStr([NSString stringWithFormat:@"return __xke_dbg(%d)", id]);
             XKELog(@"连招 等待 %d %@ dbg=%@", id, va, d ?: @"nil");
         }
-        gWNextAt = t + 0.050;
+        XKELuaStr(@"return __xke_quick(9614,20)");
+        gWNextAt = t + 0.300;
         return;
     }
     NSString *r = XKELuaStr([NSString stringWithFormat:@"return __xke_quick(%d,15)", id]);
@@ -2546,7 +2547,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v199 注入（圆点半透明/运行原图；叶英重按90ms；王遗风等CD不点普攻）===");
+    XKELog(@"=== XKE v200 注入（王遗风等CD点普攻300ms一下）===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
