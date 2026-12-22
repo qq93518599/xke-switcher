@@ -1906,11 +1906,15 @@ static void XKECTickWang(void) {
             return;
         }
         if (t - gWTrigStart > 0.400) {
-            // v213：重按超时 80→400ms —— 施法延迟可达 260~890ms，等它结算；否则 2 充能技能会"一按两放"多扣充能
-            // 重按前再确认一次：充能/CD 若已变化 → 说明已经放出去了，只等触发，不补按
+            // v214：2 格充能技能（9622/9624）**不重按** —— 补按会多扣一格充能、多放一次（统计多 1 次冽刃逐戮）
+            // 只等触发（2.5s 兜底清 pending）；9621/9623 放了就进 CD，补按不会被吃，照旧重按
             gWTrigStart = t;
-            NSString *rr = XKELuaStr([NSString stringWithFormat:@"return __xke_repress(%d)", gWCurId]);
-            XKELog(@"连招 重按 %d %@", gWCurId, rr ?: @"nil");
+            if (gWCurId == 9622 || gWCurId == 9624) {
+                XKELog(@"连招 不重按 %d(2充能等触发)", gWCurId);
+            } else {
+                NSString *rr = XKELuaStr([NSString stringWithFormat:@"return __xke_repress(%d)", gWCurId]);
+                XKELog(@"连招 重按 %d %@", gWCurId, rr ?: @"nil");
+            }
             gWNextAt = t + 0.020;
         }
         return;
@@ -2632,7 +2636,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v213（修一按两放：重按80→400ms；普攻按interval槽；pending兜底2.5s）===");
+    XKELog(@"=== XKE v214（2充能技能不重按，防多放；其余同v213）===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
