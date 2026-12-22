@@ -1777,13 +1777,14 @@ static int XKECaptainKind(void) {
     } @catch (NSException *e) { r = nil; }
     return (r.length && ![r isEqualToString:@"NA"]) ? [r intValue] : 0;
 }
-// v190：一个侠客(kind)一套循环；没存过就用王遗风主循环默认
+// v191：一个侠客(kind)一套循环；没存过：kind 37(王遗风)=王遗风主循环，其余(含 33 叶英)=叶英循环
 static NSArray *XKECSeqForKind(int kind) {
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
     NSString *key = [NSString stringWithFormat:@"xke_combo_seq_%d", kind];
     NSString *str = [ud stringForKey:key];
     if (!str.length) {
-        str = @"9623,9621,9622,9624,9623,9622,9621,9623,9622,9624,9627,9622";
+        if (kind == 37) str = @"9623,9621,9622,9624,9623,9622,9621,9623,9622,9624,9627,9622";
+        else str = @"8208,8167,9538,13519,8210,8213,8167,9538";
         [ud setObject:str forKey:key];
         [ud synchronize];
         XKELog(@"连招 侠客kind=%d 首次使用，写入默认循环", kind);
@@ -1793,7 +1794,10 @@ static NSArray *XKECSeqForKind(int kind) {
         int v = [seg intValue];
         if (v > 0) [out addObject:@(v)];
     }
-    if (!out.count) [out addObjectsFromArray:@[@9623, @9621, @9622, @9624, @9623, @9622, @9621, @9623, @9622, @9624, @9627, @9622]];
+    if (!out.count) {
+        if (kind == 37) [out addObjectsFromArray:@[@9623, @9621, @9622, @9624, @9623, @9622, @9621, @9623, @9622, @9624, @9627, @9622]];
+        else [out addObjectsFromArray:@[@8208, @8167, @9538, @13519, @8210, @8213, @8167, @9538]];
+    }
     return out;
 }
 static void XKECStart(void) {
@@ -2088,7 +2092,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v190 UI 创建, base=0x%lx 侠客数=%d 小圆点版就绪", (unsigned long)XKEBase(), n);
+    XKELog(@"v191 UI 创建, base=0x%lx 侠客数=%d 小圆点版就绪", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -2152,7 +2156,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v190 注入（王遗风循环+小圆点UI）===");
+    XKELog(@"=== XKE v191 注入（叶英/王遗风分默认循环+小圆点UI）===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
