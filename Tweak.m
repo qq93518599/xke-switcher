@@ -551,6 +551,21 @@ static void XKEPinKeysSet(NSArray *a);
 static int XKEPinItemIndex(NSString *key);
 static void XKEOpenDrawer(void);
 static void XKECloseDrawer(void);
+static void XKEBuildComboSel(void);
+static void XKEBuildComboRename(int kind);
+static void XKEComboSelClose(void);
+static UIView *xkeCselMask = nil, *xkeCselBox = nil;
+static UIView *xkeCrenMask = nil;
+static UITextField *xkeCrenTf = nil;
+static int xkeCrenKind = 0;
+static NSArray *XKEComboKinds(void);
+static BOOL XKEComboFollowGet(void);
+static void XKEComboFollowSet(BOOL v);
+static int XKEComboSelGet(void);
+static void XKEComboSelSet(int k);
+static NSString *XKEComboNameGet(int kind);
+static void XKEComboNameSet(int kind, NSString *v);
+static NSString *XKEComboSelLabel(void);
 static void XKEAddPinnedButton(int idx);
 static void XKEXToast(NSString *msg);
 static void XKEDoToggleCombo(void);
@@ -566,6 +581,25 @@ static NSMutableArray *xkeHeroBtns = nil;   // 所有侠客按钮（按 slot 顺
 static BOOL xkeAllHidden = NO;   // 全部按键隐藏状态
 static void XKESetAllHidden(BOOL hidden);
 static void XKERebuildHitTable(void);
+
+// v193：原版 iPhone 辅助触控图标（从桌面「小圆点」图抠出的透明 PNG，180x180，base64）
+static const char *kXKEDotIconB64 =
+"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";
 
 #pragma mark - ===== 自定义 Window =====
 @interface XKEWindow : UIWindow @end
@@ -686,6 +720,12 @@ static void XKESavePos(int slot, CGPoint c) {
 - (void)closeDrawer:(id)s;
 - (void)dotTapped:(id)s;
 - (void)dotDoubleTapped:(UITapGestureRecognizer *)g;
+- (void)cselTap:(UIButton *)b;
+- (void)cselRename:(UIButton *)b;
+- (void)cselClose:(id)s;
+- (void)cselMaskTap:(UITapGestureRecognizer *)g;
+- (void)crenOk:(id)s;
+- (void)crenCancel:(id)s;
 - (void)drawerMaskTap:(UITapGestureRecognizer *)g;
 - (void)drawerItemTap:(UIButton *)b;
 - (void)drawerItemLong:(UILongPressGestureRecognizer *)g;
@@ -811,13 +851,43 @@ static int gXKEDotGen = 0;
     if (xkeDrawerBox && XKEHitContains(pt, [xkeDrawerBox frame])) return;
     XKECloseDrawer();
 }
+- (void)cselTap:(UIButton *)b {
+    if (b.tag == 100) {
+        XKEComboFollowSet(!XKEComboFollowGet());
+    } else {
+        XKEComboSelSet((int)b.tag);
+        XKEComboFollowSet(NO);
+    }
+    XKEBuildComboSel();
+}
+- (void)cselRename:(UIButton *)b {
+    XKEBuildComboRename((int)b.tag);
+}
+- (void)cselClose:(id)s { XKEComboSelClose(); }
+- (void)cselMaskTap:(UITapGestureRecognizer *)g {
+    CGPoint pt = [g locationInView:xkeCselMask];
+    if (xkeCselBox && XKEHitContains(pt, [xkeCselBox frame])) return;
+    XKEComboSelClose();
+}
+- (void)crenOk:(id)s {
+    if (xkeCrenTf) XKEComboNameSet(xkeCrenKind, xkeCrenTf.text);
+    [xkeCrenMask removeFromSuperview]; xkeCrenMask = nil; xkeCrenTf = nil;
+    gHit.overlayActive = NO;
+    XKEBuildComboSel();
+}
+- (void)crenCancel:(id)s {
+    [xkeCrenMask removeFromSuperview]; xkeCrenMask = nil; xkeCrenTf = nil;
+    gHit.overlayActive = NO;
+    XKEBuildComboSel();
+}
 - (void)drawerItemTap:(UIButton *)b {
     NSArray *items = XKEDrawerItems();
     int idx = (int)b.tag;
     if (idx < 0 || idx >= (int)items.count) return;
     NSString *key = items[idx][@"key"];
     XKECloseDrawer();
-    if ([key isEqualToString:@"combo"]) XKEDoToggleCombo();
+    if ([key isEqualToString:@"combo_sel"]) XKEBuildComboSel();
+    else if ([key isEqualToString:@"combo"]) XKEDoToggleCombo();
     else if ([key isEqualToString:@"wardrobe"]) XKEDoOpenWardrobe();
     else if ([key isEqualToString:@"list"]) { [self listHeroes:nil]; XKEXToast(@"ID对照表已复制到剪贴板"); }
     else if ([key isEqualToString:@"new"]) XKEBuildEdit(XKEHeroCount(), YES);
@@ -1901,8 +1971,49 @@ static NSArray *XKECSeqForKind(int kind) {
     if (!out.count) [out addObjectsFromArray:@[@8208, @8167, @9538, @13519, @8210, @8213, @8167, @9538]];
     return out;
 }
+// ---- v193 连招选择：跟随当前侠客(默认) / 锁定某套；名字可备注 ----
+static NSArray *XKEComboKinds(void) { return @[@33, @37]; }
+static BOOL XKEComboFollowGet(void) {
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    if ([ud objectForKey:@"xke_combo_follow"] == nil) return YES;
+    return [ud boolForKey:@"xke_combo_follow"];
+}
+static void XKEComboFollowSet(BOOL v) {
+    [[NSUserDefaults standardUserDefaults] setBool:v forKey:@"xke_combo_follow"];
+    [[NSUserDefaults standardUserDefaults] synchronize];
+}
+static int XKEComboSelGet(void) {
+    return (int)[[NSUserDefaults standardUserDefaults] integerForKey:@"xke_combo_sel"];
+}
+static void XKEComboSelSet(int k) {
+    [[NSUserDefaults standardUserDefaults] setInteger:k forKey:@"xke_combo_sel"];
+    [[NSUserDefaults standardUserDefaults] synchronize];
+}
+static NSString *XKEComboNameGet(int kind) {
+    NSString *s = [[NSUserDefaults standardUserDefaults] stringForKey:[NSString stringWithFormat:@"xke_combo_name_%d", kind]];
+    if (s.length) return s;
+    if (kind == 37) return @"王遗风连招";
+    if (kind == 33) return @"叶英连招";
+    return [NSString stringWithFormat:@"连招%d", kind];
+}
+static void XKEComboNameSet(int kind, NSString *v) {
+    NSString *k = [NSString stringWithFormat:@"xke_combo_name_%d", kind];
+    if (v.length) [[NSUserDefaults standardUserDefaults] setObject:v forKey:k];
+    else [[NSUserDefaults standardUserDefaults] removeObjectForKey:k];
+    [[NSUserDefaults standardUserDefaults] synchronize];
+}
+static NSString *XKEComboSelLabel(void) {
+    if (XKEComboFollowGet()) return @"跟随侠客";
+    int k = XKEComboSelGet();
+    return k > 0 ? XKEComboNameGet(k) : @"未选";
+}
+
 static void XKECStart(void) {
     int kind = XKECaptainKind();
+    if (!XKEComboFollowGet()) {
+        int sel = XKEComboSelGet();
+        if (sel > 0) kind = sel;
+    }
     gXKECSeq = XKECSeqForKind(kind);
     gXKECWang = (kind == 37);
     gWPending = NO; gWHolding = NO; gWNormal = NO; gWCurId = 0; gWPre = 0;
@@ -1950,12 +2061,13 @@ static void XKECStop(void) {
         [xkeComboBtn setTitle:@"▶连招" forState:UIControlStateNormal];
         [xkeComboBtn setTitleColor:[UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1]
                            forState:UIControlStateNormal];
-        [self comboToast:@"自定义连招已关"];
+        if (xkeDrawerBtn) xkeDrawerBtn.alpha = 0.80;   // v193: 关闭不再 toast；圆点恢复半透明
     } else {
         XKECStart();
         [xkeComboBtn setTitle:@"■停止" forState:UIControlStateNormal];
         [xkeComboBtn setTitleColor:[UIColor colorWithRed:1.0 green:0.45 blue:0.35 alpha:1]
                            forState:UIControlStateNormal];
+        if (xkeDrawerBtn) xkeDrawerBtn.alpha = 0.35;   // v193: 运行中圆点更透明
     }
 }
 - (void)comboToast:(NSString *)msg {
@@ -1978,6 +2090,7 @@ static void XKECStop(void) {
 static NSArray *XKEDrawerItems(void) {
     return @[
       @{@"key":@"combo",    @"title":@"一键连招"},
+      @{@"key":@"combo_sel",@"title":[NSString stringWithFormat:@"连招：%@", XKEComboSelLabel()]},
       @{@"key":@"wardrobe", @"title":@"装扮"},
       @{@"key":@"list",     @"title":@"ID对照表"},
       @{@"key":@"new",      @"title":@"新建侠客"},
@@ -2124,6 +2237,144 @@ static void XKEOpenDrawer(void) {
     }
 }
 
+
+#pragma mark - ===== v193 连招选择面板 / 备注名字 =====
+
+static void XKEComboSelClose(void) {
+    [xkeCselMask removeFromSuperview];
+    xkeCselMask = nil; xkeCselBox = nil;
+    gHit.overlayActive = NO;
+}
+
+static void XKEBuildComboSel(void) {
+    XKEComboSelClose();
+    if (gHit.overlayActive) return;
+    CGRect sf = [xkeWindow bounds];
+    xkeCselMask = [[UIView alloc] initWithFrame:sf];
+    xkeCselMask.backgroundColor = [UIColor colorWithWhite:0 alpha:0.45];
+    [xkeWindow addSubview:xkeCselMask];
+    gHit.overlayActive = YES;
+    UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:xkeHelper action:@selector(cselMaskTap:)];
+    [tap setCancelsTouchesInView:NO];
+    [xkeCselMask addGestureRecognizer:tap];
+
+    NSArray *kinds = XKEComboKinds();
+    CGFloat pw = 330, rowH = 50;
+    CGFloat ph = 44 + (1 + kinds.count) * rowH + 10;
+    CGFloat x0 = (sf.size.width - pw) / 2, y0 = (sf.size.height - ph) / 2;
+    UIView *box = [[UIView alloc] initWithFrame:CGRectMake(x0, y0, pw, ph)];
+    box.backgroundColor = [UIColor colorWithRed:0.08 green:0.09 blue:0.13 alpha:0.98];
+    [[box layer] setCornerRadius:10];
+    [[box layer] setBorderColor:[UIColor colorWithRed:0.95 green:0.78 blue:0.25 alpha:1].CGColor];
+    [[box layer] setBorderWidth:1.2];
+    [xkeCselMask addSubview:box];
+    xkeCselBox = box;
+
+    UILabel *t = [[UILabel alloc] initWithFrame:CGRectMake(12, 8, pw-60, 22)];
+    t.text = @"连招选择";
+    t.textColor = [UIColor colorWithRed:0.95 green:0.78 blue:0.25 alpha:1];
+    t.font = [UIFont boldSystemFontOfSize:13];
+    [box addSubview:t];
+    UIButton *x = [UIButton buttonWithType:UIButtonTypeSystem];
+    [x setFrame:CGRectMake(pw-34, 4, 28, 24)];
+    [x setTitle:@"✕" forState:UIControlStateNormal];
+    [x setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    [x setBackgroundColor:[UIColor colorWithRed:0.75 green:0.15 blue:0.15 alpha:1]];
+    [[x layer] setCornerRadius:5];
+    [x addTarget:xkeHelper action:@selector(cselClose:) forControlEvents:UIControlEventTouchUpInside];
+    [box addSubview:x];
+
+    BOOL follow = XKEComboFollowGet();
+    int sel = XKEComboSelGet();
+
+    UIButton *fb = [UIButton buttonWithType:UIButtonTypeSystem];
+    [fb setFrame:CGRectMake(10, 40, pw-20, 44)];
+    [fb setBackgroundColor:[UIColor colorWithWhite:0.15 alpha:0.95]];
+    [[fb layer] setCornerRadius:6];
+    [[fb layer] setBorderColor:[UIColor colorWithRed:0.45 green:0.6 blue:0.8 alpha:1].CGColor];
+    [[fb layer] setBorderWidth:1];
+    [fb setTitle:[NSString stringWithFormat:@"%@ 跟随当前侠客", follow ? @"✓" : @"○"] forState:UIControlStateNormal];
+    [fb setTitleColor:(follow ? [UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1] : [UIColor whiteColor]) forState:UIControlStateNormal];
+    [fb.titleLabel setFont:[UIFont boldSystemFontOfSize:16]];
+    fb.tag = 100;
+    [fb addTarget:xkeHelper action:@selector(cselTap:) forControlEvents:UIControlEventTouchUpInside];
+    [box addSubview:fb];
+
+    for (int i = 0; i < (int)kinds.count; i++) {
+        int kind = [kinds[i] intValue];
+        CGFloat yy = 40 + (i+1) * rowH;
+        BOOL chosen = (!follow && sel == kind);
+        UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
+        [b setFrame:CGRectMake(10, yy, pw-20, 44)];
+        [b setBackgroundColor:[UIColor colorWithWhite:0.15 alpha:0.95]];
+        [[b layer] setCornerRadius:6];
+        [[b layer] setBorderColor:[UIColor colorWithRed:0.45 green:0.6 blue:0.8 alpha:1].CGColor];
+        [[b layer] setBorderWidth:1];
+        [b setTitle:[NSString stringWithFormat:@"%@ %@", chosen ? @"✓" : @"", XKEComboNameGet(kind)] forState:UIControlStateNormal];
+        [b setTitleColor:(chosen ? [UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1] : [UIColor whiteColor]) forState:UIControlStateNormal];
+        [b.titleLabel setFont:[UIFont boldSystemFontOfSize:16]];
+        b.tag = kind;
+        [b addTarget:xkeHelper action:@selector(cselTap:) forControlEvents:UIControlEventTouchUpInside];
+        [box addSubview:b];
+        UIButton *rn = [UIButton buttonWithType:UIButtonTypeSystem];
+        [rn setFrame:CGRectMake(pw-60, yy, 48, 44)];
+        [rn setTitle:@"改名" forState:UIControlStateNormal];
+        [rn setTitleColor:[UIColor colorWithRed:0.95 green:0.78 blue:0.25 alpha:1] forState:UIControlStateNormal];
+        [rn.titleLabel setFont:[UIFont boldSystemFontOfSize:12]];
+        rn.tag = kind;
+        [rn addTarget:xkeHelper action:@selector(cselRename:) forControlEvents:UIControlEventTouchUpInside];
+        [box addSubview:rn];
+    }
+}
+
+static void XKEBuildComboRename(int kind) {
+    [xkeCrenMask removeFromSuperview];
+    xkeCrenMask = nil; xkeCrenTf = nil;
+    xkeCrenKind = kind;
+    CGRect sf = [xkeWindow bounds];
+    xkeCrenMask = [[UIView alloc] initWithFrame:sf];
+    xkeCrenMask.backgroundColor = [UIColor colorWithWhite:0 alpha:0.55];
+    [xkeWindow addSubview:xkeCrenMask];
+    gHit.overlayActive = YES;
+    UIView *box = [[UIView alloc] initWithFrame:CGRectMake((sf.size.width-280)/2, sf.size.height*0.28, 280, 150)];
+    box.backgroundColor = [UIColor colorWithRed:0.08 green:0.09 blue:0.13 alpha:0.98];
+    [[box layer] setCornerRadius:10];
+    [[box layer] setBorderColor:[UIColor colorWithRed:0.95 green:0.78 blue:0.25 alpha:1].CGColor];
+    [[box layer] setBorderWidth:1.2];
+    [xkeCrenMask addSubview:box];
+    UILabel *t = [[UILabel alloc] initWithFrame:CGRectMake(12, 8, 256, 22)];
+    t.text = @"连招备注名字";
+    t.textColor = [UIColor colorWithRed:0.95 green:0.78 blue:0.25 alpha:1];
+    t.font = [UIFont boldSystemFontOfSize:13];
+    [box addSubview:t];
+    UITextField *tf = [[UITextField alloc] initWithFrame:CGRectMake(12, 40, 256, 34)];
+    [tf setBorderStyle:UITextBorderStyleRoundedRect];
+    [tf setBackgroundColor:[UIColor whiteColor]];
+    [tf setTextColor:[UIColor blackColor]];
+    [tf setTextAlignment:NSTextAlignmentCenter];
+    [tf setFont:[UIFont systemFontOfSize:14]];
+    [tf setText:XKEComboNameGet(kind)];
+    [box addSubview:tf];
+    xkeCrenTf = tf;
+    UIButton *ok = [UIButton buttonWithType:UIButtonTypeSystem];
+    [ok setFrame:CGRectMake(150, 92, 110, 36)];
+    [ok setTitle:@"确定" forState:UIControlStateNormal];
+    [ok setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    [ok setBackgroundColor:[UIColor colorWithRed:0.2 green:0.5 blue:0.9 alpha:1]];
+    [[ok layer] setCornerRadius:6];
+    [ok addTarget:xkeHelper action:@selector(crenOk:) forControlEvents:UIControlEventTouchUpInside];
+    [box addSubview:ok];
+    UIButton *cc = [UIButton buttonWithType:UIButtonTypeSystem];
+    [cc setFrame:CGRectMake(20, 92, 110, 36)];
+    [cc setTitle:@"取消" forState:UIControlStateNormal];
+    [cc setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    [cc setBackgroundColor:[UIColor colorWithWhite:0.3 alpha:1]];
+    [[cc layer] setCornerRadius:6];
+    [cc addTarget:xkeHelper action:@selector(crenCancel:) forControlEvents:UIControlEventTouchUpInside];
+    [box addSubview:cc];
+    [tf becomeFirstResponder];
+}
+
 static void XKEBuildUI(void) {
     if (xkeWindow) return;
     if (!xkeHelper) xkeHelper = [[XKEHelper alloc] init];
@@ -2163,16 +2414,19 @@ static void XKEBuildUI(void) {
     [xkeDrawerBtn setCenter:dc];
     [(XKEDragBtn *)xkeDrawerBtn setPosKey:@"xke_drawer_pos"];
     [xkeDrawerBtn setTitle:@"" forState:UIControlStateNormal];
-    [xkeDrawerBtn setBackgroundColor:[UIColor colorWithWhite:0.12 alpha:0.72]];
-    [[xkeDrawerBtn layer] setCornerRadius:dw/2];
-    [[xkeDrawerBtn layer] setBorderColor:[[UIColor whiteColor] colorWithAlphaComponent:0.75].CGColor];
-    [[xkeDrawerBtn layer] setBorderWidth:2.0];
-    [xkeDrawerBtn setClipsToBounds:YES];
-    UIView *dotIn = [[UIView alloc] initWithFrame:CGRectMake((dw-16)/2, (dw-16)/2, 16, 16)];
-    dotIn.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.9];
-    [[dotIn layer] setCornerRadius:8];
-    dotIn.userInteractionEnabled = NO;
-    [xkeDrawerBtn addSubview:dotIn];
+    [xkeDrawerBtn setBackgroundColor:[UIColor clearColor]];
+    [[xkeDrawerBtn layer] setBorderWidth:0.0];
+    [xkeDrawerBtn setClipsToBounds:NO];
+    // v193：原版辅助触控图标（透明 PNG，base64 内嵌）
+    NSData *dotIconData = [[NSData alloc] initWithBase64EncodedString:[NSString stringWithUTF8String:kXKEDotIconB64] options:0];
+    UIImage *dotIconImg = dotIconData ? [UIImage imageWithData:dotIconData] : nil;
+    if (dotIconImg) {
+        [xkeDrawerBtn setImage:dotIconImg forState:UIControlStateNormal];
+        [xkeDrawerBtn setImage:dotIconImg forState:UIControlStateHighlighted];
+        [xkeDrawerBtn setAdjustsImageWhenHighlighted:NO];
+        [xkeDrawerBtn setContentMode:UIViewContentModeScaleAspectFit];
+    }
+    [xkeDrawerBtn setAlpha:0.80];   // 闲置半透明；运行中 0.35
     [xkeDrawerBtn addTarget:xkeHelper action:@selector(dotTapped:) forControlEvents:UIControlEventTouchUpInside];
     UITapGestureRecognizer *dtap = [[UITapGestureRecognizer alloc] initWithTarget:xkeHelper action:@selector(dotDoubleTapped:)];
     dtap.numberOfTapsRequired = 2;
@@ -2261,7 +2515,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v192 注入（叶英原样 + 王遗风q20 + 小圆点UI）===");
+    XKELog(@"=== XKE v193 注入（圆点原版图标+连招选择+去关闭toast）===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
