@@ -1808,8 +1808,9 @@ static void XKECTickWang(void) {
     if (!gXKEComboRunning || !gXKECSeq.count) return;
     NSTimeInterval t = CFAbsoluteTimeGetCurrent();
     if (t < gWNextAt) return;
-    if (gWNormal) {   // 每个技能触发后：1 次 20ms 连点普攻
-        XKELuaStr(@"return __xke_quick(9614,20)");
+    if (gWNormal) {   // 每个技能触发后：1 次普攻；v202 iOS 需按住 >=150ms 才出招（20ms 出不来）
+        NSString *rq = XKELuaStr(@"return __xke_quick(9614,150)");
+        XKELog(@"连招 普攻 %@", rq ?: @"nil");
         gWNormal = NO;
         gWNextAt = t + 0.120;
         return;
@@ -1846,7 +1847,7 @@ static void XKECTickWang(void) {
     if (![va hasPrefix:@"ready:"]) {
         if (id == 9627 || id == 9626) {   // 触发技
             // v201：按下后槽位消失/未点亮（none/hidden）→ 说明已经放出去了（触发技被消耗）→ 当"触发"处理，立刻接下一个
-            if ([va isEqualToString:@"none"] || [va hasPrefix:@"hidden"]) {
+            if ([va isEqualToString:@"none"]) {
                 XKELog(@"连招 触发 %d (槽位已消失) %@", id, va);
                 gWIdx = (gWIdx + 1) % (int)gXKECSeq.count;
                 gWSkillT = t;
@@ -1868,7 +1869,7 @@ static void XKECTickWang(void) {
             NSString *d = XKELuaStr([NSString stringWithFormat:@"return __xke_dbg(%d)", id]);
             XKELog(@"连招 等待 %d %@ dbg=%@", id, va, d ?: @"nil");
         }
-        XKELuaStr(@"return __xke_quick(9614,20)");
+        XKELuaStr(@"return __xke_quick(9614,150)");
         gWNextAt = t + 0.300;
         return;
     }
@@ -2557,7 +2558,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v201 注入（修9627触发判定：槽位消失=已放）===");
+    XKELog(@"=== XKE v202 注入（普攻hold150ms；9627仅none算触发）===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
