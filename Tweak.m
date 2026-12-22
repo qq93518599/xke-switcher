@@ -1888,14 +1888,7 @@ static void XKECTickWang(void) {
             gWNextAt = t;
             return;
         }
-        // 等 CD / 等充能：按住普攻 150ms（跨帧）；卡超过 4 秒就跳过，保证循环不死
-        if (t - gWSkillT > 4.0) {
-            XKELog(@"连招 等待超时 %d %@ → 跳过", id, va);
-            gWIdx = (gWIdx + 1) % (int)gXKECSeq.count;
-            gWSkillT = t;
-            gWNextAt = t;
-            return;
-        }
+        // v206：等 CD / 等充能——不跳过（跳过会乱序），该等就等；按住普攻 150ms（跨帧）
         if (!gWPA) {
             NSString *rh = XKELuaStr(@"return __xke_down(9614)");
             if (rh.length && [rh hasPrefix:@"ok:"]) { gWPA = YES; gWPAEnd = t + 0.150; }
@@ -2592,7 +2585,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v205 注入（恢复普攻：跨帧按住150ms；槽位诊断；4s卡死跳过）===");
+    XKELog(@"=== XKE v206 注入（去掉4s跳过：按顺序等CD；普攻跨帧按住150ms；槽位诊断）===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
