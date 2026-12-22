@@ -1911,21 +1911,14 @@ static void XKECTickWang(void) {
         {
             BOOL twoCharge = (gWCurId == 9622 || gWCurId == 9624);
             if (twoCharge) {
-                // v224：2 充能技能 —— 按空后等 400ms 重按**一次**（v223 不重按→1.2s 兜底，18 次按空白等 21.6s，DPS 338k）
-                // 只重按 1 次：v213 的一按两放（冽刃逐戮 +1）是连续重按 2 次（46.12 / 46.54）造成的
-                if (!gWRepressed && t - gWTrigStart > 0.400) {
-                    gWRepressed = YES;
-                    gWTrigStart = t;
-                    NSString *rr = XKELuaStr([NSString stringWithFormat:@"return __xke_repress(%d)", gWCurId]);
-                    XKELog(@"连招 重按 %d %@", gWCurId, rr ?: @"nil");
-                    gWNextAt = t + 0.020;
-                }
-                // 重按后 1.2s 还没触发 → 清 pending 重查 avail（防止真按空卡死）
-                if (gWRepressed && t - gWTrigStart > 1.200) {
+                // v225（终版）：2 充能技能**不重按**（任何重按都会一按两放、多扣充能 → 冽刃逐戮多 1~2 次）
+                // 只等触发；1.2s 还没触发 → 清 pending 重查 avail（次数准；v223 实测 15/10/10/5/20 = 5 轮整）
+                if (t - gWPendStart > 1.200) {
                     gWPending = NO;
                     gWNextAt = t;
                 }
             } else if (t - gWTrigStart > 0.400) {
+                // 1 充能（9621/9623/9627）：放了进 CD、补按不会被吃 → 400ms 重按
                 gWTrigStart = t;
                 NSString *rr = XKELuaStr([NSString stringWithFormat:@"return __xke_repress(%d)", gWCurId]);
                 XKELog(@"连招 重按 %d %@", gWCurId, rr ?: @"nil");
@@ -2653,7 +2646,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v224 终版（普攻40ms；2充能400ms重按1次；1充能400ms）===");
+    XKELog(@"=== XKE v225 终版（普攻40ms；2充能不重按+1.2s；1充能400ms）===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
