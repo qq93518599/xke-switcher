@@ -1844,7 +1844,17 @@ static void XKECTickWang(void) {
     NSString *va = XKELuaStr([NSString stringWithFormat:@"return __xke_avail(%d)", id]);
     if (!va.length) { gWNextAt = t + 0.020; return; }
     if (![va hasPrefix:@"ready:"]) {
-        if (id == 9627 || id == 9626) {   // 触发技没亮 → 等 900ms 后跳过
+        if (id == 9627 || id == 9626) {   // 触发技
+            // v201：按下后槽位消失/未点亮（none/hidden）→ 说明已经放出去了（触发技被消耗）→ 当"触发"处理，立刻接下一个
+            if ([va isEqualToString:@"none"] || [va hasPrefix:@"hidden"]) {
+                XKELog(@"连招 触发 %d (槽位已消失) %@", id, va);
+                gWIdx = (gWIdx + 1) % (int)gXKECSeq.count;
+                gWSkillT = t;
+                gWNormal = YES;          // 和正常触发一样：接 1 次普攻
+                gWNextAt = t;
+                return;
+            }
+            // 还亮着但按了没触发 → 等 900ms 后跳过
             if (t - gWSkillT < 0.900) { gWNextAt = t + 0.020; return; }
             XKELog(@"连招 跳过 %d(未触发) %@", id, va);
             gWIdx = (gWIdx + 1) % (int)gXKECSeq.count;
@@ -2547,7 +2557,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v200 注入（王遗风等CD点普攻300ms一下）===");
+    XKELog(@"=== XKE v201 注入（修9627触发判定：槽位消失=已放）===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
