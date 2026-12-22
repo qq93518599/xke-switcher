@@ -1779,6 +1779,20 @@ static const char *kXKECHelperLua =
 "  end\n"
 "  return r\n"
 "end\n"
+"function __xke_repress(id)\n"
+"  local v=__xke_view(); if not v then return 'noview' end\n"
+"  local s=nil\n"
+"  for i=1,#v.tSkillScriptList do local t=v.tSkillScriptList[i]\n"
+"    if type(t)=='table' and t.nCurrentSkillID==id then s=t; break end\n"
+"  end\n"
+"  if not s then return 'none' end\n"
+"  local ok,e=pcall(function() s:OnPress(true) end)\n"
+"  if not ok then return 'err:'..tostring(e) end\n"
+"  local t0=os.clock()\n"
+"  while os.clock()-t0 < 0.015 do end\n"
+"  pcall(function() s:OnPress(false) end)\n"
+"  return 'ok'\n"
+"end\n"
 "function __xke_pa_down()\n"
 "  local v=__xke_view(); if not v then return 'noview' end\n"
 "  local s=v.tSkillScriptList[1]\n"
@@ -1881,11 +1895,11 @@ static void XKECTickWang(void) {
             gWNextAt = t;
             return;
         }
-        if (t - gWTrigStart > 0.060) {
-            // v210：按空 60ms 就重按（提速），且**保留 pending**（继续盯触发）——不再漏判
+        if (t - gWTrigStart > 0.080) {
+            // v211：按空 80ms → 重按（不覆盖 prelv/curi，保住 lv 触发判定）；**保留 pending** 继续盯触发
             gWTrigStart = t;
-            NSString *r2 = XKELuaStr([NSString stringWithFormat:@"return __xke_quick(%d,15)", gWCurId]);
-            if (!(r2.length && [r2 hasPrefix:@"ok:"])) { gWNextAt = t + 0.030; }
+            XKELuaStr([NSString stringWithFormat:@"return __xke_repress(%d)", gWCurId]);
+            gWNextAt = t + 0.020;
         }
         return;
     }
@@ -2606,7 +2620,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v210 注入（提速：重按100→60ms；普攻保持150ms；保留pending修复）===");
+    XKELog(@"=== XKE v211 注入（保留pending+repress不覆盖prelv；普攻150ms）===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
