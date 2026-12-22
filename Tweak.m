@@ -1876,7 +1876,7 @@ static void XKECTickWang(void) {
         NSString *rq = XKELuaStr(@"return __xke_pa_down()");
         XKELog(@"连招 普攻按住 %@", rq ?: @"nil");
         gWNormal = NO;
-        gWPA = YES; gWPAEnd = t + 0.160;   // v215: 150→160ms（补回 8 次没打出的普攻）
+        gWPA = YES; gWPAEnd = t + 0.150;   // v216: 回到 150ms
         return;
     }
     // 2) 等触发
@@ -1905,17 +1905,16 @@ static void XKECTickWang(void) {
             gWNextAt = t;
             return;
         }
-        if (t - gWTrigStart > 0.400) {
-            // v214：2 格充能技能（9622/9624）**不重按** —— 补按会多扣一格充能、多放一次（统计多 1 次冽刃逐戮）
-            // 只等触发（2.5s 兜底清 pending）；9621/9623 放了就进 CD，补按不会被吃，照旧重按
-            gWTrigStart = t;
-            if (gWCurId == 9622 || gWCurId == 9624) {
-                XKELog(@"连招 不重按 %d(2充能等触发)", gWCurId);
-            } else {
+        {
+            // v216：2 充能技能（9622/9624）施法延迟最长 ~0.94s → 1.0s 后才重按（不重按会按空等 2.5s，太慢；0.4s 重按会一按两放）
+            // 1 充能技能（9621/9623/9627）放了就进 CD、补按不会被吃 → 400ms 重按
+            double rto = (gWCurId == 9622 || gWCurId == 9624) ? 1.000 : 0.400;
+            if (t - gWTrigStart > rto) {
+                gWTrigStart = t;
                 NSString *rr = XKELuaStr([NSString stringWithFormat:@"return __xke_repress(%d)", gWCurId]);
                 XKELog(@"连招 重按 %d %@", gWCurId, rr ?: @"nil");
+                gWNextAt = t + 0.020;
             }
-            gWNextAt = t + 0.020;
         }
         return;
     }
@@ -1942,7 +1941,7 @@ static void XKECTickWang(void) {
         // v206：等 CD / 等充能——不跳过（跳过会乱序），该等就等；按住普攻 150ms（跨帧）
         if (!gWPA) {
             NSString *rh = XKELuaStr(@"return __xke_pa_down()");
-            if (rh.length && [rh hasPrefix:@"ok:"]) { gWPA = YES; gWPAEnd = t + 0.160; }
+            if (rh.length && [rh hasPrefix:@"ok:"]) { gWPA = YES; gWPAEnd = t + 0.150; }
         }
         gWNextAt = t + 0.020;
         return;
@@ -2636,7 +2635,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v215（普攻按住150→160ms；2充能不重按；其余同v214）===");
+    XKELog(@"=== XKE v216（2充能重按1.0s；1充能400ms；普攻150ms）===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
