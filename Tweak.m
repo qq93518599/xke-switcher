@@ -684,6 +684,8 @@ static void XKESavePos(int slot, CGPoint c) {
 - (void)onHideLong:(UILongPressGestureRecognizer *)g;
 - (void)openDrawer:(id)s;
 - (void)closeDrawer:(id)s;
+- (void)dotTapped:(id)s;
+- (void)dotDoubleTapped:(UITapGestureRecognizer *)g;
 - (void)drawerMaskTap:(UITapGestureRecognizer *)g;
 - (void)drawerItemTap:(UIButton *)b;
 - (void)drawerItemLong:(UILongPressGestureRecognizer *)g;
@@ -785,7 +787,22 @@ static XKEHelper *xkeHelper = nil;
 - (void)onHideLong:(UILongPressGestureRecognizer *)g {
     if (g.state == UIGestureRecognizerStateBegan) XKESetAllHidden(YES);   // 按音量键恢复
 }
-#pragma mark v187 抽屉 / 固定
+#pragma mark v187 抽屉 / 固定（v190 小圆点：单击开抽屉，双击一键连招）
+static int gXKEDotGen = 0;
+- (void)dotTapped:(id)s {
+    gXKEDotGen++;
+    int gen = gXKEDotGen;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.28 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        if (gen == gXKEDotGen) XKEOpenDrawer();
+    });
+}
+- (void)dotDoubleTapped:(UITapGestureRecognizer *)g {
+    if (g.state == UIGestureRecognizerStateRecognized) {
+        gXKEDotGen++;
+        XKEDoToggleCombo();
+    }
+}
 - (void)openDrawer:(id)s { XKEOpenDrawer(); }
 - (void)closeDrawer:(id)s { XKECloseDrawer(); }
 - (void)drawerMaskTap:(UITapGestureRecognizer *)g {
@@ -1612,16 +1629,18 @@ static XKEComboHelper *xkeComboHelper = nil;
 static const char *kXKECHelperLua =
 "function __xke_view() return UINavigateHelper.FindViewScriptByViewID(234) end\n"
 "function __xke_cd(s) return (s.bInCD and tonumber(s._CountDownCache)) or 0 end\n"
+"function __xke_lv(s) local ok,x=pcall(function() return s.labelChargedLevel and s.labelChargedLevel.text end); if ok and x and tonumber(x) then return tonumber(x) end return -1 end\n"
 "function __xke_down(id)\n"
 "  local v=__xke_view(); if not v then return 'noview' end\n"
 "  for i=1,#v.tSkillScriptList do local s=v.tSkillScriptList[i]\n"
 "    if type(s)=='table' and s.nCurrentSkillID==id then\n"
 "      if s._bShowSkill==false then return 'hidden:'..i end\n"
-"      local pre=__xke_cd(s)\n"
+"      if id>=9625 and s.bShowTriggerSkill==false then return 'hidden:'..i end\n"
+"      local pre=__xke_cd(s); local lv=__xke_lv(s)\n"
 "      local ok,e=pcall(function() s:OnPress(true) end)\n"
 "      if not ok then return 'err:'..tostring(e) end\n"
-"      _G.__xke_cur=s; _G.__xke_curi=i\n"
-"      return 'ok:'..i..':'..string.format('%.3f',pre)\n"
+"      _G.__xke_cur=s; _G.__xke_curi=i; _G.__xke_prelv=lv\n"
+"      return 'ok:'..i..':'..string.format('%.3f',pre)..':'..lv\n"
 "    end\n"
 "  end\n"
 "  return 'none'\n"
@@ -1638,6 +1657,8 @@ static const char *kXKECHelperLua =
 "  local s=v.tSkillScriptList[i]\n"
 "  if type(s)~='table' then return 'gone' end\n"
 "  if s.nCurrentSkillID~=id then return 'changed:'..tostring(s.nCurrentSkillID) end\n"
+"  local lv=__xke_lv(s); local plv=_G.__xke_prelv or -1\n"
+"  if plv>=0 and lv>=0 and lv<plv then return 'lv:'..plv..'->'..lv end\n"
 "  return 'cd:'..string.format('%.3f',__xke_cd(s))\n"
 "end\n"
 "function __xke_bar()\n"
@@ -1656,6 +1677,7 @@ static NSArray *gXKECSeq = nil;
 static NSArray *gXKECGaps = nil;
 static int gXKECIdx = 0, gXKECPhase = 0, gXKECCurId = 0;
 static double gXKECPre = 0, gXKECDownt = 0, gXKECTrigt = 0, gXKECNextAt = 0, gXKECBarStart = 0;
+static int gXKECPrelv = -1;
 static BOOL gXKECHasPending = NO, gXKECBarHigh = NO;
 static double gXKECBarThresh = 0.20;
 static NSTimer *gXKECTimer = nil;
@@ -1685,6 +1707,7 @@ static void XKECTick(void) {
         if (c.length) {
             BOOL trig = NO;
             if ([c hasPrefix:@"changed:"] || [c isEqualToString:@"gone"]) trig = YES;
+            else if ([c hasPrefix:@"lv:"]) trig = YES;
             else if ([c hasPrefix:@"cd:"]) {
                 double post = [[c substringFromIndex:3] doubleValue];
                 if (post - gXKECPre >= 1.0) trig = YES;
@@ -1708,11 +1731,12 @@ static void XKECTick(void) {
             if (r && [r hasPrefix:@"ok:"]) {
                 NSArray *p = [r componentsSeparatedByString:@":"];
                 gXKECPre = p.count >= 3 ? [p[2] doubleValue] : 0;
+                gXKECPrelv = p.count >= 4 ? [p[3] intValue] : -1;
                 gXKECCurId = id; gXKECDownt = now; gXKECHasPending = YES;
                 gXKECPhase = 2; gXKECNextAt = now + 0.010;
                 XKELog(@"连招 按下 %d %@", id, r);
             } else if (r && ([r hasPrefix:@"none"] || [r hasPrefix:@"hidden"])) {
-                if (id == 8213) { XKELog(@"连招 跳过 8213(未触发)"); XKECNextSkill(); }
+                if (id == 8213 || id == 9627) { XKELog(@"连招 跳过 %d(未触发)", id); XKECNextSkill(); }
                 else gXKECNextAt = now + 0.030;
             } else {
                 gXKECNextAt = now + 0.030;
@@ -1753,13 +1777,13 @@ static int XKECaptainKind(void) {
     } @catch (NSException *e) { r = nil; }
     return (r.length && ![r isEqualToString:@"NA"]) ? [r intValue] : 0;
 }
-// v187：一个侠客(kind)一套循环；没存过就用叶英这套默认
+// v190：一个侠客(kind)一套循环；没存过就用王遗风主循环默认
 static NSArray *XKECSeqForKind(int kind) {
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
     NSString *key = [NSString stringWithFormat:@"xke_combo_seq_%d", kind];
     NSString *str = [ud stringForKey:key];
     if (!str.length) {
-        str = @"8208,8167,9538,13519,8210,8213,8167,9538";
+        str = @"9623,9621,9622,9624,9623,9622,9621,9623,9622,9624,9627,9622";
         [ud setObject:str forKey:key];
         [ud synchronize];
         XKELog(@"连招 侠客kind=%d 首次使用，写入默认循环", kind);
@@ -1769,7 +1793,7 @@ static NSArray *XKECSeqForKind(int kind) {
         int v = [seg intValue];
         if (v > 0) [out addObject:@(v)];
     }
-    if (!out.count) [out addObjectsFromArray:@[@8208, @8167, @9538, @13519, @8210, @8213, @8167, @9538]];
+    if (!out.count) [out addObjectsFromArray:@[@9623, @9621, @9622, @9624, @9623, @9622, @9621, @9623, @9622, @9624, @9627, @9622]];
     return out;
 }
 static void XKECStart(void) {
@@ -2017,26 +2041,33 @@ static void XKEBuildUI(void) {
     if (n < 0) n = 0; if (n > 12) n = 12;
     for (int i = 0; i < n; i++) XKEAddHeroButton(i);
 
-    // ★ v187：抽屉式主界面 —— 侠客按钮 + ☰功能抽屉 + 已固定的功能按钮
+    // ★ v190：iPhone 辅助触控式小圆点 —— 单击打开功能抽屉，双击直接运行一键连招
     UIFont *fSmall = [UIFont boldSystemFontOfSize:14];
     CGFloat lh = 26;
-    // 抽屉按钮
     xkeDrawerBtn = [XKEDragBtn buttonWithType:UIButtonTypeCustom];
-    CGFloat dw = 64;
-    [xkeDrawerBtn setFrame:CGRectMake(0, 0, dw, lh)];
-    CGPoint dc = CGPointMake(12 + dw/2, 12 + lh/2);
+    CGFloat dw = 48;
+    [xkeDrawerBtn setFrame:CGRectMake(0, 0, dw, dw)];
+    CGPoint dc = CGPointMake(ls.width - 48, ls.height*0.36);
     NSString *dps = [[NSUserDefaults standardUserDefaults] stringForKey:@"xke_drawer_pos"];
     if (dps) { NSArray *a=[dps componentsSeparatedByString:@","]; if (a.count==2) dc=CGPointMake([a[0] floatValue],[a[1] floatValue]); }
     [xkeDrawerBtn setCenter:dc];
     [(XKEDragBtn *)xkeDrawerBtn setPosKey:@"xke_drawer_pos"];
-    [xkeDrawerBtn setTitle:@"☰ 功能" forState:UIControlStateNormal];
-    [xkeDrawerBtn setTitleColor:[UIColor colorWithRed:0.95 green:0.78 blue:0.25 alpha:1] forState:UIControlStateNormal];
-    [xkeDrawerBtn setBackgroundColor:[UIColor colorWithWhite:0.15 alpha:0.85]];
-    [[xkeDrawerBtn layer] setCornerRadius:5];
-    [[xkeDrawerBtn layer] setBorderColor:[UIColor colorWithRed:0.95 green:0.78 blue:0.25 alpha:1].CGColor];
-    [[xkeDrawerBtn layer] setBorderWidth:1.5];
-    [xkeDrawerBtn.titleLabel setFont:fSmall];
-    [xkeDrawerBtn addTarget:xkeHelper action:@selector(openDrawer:) forControlEvents:UIControlEventTouchUpInside];
+    [xkeDrawerBtn setTitle:@"" forState:UIControlStateNormal];
+    [xkeDrawerBtn setBackgroundColor:[UIColor colorWithWhite:0.12 alpha:0.72]];
+    [[xkeDrawerBtn layer] setCornerRadius:dw/2];
+    [[xkeDrawerBtn layer] setBorderColor:[[UIColor whiteColor] colorWithAlphaComponent:0.75].CGColor];
+    [[xkeDrawerBtn layer] setBorderWidth:2.0];
+    [xkeDrawerBtn setClipsToBounds:YES];
+    // 内圆点（辅助触控样式）
+    UIView *dotIn = [[UIView alloc] initWithFrame:CGRectMake((dw-16)/2, (dw-16)/2, 16, 16)];
+    dotIn.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.9];
+    [[dotIn layer] setCornerRadius:8];
+    dotIn.userInteractionEnabled = NO;
+    [xkeDrawerBtn addSubview:dotIn];
+    [xkeDrawerBtn addTarget:xkeHelper action:@selector(dotTapped:) forControlEvents:UIControlEventTouchUpInside];
+    UITapGestureRecognizer *dtap = [[UITapGestureRecognizer alloc] initWithTarget:xkeHelper action:@selector(dotDoubleTapped:)];
+    dtap.numberOfTapsRequired = 2;
+    [xkeDrawerBtn addGestureRecognizer:dtap];
     [xkeDrawerBtn addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:xkeDrawerBtn action:@selector(onPan:)]];
     [xkePass addSubview:xkeDrawerBtn];
 
@@ -2057,7 +2088,7 @@ static void XKEBuildUI(void) {
 
     XKERebuildHitTable();
     [xkeWindow setHidden:NO];
-    XKELog(@"v189 UI 创建, base=0x%lx 侠客数=%d 抽屉版就绪", (unsigned long)XKEBase(), n);
+    XKELog(@"v190 UI 创建, base=0x%lx 侠客数=%d 小圆点版就绪", (unsigned long)XKEBase(), n);
 }
 
 #pragma mark - ===== 坐标空间辅助（放在最后，供 XKEBuildUI 用）=====
@@ -2121,7 +2152,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v189 注入（修技能详情弹窗+恢复节奏）===");
+    XKELog(@"=== XKE v190 注入（王遗风循环+小圆点UI）===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
