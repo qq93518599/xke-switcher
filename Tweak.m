@@ -579,6 +579,7 @@ static NSArray *xkeWardrobeAll = nil;
 static UILabel *xkeWardrobeTitle = nil, *xkeStatus = nil;
 static NSMutableArray *xkeHeroBtns = nil;   // 所有侠客按钮（按 slot 顺序）
 static BOOL xkeAllHidden = NO;   // 全部按键隐藏状态
+static BOOL xkeHeroHidden = NO;  // v195：切人按钮单独隐藏状态
 static void XKESetAllHidden(BOOL hidden);
 static void XKERebuildHitTable(void);
 
@@ -893,6 +894,12 @@ static int gXKEDotGen = 0;
     NSString *key = items[idx][@"key"];
     XKECloseDrawer();
     if ([key isEqualToString:@"combo_sel"]) XKEBuildComboSel();
+    else if ([key isEqualToString:@"hidehero"]) {
+        xkeHeroHidden = !xkeHeroHidden;
+        for (UIView *v in xkeHeroBtns) if ([v isKindOfClass:[UIView class]]) [v setHidden:xkeHeroHidden];
+        XKERebuildHitTable();
+        XKELog(@"切人按钮%@", xkeHeroHidden ? @"已隐藏" : @"已显示");
+    }
     else if ([key isEqualToString:@"combo"]) XKEDoToggleCombo();
     else if ([key isEqualToString:@"wardrobe"]) XKEDoOpenWardrobe();
     else if ([key isEqualToString:@"list"]) { [self listHeroes:nil]; XKEXToast(@"ID对照表已复制到剪贴板"); }
@@ -1639,7 +1646,7 @@ static UIButton *XKEWdBtn(NSString *t, CGFloat x, CGFloat y, CGFloat w, CGFloat 
 static void XKERebuildHitTable(void) {
     NSMutableArray *views = [NSMutableArray array];
     if (!xkeAllHidden) {
-        if (xkeHeroBtns) [views addObjectsFromArray:xkeHeroBtns];
+        if (xkeHeroBtns) for (UIView *v in xkeHeroBtns) if (!v.hidden) [views addObject:v];
         if (xkeDrawerBtn && !xkeDrawerBtn.hidden) [views addObject:xkeDrawerBtn];
         for (UIView *v in xkePinnedBtns) if (!v.hidden) [views addObject:v];
     }
@@ -1648,6 +1655,7 @@ static void XKERebuildHitTable(void) {
 // ★ 隐藏/显示全部悬浮按键；隐藏时命中表清空 -> 区域完全穿透到游戏
 static void XKESetAllHidden(BOOL hidden) {
     xkeAllHidden = hidden;
+    if (!hidden) xkeHeroHidden = NO;
     if (xkeDrawerBtn) [xkeDrawerBtn setHidden:hidden];
     for (UIView *v in xkePinnedBtns) [v setHidden:hidden];
     for (UIView *v in xkeHeroBtns) if ([v isKindOfClass:[UIView class]]) [v setHidden:hidden];
@@ -2116,6 +2124,7 @@ static NSArray *XKEDrawerItems(void) {
       @{@"key":@"list",     @"title":@"ID对照表"},
       @{@"key":@"new",      @"title":@"新建侠客"},
       @{@"key":@"hide",     @"title":@"隐藏全部"},
+      @{@"key":@"hidehero", @"title":@"隐藏切人"},
     ];
 }
 static int XKEPinItemIndex(NSString *key) {
@@ -2536,7 +2545,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v194 注入（新小圆点+充能兜底+普攻点击）===");
+    XKELog(@"=== XKE v195 注入（+抽屉隐藏切人）===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
