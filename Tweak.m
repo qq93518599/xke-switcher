@@ -1857,7 +1857,7 @@ static void XKECTickWang(void) {
         NSString *rq = XKELuaStr(@"return __xke_pa_down()");
         XKELog(@"连招 普攻按住 %@", rq ?: @"nil");
         gWNormal = NO;
-        gWPA = YES; gWPAEnd = t + 0.150;
+        gWPA = YES; gWPAEnd = t + 0.150;   // v210: 150ms（够出第一下普攻，不加长）
         return;
     }
     // 2) 等触发
@@ -1881,9 +1881,11 @@ static void XKECTickWang(void) {
             gWNextAt = t;
             return;
         }
-        if (t - gWTrigStart > 0.100) {   // 按空 → 重按
-            gWPending = NO;
-            gWNextAt = t;
+        if (t - gWTrigStart > 0.060) {
+            // v210：按空 60ms 就重按（提速），且**保留 pending**（继续盯触发）——不再漏判
+            gWTrigStart = t;
+            NSString *r2 = XKELuaStr([NSString stringWithFormat:@"return __xke_quick(%d,15)", gWCurId]);
+            if (!(r2.length && [r2 hasPrefix:@"ok:"])) { gWNextAt = t + 0.030; }
         }
         return;
     }
@@ -2604,7 +2606,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v208 注入（提速：日志加时间戳；普攻后间隔100→30ms）===");
+    XKELog(@"=== XKE v210 注入（提速：重按100→60ms；普攻保持150ms；保留pending修复）===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
