@@ -1795,7 +1795,11 @@ static const char *kXKECHelperLua =
 "end\n"
 "function __xke_pa_down()\n"
 "  local v=__xke_view(); if not v then return 'noview' end\n"
-"  local s=v.tSkillScriptList[1]\n"
+"  local s=nil\n"
+"  for i=1,#v.tSkillScriptList do local t=v.tSkillScriptList[i]\n"
+"    if type(t)=='table' and t.bIntervalCastSkillSlot==true then s=t; break end\n"
+"  end\n"
+"  if type(s)~='table' then s=v.tSkillScriptList[1] end\n"
 "  if type(s)~='table' then return 'noslot' end\n"
 "  local ok,e=pcall(function() s:OnPress(true) end)\n"
 "  if not ok then return 'err:'..tostring(e) end\n"
@@ -1850,6 +1854,7 @@ static BOOL gXKECWang = NO;
 static BOOL gWPending = NO, gWHolding = NO, gWNormal = NO;
 static BOOL gWPA = NO;            // v203：普攻真实按住中（跨帧）
 static double gWPAEnd = 0;        // 松开时间
+static double gWPendStart = 0;    // v212：本次 pending 开始时间（2.5s 兜底）
 static int gWCurId = 0, gWIdx = 0;
 static double gWPre = 0, gWNextAt = 0, gWTrigStart = 0, gWSkillT = 0, gWHoldStart = 0;
 
@@ -1895,6 +1900,11 @@ static void XKECTickWang(void) {
             gWNextAt = t;
             return;
         }
+        if (t - gWPendStart > 2.500) {   // v212：兜底——2.5s 还没触发 → 清 pending 回到 avail
+            gWPending = NO;
+            gWNextAt = t;
+            return;
+        }
         if (t - gWTrigStart > 0.080) {
             // v211：按空 80ms → 重按（不覆盖 prelv/curi，保住 lv 触发判定）；**保留 pending** 继续盯触发
             gWTrigStart = t;
@@ -1936,7 +1946,7 @@ static void XKECTickWang(void) {
     if (r.length && [r hasPrefix:@"ok:"]) {
         NSArray *p = [r componentsSeparatedByString:@":"];
         gWPre = p.count >= 3 ? [p[2] doubleValue] : 0;
-        gWCurId = id; gWTrigStart = t;
+        gWCurId = id; gWTrigStart = t; gWPendStart = t;
         gWPending = YES;
         XKELog(@"连招 按下 %d %@", id, r);
     } else {
@@ -2110,7 +2120,7 @@ static void XKECStart(void) {
     gXKECSeq = XKECSeqForKind(kind);
     gXKECWang = (kind == 37);
     gWPending = NO; gWHolding = NO; gWNormal = NO; gWCurId = 0; gWPre = 0;
-    gWPA = NO; gWPAEnd = 0;
+    gWPA = NO; gWPAEnd = 0; gWPendStart = 0;
     gWNextAt = CFAbsoluteTimeGetCurrent(); gWTrigStart = 0; gWSkillT = 0; gWHoldStart = 0;
     gWIdx = 0;
     NSMutableArray *gaps = [NSMutableArray array];
@@ -2620,7 +2630,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v211 注入（保留pending+repress不覆盖prelv；普攻150ms）===");
+    XKELog(@"=== XKE v212 最终版（普攻按interval槽；pending兜底2.5s；保留pending+repress）===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
