@@ -841,13 +841,13 @@ static int gXKEDotGen = 0;
     int gen = gXKEDotGen;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.28 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
-        if (gen == gXKEDotGen) XKEOpenDrawer();
+        if (gen == gXKEDotGen) XKEDoToggleCombo();   // v196: 单击=一键连招开关
     });
 }
 - (void)dotDoubleTapped:(UITapGestureRecognizer *)g {
     if (g.state == UIGestureRecognizerStateRecognized) {
         gXKEDotGen++;
-        XKEDoToggleCombo();
+        XKEOpenDrawer();                             // v196: 双击=打开功能抽屉
     }
 }
 - (void)openDrawer:(id)s { XKEOpenDrawer(); }
@@ -2045,9 +2045,10 @@ static void XKECStart(void) {
     NSMutableArray *gaps = [NSMutableArray array];
     for (NSUInteger i = 0; i < gXKECSeq.count; i++) [gaps addObject:@0];
     gXKECGaps = gaps;
-    // 读条阈值：可调参数 xke_combo_bar_thresh（默认 0.15）
+    // 读条阈值：可调参数 xke_combo_bar_thresh（v196 默认 0.27；旧的 0.20 也自动升到 0.27）
     double bt = [[NSUserDefaults standardUserDefaults] doubleForKey:@"xke_combo_bar_thresh"];
-    if (bt <= 0.0 || bt > 1.0) bt = 0.20;
+    if (bt <= 0.0 || bt > 1.0) bt = 0.27;
+    if (bt > 0.195 && bt < 0.205) bt = 0.27;
     gXKECBarThresh = bt;
     NSString *r = nil;
     @try { r = XKELuaStr([NSString stringWithUTF8String:kXKECHelperLua]); } @catch (NSException *e) { r = [e reason]; }
@@ -2217,7 +2218,7 @@ static void XKEOpenDrawer(void) {
     [xkeDrawerMask addGestureRecognizer:tap];
 
     NSArray *items = XKEDrawerItems();
-    CGFloat pw = 330, rowH = 54;
+    CGFloat pw = MIN(330, sf.size.width - 24), rowH = MIN(54, (sf.size.height - 80) / (items.count + 1));
     CGFloat ph = 44 + items.count * rowH + 10;
     CGFloat x0 = (sf.size.width - pw) / 2;
     CGFloat y0 = (sf.size.height - ph) / 2;
@@ -2289,7 +2290,7 @@ static void XKEBuildComboSel(void) {
     [xkeCselMask addGestureRecognizer:tap];
 
     NSArray *kinds = XKEComboKinds();
-    CGFloat pw = 330, rowH = 50;
+    CGFloat pw = MIN(320, sf.size.width - 24), rowH = MIN(48, (sf.size.height - 120) / (kinds.count + 2));
     CGFloat ph = 44 + (1 + kinds.count) * rowH + 10;
     CGFloat x0 = (sf.size.width - pw) / 2, y0 = (sf.size.height - ph) / 2;
     UIView *box = [[UIView alloc] initWithFrame:CGRectMake(x0, y0, pw, ph)];
@@ -2366,7 +2367,8 @@ static void XKEBuildComboRename(int kind) {
     xkeCrenMask.backgroundColor = [UIColor colorWithWhite:0 alpha:0.55];
     [xkeWindow addSubview:xkeCrenMask];
     gHit.overlayActive = YES;
-    UIView *box = [[UIView alloc] initWithFrame:CGRectMake((sf.size.width-280)/2, sf.size.height*0.28, 280, 150)];
+    CGFloat rbw = MIN(280, sf.size.width - 40);
+    UIView *box = [[UIView alloc] initWithFrame:CGRectMake((sf.size.width-rbw)/2, sf.size.height*0.28, rbw, 150)];
     box.backgroundColor = [UIColor colorWithRed:0.08 green:0.09 blue:0.13 alpha:0.98];
     [[box layer] setCornerRadius:10];
     [[box layer] setBorderColor:[UIColor colorWithRed:0.95 green:0.78 blue:0.25 alpha:1].CGColor];
@@ -2436,9 +2438,9 @@ static void XKEBuildUI(void) {
     UIFont *fSmall = [UIFont boldSystemFontOfSize:14];
     CGFloat lh = 26;
     xkeDrawerBtn = [XKEDragBtn buttonWithType:UIButtonTypeCustom];
-    CGFloat dw = 48;
+    CGFloat dw = 58;
     [xkeDrawerBtn setFrame:CGRectMake(0, 0, dw, dw)];
-    CGPoint dc = CGPointMake(ls.width - 48, ls.height*0.36);
+    CGPoint dc = CGPointMake(ls.width - 58, ls.height*0.36);
     NSString *dps = [[NSUserDefaults standardUserDefaults] stringForKey:@"xke_drawer_pos"];
     if (dps) { NSArray *a=[dps componentsSeparatedByString:@","]; if (a.count==2) dc=CGPointMake([a[0] floatValue],[a[1] floatValue]); }
     [xkeDrawerBtn setCenter:dc];
@@ -2545,7 +2547,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v195 注入（+抽屉隐藏切人）===");
+    XKELog(@"=== XKE v196 注入（面板适配+圆点放大+单击连招/双击抽屉+叶英读条0.27）===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
