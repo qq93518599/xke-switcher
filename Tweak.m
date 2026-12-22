@@ -1775,6 +1775,21 @@ static const char *kXKECHelperLua =
 "  end\n"
 "  return r\n"
 "end\n"
+"function __xke_pa_down()\n"
+"  local v=__xke_view(); if not v then return 'noview' end\n"
+"  local s=v.tSkillScriptList[1]\n"
+"  if type(s)~='table' then return 'noslot' end\n"
+"  local ok,e=pcall(function() s:OnPress(true) end)\n"
+"  if not ok then return 'err:'..tostring(e) end\n"
+"  _G.__xke_pa_cur=s\n"
+"  return 'ok:'..tostring(s.nCurrentSkillID)\n"
+"end\n"
+"function __xke_pa_up()\n"
+"  local s=_G.__xke_pa_cur; _G.__xke_pa_cur=nil\n"
+"  if not s then return 'none' end\n"
+"  local ok,e=pcall(function() s:OnPress(false) end)\n"
+"  return ok and 'ok' or ('err:'..tostring(e))\n"
+"end\n"
 "function __xke_hold(id) return __xke_down(id) end\n"
 "function __xke_release() return __xke_up() end\n"
 "function __xke_up()\n"
@@ -1827,7 +1842,7 @@ static void XKECTickWang(void) {
     // 0) 普攻按住中 → 到点松开
     if (gWPA) {
         if (t >= gWPAEnd) {
-            XKELuaStr(@"return __xke_up()");
+            XKELuaStr(@"return __xke_pa_up()");
             gWPA = NO;
             gWNextAt = t + 0.100;
         }
@@ -1835,7 +1850,7 @@ static void XKECTickWang(void) {
     }
     // 1) 技能后 1 次普攻（跨帧按住 150ms）
     if (gWNormal) {
-        NSString *rq = XKELuaStr(@"return __xke_down(9614)");
+        NSString *rq = XKELuaStr(@"return __xke_pa_down()");
         XKELog(@"连招 普攻按住 %@", rq ?: @"nil");
         gWNormal = NO;
         gWPA = YES; gWPAEnd = t + 0.150;
@@ -1890,7 +1905,7 @@ static void XKECTickWang(void) {
         }
         // v206：等 CD / 等充能——不跳过（跳过会乱序），该等就等；按住普攻 150ms（跨帧）
         if (!gWPA) {
-            NSString *rh = XKELuaStr(@"return __xke_down(9614)");
+            NSString *rh = XKELuaStr(@"return __xke_pa_down()");
             if (rh.length && [rh hasPrefix:@"ok:"]) { gWPA = YES; gWPAEnd = t + 0.150; }
         }
         gWNextAt = t + 0.020;
@@ -2109,7 +2124,7 @@ static void XKECStart(void) {
 
 static void XKECStop(void) {
     if (gWHolding) { XKELuaStr(@"return __xke_release()"); gWHolding = NO; }
-    if (gWPA) { XKELuaStr(@"return __xke_up()"); gWPA = NO; }
+    if (gWPA) { XKELuaStr(@"return __xke_pa_up()"); gWPA = NO; }
     gXKEComboRunning = NO;
     gXKEComboGen++;
     if (gXKECTimer) { [gXKECTimer invalidate]; gXKECTimer = nil; }
@@ -2585,7 +2600,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v206 注入（去掉4s跳过：按顺序等CD；普攻跨帧按住150ms；槽位诊断）===");
+    XKELog(@"=== XKE v207 注入（普攻按槽位1下单，不再按ID9614找：修普攻none）===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
