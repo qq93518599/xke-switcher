@@ -1854,6 +1854,7 @@ static BOOL gXKECWang = NO;
 static BOOL gWPending = NO, gWHolding = NO, gWNormal = NO;
 static BOOL gWPA = NO;            // v203：普攻真实按住中（跨帧）
 static double gWPAEnd = 0;        // 松开时间
+static double gWPAHold = 100.0;   // v220：普攻按住时长(ms)，默认100；测试侠客可改
 static double gWPendStart = 0;    // v212：本次 pending 开始时间（2.5s 兜底）
 static int gWCurId = 0, gWIdx = 0;
 static double gWPre = 0, gWNextAt = 0, gWTrigStart = 0, gWSkillT = 0, gWHoldStart = 0;
@@ -1876,7 +1877,7 @@ static void XKECTickWang(void) {
         NSString *rq = XKELuaStr(@"return __xke_pa_down()");
         XKELog(@"连招 普攻按住 %@", rq ?: @"nil");
         gWNormal = NO;
-        gWPA = YES; gWPAEnd = t + 0.100;   // v217: 普攻 100ms
+        gWPA = YES; gWPAEnd = t + gWPAHold / 1000.0;   // v220: 用可调普攻时长
         return;
     }
     // 2) 等触发
@@ -1947,7 +1948,7 @@ static void XKECTickWang(void) {
         // v206：等 CD / 等充能——不跳过（跳过会乱序），该等就等；按住普攻 150ms（跨帧）
         if (!gWPA) {
             NSString *rh = XKELuaStr(@"return __xke_pa_down()");
-            if (rh.length && [rh hasPrefix:@"ok:"]) { gWPA = YES; gWPAEnd = t + 0.100; }
+            if (rh.length && [rh hasPrefix:@"ok:"]) { gWPA = YES; gWPAEnd = t + gWPAHold / 1000.0; }
         }
         gWNextAt = t + 0.020;
         return;
@@ -2059,7 +2060,14 @@ static int XKECaptainKind(void) {
     return (r.length && ![r isEqualToString:@"NA"]) ? [r intValue] : 0;
 }
 // v192：一个侠客(kind)一套循环；没存过：kind 37(王遗风)=王遗风主循环，其余(含 33 叶英)=叶英循环
+// v220：普攻时长测试侠客 —— 901..907 = 测试100..测试40（10ms 一档）
+static int XKEPaTestHold(int kind) {
+    if (kind >= 901 && kind <= 907) return 110 - (kind - 900) * 10;
+    return 0;
+}
 static NSArray *XKECSeqForKind(int kind) {
+    if (XKEPaTestHold(kind) > 0)
+        return @[@9623, @9621, @9622, @9624, @9623, @9622, @9621, @9623, @9622, @9624, @9627, @9622];
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
     NSString *key = [NSString stringWithFormat:@"xke_combo_seq_%d", kind];
     NSString *str = [ud stringForKey:key];
@@ -2086,7 +2094,7 @@ static NSArray *XKECSeqForKind(int kind) {
     return out;
 }
 // ---- v193 连招选择：跟随当前侠客(默认) / 锁定某套；名字可备注 ----
-static NSArray *XKEComboKinds(void) { return @[@33, @37]; }
+static NSArray *XKEComboKinds(void) { return @[@33, @37, @901, @902, @903, @904, @905, @906, @907]; }
 static BOOL XKEComboFollowGet(void) {
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
     if ([ud objectForKey:@"xke_combo_follow"] == nil) return YES;
@@ -2104,6 +2112,8 @@ static void XKEComboSelSet(int k) {
     [[NSUserDefaults standardUserDefaults] synchronize];
 }
 static NSString *XKEComboNameGet(int kind) {
+    int th = XKEPaTestHold(kind);
+    if (th > 0) return [NSString stringWithFormat:@"测试%d", th];
     NSString *s = [[NSUserDefaults standardUserDefaults] stringForKey:[NSString stringWithFormat:@"xke_combo_name_%d", kind]];
     if (s.length) return s;
     if (kind == 37) return @"王遗风连招";
@@ -2129,7 +2139,11 @@ static void XKECStart(void) {
         if (sel > 0) kind = sel;
     }
     gXKECSeq = XKECSeqForKind(kind);
-    gXKECWang = (kind == 37);
+    {
+        int th = XKEPaTestHold(kind);
+        gWPAHold = (th > 0) ? (double)th : 100.0;
+        gXKECWang = (kind == 37 || th > 0);
+    }
     gWPending = NO; gWHolding = NO; gWNormal = NO; gWCurId = 0; gWPre = 0;
     gWPA = NO; gWPAEnd = 0; gWPendStart = 0;
     gWNextAt = CFAbsoluteTimeGetCurrent(); gWTrigStart = 0; gWSkillT = 0; gWHoldStart = 0;
@@ -2144,7 +2158,7 @@ static void XKECStart(void) {
     gXKECBarThresh = bt;
     NSString *r = nil;
     @try { r = XKELuaStr([NSString stringWithUTF8String:kXKECHelperLua]); } @catch (NSException *e) { r = [e reason]; }
-    XKELog(@"连招 初始化 -> %@ (kind=%d 步数=%lu 读条阈值=%.2f)", r ?: @"nil", kind, (unsigned long)gXKECSeq.count, gXKECBarThresh);
+    XKELog(@"连招 初始化 -> %@ (kind=%d 步数=%lu 读条阈值=%.2f 普攻按住=%.0fms)", r ?: @"nil", kind, (unsigned long)gXKECSeq.count, gXKECBarThresh, gWPAHold);
     gXKEComboRunning = YES;
     gXKEComboGen++;
     gXKECIdx = 0; gXKECPhase = 1; gXKECHasPending = NO; gXKECCurId = 0; gXKECPre = 0;
@@ -2641,7 +2655,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v219（2充能不重按+1.2s兜底；1充能400ms重按；普攻100ms）===");
+    XKELog(@"=== XKE v220（普攻时长测试侠客 测试100..测试40；普攻用可调时长）===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
