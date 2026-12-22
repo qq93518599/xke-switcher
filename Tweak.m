@@ -1852,14 +1852,13 @@ static void XKECTickWang(void) {
             gWNextAt = t;
             return;
         }
-        // v194：等 CD → 点击普攻（不再按住）；v198：间隔 120→200ms（别一直刷平a）
+        // v199：等 CD 时不再点普攻（只保留每技能后的 1 次普攻），避免"一直按平a"
         if (t - gWHoldStart > 6.0) {   // 等太久 → 每 6 秒打一行调试，看 iOS 上真实字段
             gWHoldStart = t;
             NSString *d = XKELuaStr([NSString stringWithFormat:@"return __xke_dbg(%d)", id]);
             XKELog(@"连招 等待 %d %@ dbg=%@", id, va, d ?: @"nil");
         }
-        XKELuaStr(@"return __xke_quick(9614,20)");
-        gWNextAt = t + 0.200;
+        gWNextAt = t + 0.050;
         return;
     }
     NSString *r = XKELuaStr([NSString stringWithFormat:@"return __xke_quick(%d,15)", id]);
@@ -1940,7 +1939,7 @@ static void XKECTick(void) {
             break;
         }
         case 3: { // 没触发 -> 重新点
-            if (now - gXKECTrigt > 0.150) { gXKECPhase = 1; gXKECNextAt = now; }
+            if (now - gXKECTrigt > 0.090) { gXKECPhase = 1; gXKECNextAt = now; }   // v199: 150→90ms
             break;
         }
         case 4: { // 等读条快满
@@ -2091,13 +2090,13 @@ static void XKECStop(void) {
         [xkeComboBtn setTitle:@"▶连招" forState:UIControlStateNormal];
         [xkeComboBtn setTitleColor:[UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1]
                            forState:UIControlStateNormal];
-        if (xkeDrawerBtn) xkeDrawerBtn.alpha = 1.0;    // v197：关闭 → 恢复不透明
+        if (xkeDrawerBtn) xkeDrawerBtn.alpha = 0.55;   // v199：关闭 → 半透明
     } else {
         XKECStart();
         [xkeComboBtn setTitle:@"■停止" forState:UIControlStateNormal];
         [xkeComboBtn setTitleColor:[UIColor colorWithRed:1.0 green:0.45 blue:0.35 alpha:1]
                            forState:UIControlStateNormal];
-        if (xkeDrawerBtn) xkeDrawerBtn.alpha = 0.80;   // v197：运行中 → 半透明
+        if (xkeDrawerBtn) xkeDrawerBtn.alpha = 1.0;    // v199：运行中 → 原图不透明
     }
 }
 - (void)comboToast:(NSString *)msg {
@@ -2458,7 +2457,7 @@ static void XKEBuildUI(void) {
         [xkeDrawerBtn setAdjustsImageWhenHighlighted:NO];
         [xkeDrawerBtn setContentMode:UIViewContentModeScaleAspectFit];
     }
-    [xkeDrawerBtn setAlpha:1.0];    // v197：闲置=正常不透明；运行中=半透明 0.80
+    [xkeDrawerBtn setAlpha:0.55];   // v199：闲置=半透明（降低透明度）；运行中=原图不透明
     [xkeDrawerBtn addTarget:xkeHelper action:@selector(dotTapped:) forControlEvents:UIControlEventTouchUpInside];
     UITapGestureRecognizer *dtap = [[UITapGestureRecognizer alloc] initWithTarget:xkeHelper action:@selector(dotDoubleTapped:)];
     dtap.numberOfTapsRequired = 2;
@@ -2547,7 +2546,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v198 注入（按空重按100→60ms；等CD普攻120→200ms）===");
+    XKELog(@"=== XKE v199 注入（圆点半透明/运行原图；叶英重按90ms；王遗风等CD不点普攻）===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
