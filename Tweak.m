@@ -1801,6 +1801,8 @@ static NSTimer *gXKECTimer = nil;
 // ---- v192 王遗风(kind=37) 模式：按 Android q20 实测的 wang_seq.py 逻辑移植 ----
 static BOOL gXKECWang = NO;
 static BOOL gWPending = NO, gWHolding = NO, gWNormal = NO;
+static BOOL gWPA = NO;            // v203：普攻真实按住中（跨帧）
+static double gWPAEnd = 0;        // 松开时间
 static int gWCurId = 0, gWIdx = 0;
 static double gWPre = 0, gWNextAt = 0, gWTrigStart = 0, gWSkillT = 0, gWHoldStart = 0;
 
@@ -1808,11 +1810,19 @@ static void XKECTickWang(void) {
     if (!gXKEComboRunning || !gXKECSeq.count) return;
     NSTimeInterval t = CFAbsoluteTimeGetCurrent();
     if (t < gWNextAt) return;
-    if (gWNormal) {   // 每个技能触发后：1 次普攻；v202 iOS 需按住 >=150ms 才出招（20ms 出不来）
-        NSString *rq = XKELuaStr(@"return __xke_quick(9614,150)");
-        XKELog(@"连招 普攻 %@", rq ?: @"nil");
+    if (gWPA) {   // v203：普攻真实按住中（跨帧）→ 到点松开
+        if (t >= gWPAEnd) {
+            XKELuaStr(@"return __xke_up()");
+            gWPA = NO;
+            gWNextAt = t + 0.100;
+        }
+        return;
+    }
+    if (gWNormal) {   // 每个技能触发后：1 次普攻（v203：真实按住 150ms，跨帧，不是同帧 quick）
+        NSString *rq = XKELuaStr(@"return __xke_down(9614)");
+        XKELog(@"连招 普攻按住 %@", rq ?: @"nil");
         gWNormal = NO;
-        gWNextAt = t + 0.120;
+        gWPA = YES; gWPAEnd = t + 0.150;
         return;
     }
     if (gWPending) {   // 等触发（可迟到）
@@ -1869,8 +1879,7 @@ static void XKECTickWang(void) {
             NSString *d = XKELuaStr([NSString stringWithFormat:@"return __xke_dbg(%d)", id]);
             XKELog(@"连招 等待 %d %@ dbg=%@", id, va, d ?: @"nil");
         }
-        XKELuaStr(@"return __xke_quick(9614,150)");
-        gWNextAt = t + 0.300;
+        gWNextAt = t + 0.030;   // v203：等 CD 不点普攻（点击/按住都出不了招，先不点），CD 一好立刻接
         return;
     }
     NSString *r = XKELuaStr([NSString stringWithFormat:@"return __xke_quick(%d,15)", id]);
@@ -2051,6 +2060,7 @@ static void XKECStart(void) {
     gXKECSeq = XKECSeqForKind(kind);
     gXKECWang = (kind == 37);
     gWPending = NO; gWHolding = NO; gWNormal = NO; gWCurId = 0; gWPre = 0;
+    gWPA = NO; gWPAEnd = 0;
     gWNextAt = CFAbsoluteTimeGetCurrent(); gWTrigStart = 0; gWSkillT = 0; gWHoldStart = 0;
     gWIdx = 0;
     NSMutableArray *gaps = [NSMutableArray array];
@@ -2083,6 +2093,7 @@ static void XKECStart(void) {
 
 static void XKECStop(void) {
     if (gWHolding) { XKELuaStr(@"return __xke_release()"); gWHolding = NO; }
+    if (gWPA) { XKELuaStr(@"return __xke_up()"); gWPA = NO; }
     gXKEComboRunning = NO;
     gXKEComboGen++;
     if (gXKECTimer) { [gXKECTimer invalidate]; gXKECTimer = nil; }
@@ -2558,7 +2569,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v202 注入（普攻hold150ms；9627仅none算触发）===");
+    XKELog(@"=== XKE v203 注入（普攻跨帧真实按住150ms；等CD不点普攻）===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
