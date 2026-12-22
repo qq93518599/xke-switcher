@@ -1854,7 +1854,7 @@ static BOOL gXKECWang = NO;
 static BOOL gWPending = NO, gWHolding = NO, gWNormal = NO;
 static BOOL gWPA = NO;            // v203：普攻真实按住中（跨帧）
 static double gWPAEnd = 0;        // 松开时间
-static double gWPAHold = 100.0;   // v220：普攻按住时长(ms)，默认100；测试侠客可改
+static double gWPAHold = 40.0;    // v222：普攻按住时长(ms)，默认40（实测40就能出普攻）
 static int gXKEPaTestMs = 0;      // v221：>0 = 普攻测试模式（只按普攻，不跑技能循环）
 static double gWPendStart = 0;    // v212：本次 pending 开始时间（2.5s 兜底）
 static int gWCurId = 0, gWIdx = 0;
@@ -2160,7 +2160,7 @@ static void XKECStart(void) {
     {
         int th = XKEPaTestHold(kind);
         gXKEPaTestMs = th;
-        gWPAHold = (th > 0) ? (double)th : 100.0;
+        gWPAHold = (th > 0) ? (double)th : 40.0;
         gXKECWang = (kind == 37 || th > 0);
     }
     gWPending = NO; gWHolding = NO; gWNormal = NO; gWCurId = 0; gWPre = 0;
@@ -2674,7 +2674,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v221（测试侠客只跑普攻：按住X ms→松开→300ms→再按，不跑技能循环）===");
+    XKELog(@"=== XKE v222 终版（普攻40ms；2充能不重按+1.2s；1充能400ms；测试侠客保留）===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
