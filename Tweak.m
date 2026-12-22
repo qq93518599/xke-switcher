@@ -1741,6 +1741,20 @@ static const char *kXKECHelperLua =
 "  end\n"
 "  return 'none'\n"
 "end\n"
+"function __xke_slots()\n"
+"  local v=__xke_view(); if not v then return 'noview' end\n"
+"  local out={}\n"
+"  for i=1,#v.tSkillScriptList do local s=v.tSkillScriptList[i]\n"
+"    if type(s)=='table' then\n"
+"      local id=tostring(s.nCurrentSkillID)\n"
+"      local ok,lv=pcall(function() return s.labelChargedLevel and s.labelChargedLevel.text end)\n"
+"      local o=i..':'..id..',show='..tostring(s._bShowSkill)..',trig='..tostring(s.bShowTriggerSkill)..',inCD='..tostring(s.bInCD)..',cd='..tostring(s._CountDownCache)..',lv='..tostring(ok and lv or '?')\n"
+"      if id=='9614' then o=o..',interval='..tostring(s.bIntervalCastSkillSlot)..',castType='..tostring(s.nCastType)..',prev='..tostring(s.nPrevSkillID)..',sky='..tostring(s.nSkySlotID) end\n"
+"      out[#out+1]=o\n"
+"    end\n"
+"  end\n"
+"  return table.concat(out,' | ')\n"
+"end\n"
 "function __xke_dbg(id)\n"
 "  local v=__xke_view(); if not v then return 'noview' end\n"
 "  for i=1,#v.tSkillScriptList do local s=v.tSkillScriptList[i]\n"
@@ -1810,7 +1824,8 @@ static void XKECTickWang(void) {
     if (!gXKEComboRunning || !gXKECSeq.count) return;
     NSTimeInterval t = CFAbsoluteTimeGetCurrent();
     if (t < gWNextAt) return;
-    if (gWPA) {   // v203：普攻真实按住中（跨帧）→ 到点松开
+    // 0) 普攻按住中 → 到点松开
+    if (gWPA) {
         if (t >= gWPAEnd) {
             XKELuaStr(@"return __xke_up()");
             gWPA = NO;
@@ -1818,14 +1833,16 @@ static void XKECTickWang(void) {
         }
         return;
     }
-    if (gWNormal) {   // 每个技能触发后：1 次普攻（v203：真实按住 150ms，跨帧，不是同帧 quick）
+    // 1) 技能后 1 次普攻（跨帧按住 150ms）
+    if (gWNormal) {
         NSString *rq = XKELuaStr(@"return __xke_down(9614)");
         XKELog(@"连招 普攻按住 %@", rq ?: @"nil");
         gWNormal = NO;
         gWPA = YES; gWPAEnd = t + 0.150;
         return;
     }
-    if (gWPending) {   // 等触发（可迟到）
+    // 2) 等触发
+    if (gWPending) {
         NSString *c = XKELuaStr([NSString stringWithFormat:@"return __xke_check(%d)", gWCurId]);
         BOOL trig = NO;
         if (c.length) {
@@ -1841,47 +1858,52 @@ static void XKECTickWang(void) {
             XKELog(@"连招 触发 %d %@", gWCurId, c);
             gWIdx = (gWIdx + 1) % (int)gXKECSeq.count;
             gWSkillT = t;
-            gWNormal = YES;      // 先普攻 1 次
+            gWNormal = YES;   // 技能后 1 次普攻（跨帧按住150ms）
             gWNextAt = t;
             return;
         }
-        if (t - gWTrigStart > 0.060) {   // v198: 按空 → 更快重按（iOS tick=30ms；100→60ms）
+        if (t - gWTrigStart > 0.100) {   // 按空 → 重按
             gWPending = NO;
             gWNextAt = t;
         }
         return;
     }
+    // 2) 当前技能
     int id = [gXKECSeq[gWIdx] intValue];
     NSString *va = XKELuaStr([NSString stringWithFormat:@"return __xke_avail(%d)", id]);
-    if (!va.length) { gWNextAt = t + 0.020; return; }
+    if (!va.length) { gWNextAt = t + 0.030; return; }
     if (![va hasPrefix:@"ready:"]) {
-        if (id == 9627 || id == 9626) {   // 触发技
-            // v201：按下后槽位消失/未点亮（none/hidden）→ 说明已经放出去了（触发技被消耗）→ 当"触发"处理，立刻接下一个
-            if ([va isEqualToString:@"none"]) {
+        if (id == 9627 || id == 9626) {
+            if ([va isEqualToString:@"none"]) {   // 槽位没了 = 已经放出去
                 XKELog(@"连招 触发 %d (槽位已消失) %@", id, va);
                 gWIdx = (gWIdx + 1) % (int)gXKECSeq.count;
                 gWSkillT = t;
-                gWNormal = YES;          // 和正常触发一样：接 1 次普攻
                 gWNextAt = t;
                 return;
             }
-            // 还亮着但按了没触发 → 等 900ms 后跳过
-            if (t - gWSkillT < 0.900) { gWNextAt = t + 0.020; return; }
+            if (t - gWSkillT < 0.900) { gWNextAt = t + 0.030; return; }
             XKELog(@"连招 跳过 %d(未触发) %@", id, va);
             gWIdx = (gWIdx + 1) % (int)gXKECSeq.count;
             gWSkillT = t;
             gWNextAt = t;
             return;
         }
-        // v200：等 CD 时点普攻（点击，不按住）——放慢到 300ms 一下：既不会"一直刷平a"，也不会"不动"
-        if (t - gWHoldStart > 6.0) {   // 等太久 → 每 6 秒打一行调试，看 iOS 上真实字段
-            gWHoldStart = t;
-            NSString *d = XKELuaStr([NSString stringWithFormat:@"return __xke_dbg(%d)", id]);
-            XKELog(@"连招 等待 %d %@ dbg=%@", id, va, d ?: @"nil");
+        // 等 CD / 等充能：按住普攻 150ms（跨帧）；卡超过 4 秒就跳过，保证循环不死
+        if (t - gWSkillT > 4.0) {
+            XKELog(@"连招 等待超时 %d %@ → 跳过", id, va);
+            gWIdx = (gWIdx + 1) % (int)gXKECSeq.count;
+            gWSkillT = t;
+            gWNextAt = t;
+            return;
         }
-        gWNextAt = t + 0.030;   // v203：等 CD 不点普攻（点击/按住都出不了招，先不点），CD 一好立刻接
+        if (!gWPA) {
+            NSString *rh = XKELuaStr(@"return __xke_down(9614)");
+            if (rh.length && [rh hasPrefix:@"ok:"]) { gWPA = YES; gWPAEnd = t + 0.150; }
+        }
+        gWNextAt = t + 0.020;
         return;
     }
+    // 3) 按技能
     NSString *r = XKELuaStr([NSString stringWithFormat:@"return __xke_quick(%d,15)", id]);
     if (r.length && [r hasPrefix:@"ok:"]) {
         NSArray *p = [r componentsSeparatedByString:@":"];
@@ -1890,7 +1912,7 @@ static void XKECTickWang(void) {
         gWPending = YES;
         XKELog(@"连招 按下 %d %@", id, r);
     } else {
-        gWNextAt = t + 0.020;
+        gWNextAt = t + 0.030;
     }
 }
 
@@ -2083,6 +2105,7 @@ static void XKECStart(void) {
         @try { if (gXKECWang) XKECTickWang(); else XKECTick(); } @catch (NSException *e) { XKELog(@"连招 tick 异常: %@", [e reason]); }
     }];
     if (gXKECWang) {
+        XKELog(@"连招 槽位 %@", XKELuaStr(@"return __xke_slots()") ?: @"nil");
         for (NSNumber *n in @[@9622, @9624, @9627]) {
             NSString *d = XKELuaStr([NSString stringWithFormat:@"return __xke_dbg(%d)", [n intValue]]);
             XKELog(@"连招 调试 %@", d ?: @"nil");
@@ -2569,7 +2592,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v203 注入（普攻跨帧真实按住150ms；等CD不点普攻）===");
+    XKELog(@"=== XKE v205 注入（恢复普攻：跨帧按住150ms；槽位诊断；4s卡死跳过）===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
