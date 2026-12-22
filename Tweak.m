@@ -1906,8 +1906,16 @@ static void XKECTickWang(void) {
             return;
         }
         {
-            // v218：回到 v213 的 400ms 重按（最快 370k 的那版）——1.0s 重按虽少一按两放，但按空要等 1s，DPS 掉到 345k
-            if (t - gWTrigStart > 0.400) {
+            BOOL twoCharge = (gWCurId == 9622 || gWCurId == 9624);
+            if (twoCharge) {
+                // v219：2 充能技能**不重按**（重按会一按两放、多扣一格充能 → 冽刃逐戮多 1~2 次 → 后面循环卡）
+                // 只等触发；1.2s 还没触发就清 pending 重新看 avail（比 v215 的 2.5s 快，避免按空等太久）
+                if (t - gWPendStart > 1.200) {
+                    gWPending = NO;
+                    gWNextAt = t;
+                }
+            } else if (t - gWTrigStart > 0.400) {
+                // 1 充能技能（9621/9623/9627）：放了进 CD，补按不会被吃 → 400ms 重按（最快）
                 gWTrigStart = t;
                 NSString *rr = XKELuaStr([NSString stringWithFormat:@"return __xke_repress(%d)", gWCurId]);
                 XKELog(@"连招 重按 %d %@", gWCurId, rr ?: @"nil");
@@ -2633,7 +2641,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v218（重按回400ms；普攻100ms）===");
+    XKELog(@"=== XKE v219（2充能不重按+1.2s兜底；1充能400ms重按；普攻100ms）===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
