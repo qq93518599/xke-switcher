@@ -1854,9 +1854,6 @@ static BOOL gXKECWang = NO;
 static BOOL gWPending = NO, gWHolding = NO, gWNormal = NO;
 static BOOL gWPA = NO;            // v203：普攻真实按住中（跨帧）
 static double gWPAEnd = 0;        // 松开时间
-static double gWPAHold = 40.0;    // v222：普攻按住时长(ms)，默认40（实测40就能出普攻）
-static int gXKEPaTestMs = 0;      // v221：>0 = 普攻测试模式（只按普攻，不跑技能循环）
-static BOOL gWRepressed = NO;     // v224：本次 pending 已重按过一次（2充能最多重按1次）
 static double gWPendStart = 0;    // v212：本次 pending 开始时间（2.5s 兜底）
 static int gWCurId = 0, gWIdx = 0;
 static double gWPre = 0, gWNextAt = 0, gWTrigStart = 0, gWSkillT = 0, gWHoldStart = 0;
@@ -1879,7 +1876,7 @@ static void XKECTickWang(void) {
         NSString *rq = XKELuaStr(@"return __xke_pa_down()");
         XKELog(@"连招 普攻按住 %@", rq ?: @"nil");
         gWNormal = NO;
-        gWPA = YES; gWPAEnd = t + gWPAHold / 1000.0;   // v220: 用可调普攻时长
+        gWPA = YES; gWPAEnd = t + 0.150;   // v210: 150ms（够出第一下普攻，不加长）
         return;
     }
     // 2) 等触发
@@ -1908,22 +1905,13 @@ static void XKECTickWang(void) {
             gWNextAt = t;
             return;
         }
-        {
-            BOOL twoCharge = (gWCurId == 9622 || gWCurId == 9624);
-            if (twoCharge) {
-                // v225（终版）：2 充能技能**不重按**（任何重按都会一按两放、多扣充能 → 冽刃逐戮多 1~2 次）
-                // 只等触发；1.2s 还没触发 → 清 pending 重查 avail（次数准；v223 实测 15/10/10/5/20 = 5 轮整）
-                if (t - gWPendStart > 1.200) {
-                    gWPending = NO;
-                    gWNextAt = t;
-                }
-            } else if (t - gWTrigStart > 0.400) {
-                // 1 充能（9621/9623/9627）：放了进 CD、补按不会被吃 → 400ms 重按
-                gWTrigStart = t;
-                NSString *rr = XKELuaStr([NSString stringWithFormat:@"return __xke_repress(%d)", gWCurId]);
-                XKELog(@"连招 重按 %d %@", gWCurId, rr ?: @"nil");
-                gWNextAt = t + 0.020;
-            }
+        if (t - gWTrigStart > 0.400) {
+            // v213：重按超时 80→400ms —— 施法延迟可达 260~890ms，等它结算；否则 2 充能技能会"一按两放"多扣充能
+            // 重按前再确认一次：充能/CD 若已变化 → 说明已经放出去了，只等触发，不补按
+            gWTrigStart = t;
+            NSString *rr = XKELuaStr([NSString stringWithFormat:@"return __xke_repress(%d)", gWCurId]);
+            XKELog(@"连招 重按 %d %@", gWCurId, rr ?: @"nil");
+            gWNextAt = t + 0.020;
         }
         return;
     }
@@ -1950,7 +1938,7 @@ static void XKECTickWang(void) {
         // v206：等 CD / 等充能——不跳过（跳过会乱序），该等就等；按住普攻 150ms（跨帧）
         if (!gWPA) {
             NSString *rh = XKELuaStr(@"return __xke_pa_down()");
-            if (rh.length && [rh hasPrefix:@"ok:"]) { gWPA = YES; gWPAEnd = t + gWPAHold / 1000.0; }
+            if (rh.length && [rh hasPrefix:@"ok:"]) { gWPA = YES; gWPAEnd = t + 0.150; }
         }
         gWNextAt = t + 0.020;
         return;
@@ -1960,7 +1948,7 @@ static void XKECTickWang(void) {
     if (r.length && [r hasPrefix:@"ok:"]) {
         NSArray *p = [r componentsSeparatedByString:@":"];
         gWPre = p.count >= 3 ? [p[2] doubleValue] : 0;
-        gWCurId = id; gWTrigStart = t; gWPendStart = t; gWRepressed = NO;
+        gWCurId = id; gWTrigStart = t; gWPendStart = t;
         gWPending = YES;
         XKELog(@"连招 按下 %d %@", id, r);
     } else {
@@ -2132,11 +2120,9 @@ static void XKECStart(void) {
         if (sel > 0) kind = sel;
     }
     gXKECSeq = XKECSeqForKind(kind);
-    gXKEPaTestMs = 0;
-    gWPAHold = 40.0;
     gXKECWang = (kind == 37);
     gWPending = NO; gWHolding = NO; gWNormal = NO; gWCurId = 0; gWPre = 0;
-    gWPA = NO; gWPAEnd = 0; gWPendStart = 0; gWRepressed = NO;
+    gWPA = NO; gWPAEnd = 0; gWPendStart = 0;
     gWNextAt = CFAbsoluteTimeGetCurrent(); gWTrigStart = 0; gWSkillT = 0; gWHoldStart = 0;
     gWIdx = 0;
     NSMutableArray *gaps = [NSMutableArray array];
@@ -2149,7 +2135,7 @@ static void XKECStart(void) {
     gXKECBarThresh = bt;
     NSString *r = nil;
     @try { r = XKELuaStr([NSString stringWithUTF8String:kXKECHelperLua]); } @catch (NSException *e) { r = [e reason]; }
-    XKELog(@"连招 初始化 -> %@ (kind=%d 步数=%lu 读条阈值=%.2f 普攻按住=%.0fms)", r ?: @"nil", kind, (unsigned long)gXKECSeq.count, gXKECBarThresh, gWPAHold);
+    XKELog(@"连招 初始化 -> %@ (kind=%d 步数=%lu 读条阈值=%.2f)", r ?: @"nil", kind, (unsigned long)gXKECSeq.count, gXKECBarThresh);
     gXKEComboRunning = YES;
     gXKEComboGen++;
     gXKECIdx = 0; gXKECPhase = 1; gXKECHasPending = NO; gXKECCurId = 0; gXKECPre = 0;
@@ -2646,7 +2632,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v225 终版（普攻40ms；2充能不重按+1.2s；1充能400ms）===");
+    XKELog(@"=== XKE v213（修一按两放：重按80→400ms；普攻按interval槽；pending兜底2.5s）===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
