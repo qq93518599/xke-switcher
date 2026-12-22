@@ -73,10 +73,14 @@ static NSString *XKEStr(void *vo, int off);
 static void XKELog(NSString *fmt, ...) {
     va_list ap; va_start(ap, fmt);
     NSString *s = [[NSString alloc] initWithFormat:fmt arguments:ap]; va_end(ap);
+    static double t0 = 0;
+    double now = CFAbsoluteTimeGetCurrent();
+    if (t0 == 0) t0 = now;
+    NSString *line = [NSString stringWithFormat:@"[%7.2f] %@", now - t0, s];
     NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/xke_switcher.log"];
     FILE *f = fopen([p fileSystemRepresentation], "a");
-    if (f) { fprintf(f, "%s\n", [s UTF8String]); fclose(f); }
-    NSLog(@"[XKE] %@", s);
+    if (f) { fprintf(f, "%s\n", [line UTF8String]); fclose(f); }
+    NSLog(@"[XKE] %@", line);
 }
 
 // IL2CPP System.String: klass(8)+monitor(8)+length(4)+UTF16(@0x14)
@@ -1844,7 +1848,7 @@ static void XKECTickWang(void) {
         if (t >= gWPAEnd) {
             XKELuaStr(@"return __xke_pa_up()");
             gWPA = NO;
-            gWNextAt = t + 0.100;
+            gWNextAt = t + 0.030;   // v208: 100→30ms
         }
         return;
     }
@@ -2600,7 +2604,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v207 注入（普攻按槽位1下单，不再按ID9614找：修普攻none）===");
+    XKELog(@"=== XKE v208 注入（提速：日志加时间戳；普攻后间隔100→30ms）===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
