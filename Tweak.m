@@ -1834,7 +1834,7 @@ static void XKECTickWang(void) {
             gWNextAt = t;
             return;
         }
-        if (t - gWTrigStart > 0.100) {   // 按空 → 连点重试（spam）
+        if (t - gWTrigStart > 0.060) {   // v198: 按空 → 更快重按（iOS tick=30ms；100→60ms）
             gWPending = NO;
             gWNextAt = t;
         }
@@ -1852,14 +1852,14 @@ static void XKECTickWang(void) {
             gWNextAt = t;
             return;
         }
-        // v194：等 CD → 点击普攻（不再按住）：每次 20ms 连点
+        // v194：等 CD → 点击普攻（不再按住）；v198：间隔 120→200ms（别一直刷平a）
         if (t - gWHoldStart > 6.0) {   // 等太久 → 每 6 秒打一行调试，看 iOS 上真实字段
             gWHoldStart = t;
             NSString *d = XKELuaStr([NSString stringWithFormat:@"return __xke_dbg(%d)", id]);
             XKELog(@"连招 等待 %d %@ dbg=%@", id, va, d ?: @"nil");
         }
         XKELuaStr(@"return __xke_quick(9614,20)");
-        gWNextAt = t + 0.120;
+        gWNextAt = t + 0.200;
         return;
     }
     NSString *r = XKELuaStr([NSString stringWithFormat:@"return __xke_quick(%d,15)", id]);
@@ -2547,7 +2547,7 @@ static void XKESetupVolumeListener(void) {
 
 #pragma mark - ===== 入口 =====
 __attribute__((constructor)) static void XKEInit(void) {
-    XKELog(@"=== XKE v197 注入（圆点透明度反转：闲置不透明/运行半透明）===");
+    XKELog(@"=== XKE v198 注入（按空重按100→60ms；等CD普攻120→200ms）===");
     XKESetupVolumeListener();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3*NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
