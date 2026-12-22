@@ -1,0 +1,16 @@
+name: Build XKE intel
+on:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build libXKE.dylib
+        run: bash build.sh
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: libXKE
+          path: libXKE.dylib
+          if-no-files-found: error
