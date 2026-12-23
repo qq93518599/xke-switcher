@@ -2529,8 +2529,6 @@ static void XKECStart(void) {
         gQJBarPhase = NO; gQJBarHigh = NO; gQJBarPrev = -1; gQJBarDropFrames = 0; gQJHoldMs = 0;
         gQJNextAt = CFAbsoluteTimeGetCurrent();
         XKECQiJinLoadSeq();
-        NSString *wi = XKELuaStr(@"return __xke_wrap_install()");
-        XKELog(@"连招 祁进 包装安装 %@", wi ?: @"nil");
     }
     gWPending = NO; gWHolding = NO; gWNormal = NO; gWCurId = 0; gWPre = 0;
     gWPA = NO; gWPAEnd = 0; gWPendStart = 0;
@@ -2547,6 +2545,10 @@ static void XKECStart(void) {
     NSString *r = nil;
     @try { r = XKELuaStr([NSString stringWithUTF8String:kXKECHelperLua]); } @catch (NSException *e) { r = [e reason]; }
     XKELog(@"连招 初始化 -> %@ (kind=%d 步数=%lu 读条阈值=%.2f)", r ?: @"nil", kind, (unsigned long)gXKECSeq.count, gXKECBarThresh);
+    if (gXKECQiJin) {
+        NSString *wi = XKELuaStr(@"return __xke_wrap_install()");
+        XKELog(@"连招 祁进 包装安装 %@", wi ?: @"nil");
+    }
     gXKEComboRunning = YES;
     gXKEComboGen++;
     gXKECIdx = 0; gXKECPhase = 1; gXKECHasPending = NO; gXKECCurId = 0; gXKECPre = 0;
