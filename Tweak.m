@@ -326,35 +326,6 @@ static NSString *XKELuaStr(NSString *code) {
                                           length:(NSUInteger)len]; }
     @catch (NSException *e) { return nil; }
 }
-// 带诊断的读回：把 nil 的原因（空指针/非字符串/长度）记到 gXKELuaDiag
-static NSString *gXKELuaDiag = nil;
-static NSString *XKELuaStrDiag(NSString *code) {
-    void *rv = XKERunLua(code);
-    NSString *why = @"ok";
-    NSString *out = nil;
-    if (!rv) { why = @"null"; }
-    else if (!XKEValidPtr(rv)) { why = [NSString stringWithFormat:@"badvptr=%p", rv]; }
-    else {
-        void *strKlass = XKEStringKlass();
-        void *isa = *(void **)rv;
-        if (strKlass && isa != strKlass) {
-            why = [NSString stringWithFormat:@"notstr isa=%p klass=%p", isa, strKlass];
-        } else {
-            int32_t len = *(int32_t *)((uint8_t *)rv + 0x10);
-            if (len <= 0) why = [NSString stringWithFormat:@"len=%d", len];
-            else if (len > 8192) why = [NSString stringWithFormat:@"len=%d", len];
-            else {
-                @try {
-                    out = [NSString stringWithCharacters:(const unichar *)((uint8_t *)rv + 0x14) length:(NSUInteger)len];
-                    why = @"ok";
-                } @catch (NSException *e) { why = @"exc"; }
-            }
-        }
-    }
-    if (!out) gXKELuaDiag = why;
-    return out;
-}
-//   切图自停判据仅记录日志、不用于停止（v116 常驻失败疑似判据误判）
 static int gXKEFxGen = 0;
 static NSArray *XKEPersistentTemplates(void) {
     return @[@15270,@15515,@15526,@18562,@19548,@12583,@14544,@14546,@16944,
@@ -1880,12 +1851,8 @@ static const char *kXKECHelperLua =
 "  return 'none'\n"
 "end\n"
 "function __xke_qj_px()\n"
-"  _G.__xke_px_step='0:enter'\n"
-"  _G.__xke_px_n=(_G.__xke_px_n or 0)+1\n"
 "  local oke,res=pcall(function()\n"
-"    _G.__xke_px_step='1:before_view'\n"
-"    local v=__xke_view(); if not v then _G.__xke_px_step='1:noview'; _G.__xke_px_inner='noview'; return 'noview' end\n"
-"    _G.__xke_px_step='2:view_ok'\n"
+"    local v=__xke_view(); if not v then return 'noview' end\n"
 "    local idx=nil\n"
 "    for i=1,#v.tSkillScriptList do local s=v.tSkillScriptList[i]\n"
 "      if type(s)=='table' then\n"
@@ -1896,130 +1863,19 @@ static const char *kXKECHelperLua =
 "        end\n"
 "      end\n"
 "    end\n"
-"    _G.__xke_px_step='3:scan_done idx='..tostring(idx)\n"
-"    if not idx then _G.__xke_px_inner='wait'; return 'wait' end\n"
+"    if not idx then return 'wait' end\n"
 "    local s=v.tSkillScriptList[idx]\n"
-"    _G.__xke_px_ident='sid='..tostring(s)..' sameS='..tostring(rawequal(s,_G.__xke_px_s0))..' opEq='..tostring(s.OnPress==_G.__xke_px_op)..' rawOp='..type(rawget(s,'OnPress'))\n"
-"    _G.__xke_px_step='4:pre_onpress idx='..idx\n"
 "    local a,r=pcall(function() s:OnPress(true) end)\n"
-"    _G.__xke_px_step='5:post_onpress a='..tostring(a)\n"
-"    if not a then _G.__xke_px_inner='err'; _G.__xke_qj_err=r; return 'err' end\n"
+"    if not a then _G.__xke_qj_err=r; return 'err' end\n"
 "    local t0=os.clock()\n"
 "    while os.clock()-t0 < 0.015 do end\n"
-"    _G.__xke_px_step='6:pre_release'\n"
 "    pcall(function() s:OnPress(false) end)\n"
-"    _G.__xke_px_step='7:released'\n"
 "    _G.__xke_cur=s; _G.__xke_curi=idx; _G.__xke_prelv=-1\n"
-"    if _G.__xke_px_op==nil then _G.__xke_px_op=s.OnPress end\n"
-"    if _G.__xke_px_s0==nil then _G.__xke_px_s0=s end\n"
-"    _G.__xke_px_step='8:done'\n"
-"    _G.__xke_px_inner='ok'\n"
 "    return 'ok:px:'..idx\n"
 "  end)\n"
-"  _G.__xke_px_step='9:pcall_done oke='..tostring(oke)..' inner='..tostring(_G.__xke_px_inner)..' resType='..type(res)..' res='..tostring(res)\n"
 "  if oke then return res end\n"
 "  _G.__xke_qj_err=res\n"
 "  return 'err'\n"
-"end\n"
-"function __xke_qj_onpressinfo()\n"
-"  local v=__xke_view(); if not v then return 'noview' end\n"
-"  local s=nil; local idx=0\n"
-"  for i=1,#v.tSkillScriptList do local t=v.tSkillScriptList[i]\n"
-"    if type(t)=='table' then\n"
-"      local ok,e=pcall(function() return t.nCurrentSkillID end)\n"
-"      if ok and tostring(e)=='11009' then s=t; idx=i; break end\n"
-"    end\n"
-"  end\n"
-"  if not s then return 'noslot' end\n"
-"  local o={'idx='..idx}\n"
-"  local op=s.OnPress\n"
-"  o[#o+1]='op='..type(op)\n"
-"  if type(op)=='function' then\n"
-"    o[#o+1]='same='..tostring(op==_G.__xke_px_op)\n"
-"    local ok2,inf=pcall(function() return debug.getinfo(op,'S') end)\n"
-"    if ok2 and inf then o[#o+1]='src='..tostring(inf.short_src)..':'..tostring(inf.linedefined)..'-'..tostring(inf.lastlinedefined) end\n"
-"    if _G.__xke_px_op then\n"
-"      local ok3,inf2=pcall(function() return debug.getinfo(_G.__xke_px_op,'S') end)\n"
-"      if ok3 and inf2 then o[#o+1]='first='..tostring(inf2.short_src)..':'..tostring(inf2.linedefined)..'-'..tostring(inf2.lastlinedefined) end\n"
-"    end\n"
-"  end\n"
-"  local mt=getmetatable(s)\n"
-"  o[#o+1]='mt='..type(mt)\n"
-"  if type(mt)=='table' then o[#o+1]='mti='..type(mt.__index) end\n"
-"  o[#o+1]='l2cs='..type(Lua2CS)..',cast='..type(Lua2CS and Lua2CS.CastSkill)..',sdcbs='..type(SkillData and SkillData.CastSkillBySlot)\n"
-"  return table.concat(o,' ')\n"
-"end\n"
-"function __xke_wrap_install()\n"
-"  local v=__xke_view(); if not v then return 'noview' end\n"
-"  local list=v.tSkillScriptList\n"
-"  local mkwrap=function(orig, tag)\n"
-"    return function(self, ...)\n"
-"      local id=nil; pcall(function() id=self.nCurrentSkillID end)\n"
-"      if id~=11009 then return orig(self, ...) end\n"
-"      local args={...}; local na=select('#',...)\n"
-"      local ci=debug.getinfo(2)\n"
-"      local loc=(ci and (tostring(ci.short_src)..':'..tostring(ci.currentline))) or '?'\n"
-"      local a1=(na>=1 and tostring(args[1])) or '-'\n"
-"      local lg=_G.__xke_wrap_log or ''\n"
-"      lg=lg..tag..' call n='..na..' a1='..a1..'@'..loc..' ; '\n"
-"      if #lg>1800 then lg=lg:sub(-1200) end\n"
-"      _G.__xke_wrap_log=lg\n"
-"      local ok,res=pcall(function() return orig(self, table.unpack(args,1,na)) end)\n"
-"      if ok then\n"
-"        _G.__xke_wrap_log=(_G.__xke_wrap_log or '')..'ok ; '; return res\n"
-"      else\n"
-"        local m=''; pcall(function() m=tostring(res) end)\n"
-"        _G.__xke_wrap_log=(_G.__xke_wrap_log or '')..'ERR:'..m:sub(1,120)..' ; '; return nil\n"
-"      end\n"
-"    end\n"
-"  end\n"
-"  local ns=0; local info={}; local cls=nil\n"
-"  for i=1,#list do\n"
-"    local s=list[i]\n"
-"    if type(s)=='table' then\n"
-"      ns=ns+1\n"
-"      local own=rawget(s,'OnPress')\n"
-"      local mt=getmetatable(s)\n"
-"      local idx=(type(mt)=='table' and type(mt.__index)=='table') and mt.__index or nil\n"
-"      if idx and type(idx.OnPress)=='function' then cls=idx.OnPress end\n"
-"      local orig=(type(own)=='function' and own) or cls\n"
-"      if type(orig)=='function' and not rawget(s,'__xke_wrapped') then\n"
-"        s.OnPress=mkwrap(orig,'inst'..i)\n"
-"        s.__xke_wrapped=true\n"
-"        if #info<14 then info[#info+1]=i..':'..type(own) end\n"
-"      end\n"
-"    end\n"
-"  end\n"
-"  if type(cls)=='function' then\n"
-"    for i=1,#list do\n"
-"      local s=list[i]\n"
-"      if type(s)=='table' then\n"
-"        local mt=getmetatable(s)\n"
-"        local idx=(type(mt)=='table' and type(mt.__index)=='table') and mt.__index or nil\n"
-"        if idx and not rawget(idx,'__xke_cls_wrapped') then\n"
-"          idx.OnPress=mkwrap(cls,'cls')\n"
-"          idx.__xke_cls_wrapped=true\n"
-"        end\n"
-"        break\n"
-"      end\n"
-"    end\n"
-"  end\n"
-"  _G.__xke_wrap_on=true\n"
-"  return 'installed ns='..ns..' '..table.concat(info,',')\n"
-"end\n"
-"function __xke_wrap_take()\n"
-"  local t=_G.__xke_wrap_log or ''\n"
-"  _G.__xke_wrap_log=nil\n"
-"  return t\n"
-"end\n"
-"function __xke_qj_alt(kind)\n"
-"  local ok,r=pcall(function()\n"
-"    if kind==1 then Lua2CS.CastSkill(11009,1)\n"
-"    elseif kind==2 then Lua2CS.CastSkill(7)\n"
-"    elseif kind==3 then SkillData.CastSkillBySlot(7)\n"
-"    end\n"
-"  end)\n"
-"  return 'alt'..tostring(kind)..'='..tostring(ok)..':'..tostring(r)\n"
 "end\n"
 "function __xke_qj_errinfo()\n"
 "  local r=_G.__xke_qj_err\n"
@@ -2046,8 +1902,9 @@ static const char *kXKECHelperLua =
 "  return table.concat(o,' ')\n"
 "end\n"
 "function __xke_qj_px_done()\n"
-"  local s=_G.__xke_qj_px; _G.__xke_qj_px=nil\n"
+"  local s=_G.__xke_cur\n"
 "  if type(s)=='table' then pcall(function() s:OnPress(false) end) end\n"
+"  _G.__xke_cur=nil\n"
 "  return 'ok'\n"
 "end\n"
 "function __xke_qj_pxstate()\n"
@@ -2148,7 +2005,6 @@ static BOOL gQJBarHigh = NO;
 static int  gQJBarDropFrames = 0, gQJHoldMs = 0;
 static int  gQJWaitLogged = 0;
 static double gQJErrLogAt = 0;
-static int gQJAltStep = 0;
 
 static void XKECQiJinLoadSeq(void) {
     if (gQJStage == 1)      gQJSeq = @[@11006, @1965, @11010, @1100401];        // 3→2→4→1
@@ -2166,7 +2022,7 @@ static void XKECQiJinEnterBar(int id) {
     }
 }
 static void XKECQiJinAdvance(void) {
-    gQJWaiting = NO; gQJCurId = 0; gQJIdx++; gQJReadyStart = 0; gQJWaitLogged = 0; gQJAltStep = 0;
+    gQJWaiting = NO; gQJCurId = 0; gQJIdx++; gQJReadyStart = 0; gQJWaitLogged = 0;
     if (gQJIdx >= (int)gQJSeq.count) {
         // 3241 段打完（1 之后）进入并始终留在凭虚环，不回 2→1 空等
         int next = (gQJStage == 0) ? 0 : 2;
@@ -2182,12 +2038,6 @@ static NSString *XKECQiJinAvail(int id) {
 static void XKECTickQiJin(void) {
     if (!gXKEComboRunning || !gQJSeq.count) return;
     NSTimeInterval t = CFAbsoluteTimeGetCurrent();
-    static double wrapAt = 0;
-    if (t - wrapAt > 1.0) {
-        wrapAt = t;
-        NSString *wl = XKELuaStr(@"return __xke_wrap_take()");
-        if (wl.length) XKELog(@"连招 祁进 包装 %@", wl.length > 400 ? [wl substringToIndex:400] : wl);
-    }
     if (t < gQJNextAt) return;
     // 1) 读条/三连击等待：1 技能读到 0.085 打断读条直接接凭虚
     if (gQJBarPhase) {
@@ -2266,10 +2116,7 @@ static void XKECTickQiJin(void) {
         if (gQJReadyStart <= 0) gQJReadyStart = t;
         double waited = t - gQJReadyStart;
         NSString *px = @"backoff";
-        if (t >= gQJRepressAt) {
-            XKELuaStr(@"_G.__xke_px_step='PRE'; _G.__xke_px_ident='PRE'; _G.__xke_px_inner='PRE'; return 'r'");
-            px = XKELuaStrDiag(@"local ok,res=pcall(function() return __xke_qj_px() end); if ok then return res end; return 'E:'..tostring(res)");
-        }
+        if (t >= gQJRepressAt) px = XKELuaStr(@"return __xke_qj_px()");
         if (px.length && [px hasPrefix:@"ok:px"]) {
             gQJCurId = 11009; gQJWaiting = YES; gQJWaitStart = t; gQJRepressAt = t + 0.400; gQJPre = 0; gQJWaitLogged = 0;
             XKELog(@"连招 祁进 按下 凭虚 %@", px);
@@ -2279,17 +2126,7 @@ static void XKECTickQiJin(void) {
                     gQJRepressAt = t + 0.800;   // 按失败/异常退避，避免连点刷 GCD
                     if (t - gQJErrLogAt > 1.0) {
                         gQJErrLogAt = t;
-                        NSString *wi2 = XKELuaStr(@"return __xke_wrap_install()");
-                        if (wi2.length) XKELog(@"连招 祁进 包装重装 %@", wi2.length > 200 ? [wi2 substringToIndex:200] : wi2);
-                        NSString *ei = XKELuaStr(@"return __xke_qj_errinfo()");
-                        NSString *oi = XKELuaStr(@"return __xke_qj_onpressinfo()");
-                        NSString *alt = @"-";
-                        gQJAltStep++;
-                        if (gQJAltStep <= 3) alt = XKELuaStr([NSString stringWithFormat:@"return __xke_qj_alt(%d)", gQJAltStep]);
-                        NSString *stp = XKELuaStr(@"return tostring(_G.__xke_px_step)");
-                        NSString *idt = XKELuaStr(@"return tostring(_G.__xke_px_ident)");
-                        NSString *pn = XKELuaStr(@"return tostring(_G.__xke_px_n)");
-                        XKELog(@"连招 祁进 凭虚按失败 %@ | %@ | %@ | %@ | step=%@ | %@ | rvd=%@ | n=%@", px ?: @"nil", ei ?: @"-", oi ?: @"-", alt ?: @"-", stp ?: @"-", idt ?: @"-", gXKELuaDiag ?: @"-", pn ?: @"-");
+                        XKELog(@"连招 祁进 凭虚按失败 %@", px ?: @"nil");
                     }
                 }
             }
@@ -2622,8 +2459,6 @@ static void XKECStart(void) {
     @try { r = XKELuaStr([NSString stringWithUTF8String:kXKECHelperLua]); } @catch (NSException *e) { r = [e reason]; }
     XKELog(@"连招 初始化 -> %@ (kind=%d 步数=%lu 读条阈值=%.2f)", r ?: @"nil", kind, (unsigned long)gXKECSeq.count, gXKECBarThresh);
     if (gXKECQiJin) {
-        NSString *wi = XKELuaStr(@"return __xke_wrap_install()");
-        XKELog(@"连招 祁进 包装安装 %@", wi ?: @"nil");
     }
     gXKEComboRunning = YES;
     gXKEComboGen++;
