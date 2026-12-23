@@ -2000,9 +2000,9 @@ static void XKECTickQiJin(void) {
             if (bv > 0.085) gQJBarHigh = YES;
             done = (gQJBarHigh && bv >= 0 && bv <= 0.085);
         }
-        BOOL force = (!gQJHoldMs) && (t - gQJBarStart) > 2.8;
+        BOOL force = (!gQJHoldMs) && (t - gQJBarStart) > 2.7;
         if (done || force || (t - gQJBarStart) > 5.0) {
-            XKELog(@"连招 祁进 读条完成 id=%d v=%.3f%@", gQJBarId, bv, force ? @" (2.8s兜底)" : @"");
+            XKELog(@"连招 祁进 读条完成 id=%d v=%.3f%@", gQJBarId, bv, force ? @" (2.7s兜底)" : @"");
             gQJBarPhase = NO; gQJBarHigh = NO; gQJBarPrev = -1; gQJBarDropFrames = 0; gQJHoldMs = 0;
             gQJNextAt = t;
         }
