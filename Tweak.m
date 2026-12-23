@@ -1919,9 +1919,9 @@ static void XKECQiJinLoadSeq(void) {
     gQJIdx = 0; gQJReadyStart = 0;
 }
 static void XKECQiJinEnterBar(int id) {
-    if (id == 1100401) { // 1 技能读条：Android 实测 2579~2663ms，固定 2600ms
+    if (id == 1100401) { // 1 技能读条：按 iOS __xke_bar() 判定，读到 0.10
         gQJBarPhase = YES; gQJBarStart = CFAbsoluteTimeGetCurrent();
-        gQJBarId = id; gQJBarPrev = -1; gQJBarDropFrames = 0; gQJHoldMs = 2600;
+        gQJBarId = id; gQJBarPrev = -1; gQJBarDropFrames = 0; gQJHoldMs = 0;
     } else if (id == 11006) { // 3 技能三连击后 0.9s
         gQJBarPhase = YES; gQJBarStart = CFAbsoluteTimeGetCurrent();
         gQJBarId = id; gQJBarPrev = -1; gQJBarDropFrames = 0; gQJHoldMs = 900;
@@ -1945,16 +1945,15 @@ static void XKECTickQiJin(void) {
     if (!gXKEComboRunning || !gQJSeq.count) return;
     NSTimeInterval t = CFAbsoluteTimeGetCurrent();
     if (t < gQJNextAt) return;
-    // 1) 读条/三连击等待：1 技能须看到高位(>0.8)连续下降>=3帧再降到<=0.10
+    // 1) 读条/三连击等待：1 技能按 iOS __xke_bar() 判定，读到过正值后再降到 <=0.10 才算读完
     if (gQJBarPhase) {
         double bv = [[XKELuaStr(@"return __xke_bar()") description] doubleValue];
         BOOL done = NO;
         if (gQJHoldMs > 0) {
             done = (t - gQJBarStart) * 1000.0 >= gQJHoldMs;
         } else {
-            if (bv > 0.8 && gQJBarPrev >= 0 && bv < gQJBarPrev - 0.005) gQJBarDropFrames++;
-            if (bv > 0.8) gQJBarPrev = bv;
-            done = (gQJBarDropFrames >= 3 && bv >= 0 && bv <= 0.10);
+            if (bv > 0.10) gQJBarPrev = bv;
+            done = (gQJBarPrev > 0.10 && bv >= 0 && bv <= 0.10);
         }
         if (done || (t - gQJBarStart) > 5.0) {
             XKELog(@"连招 祁进 读条完成 id=%d v=%.3f", gQJBarId, bv);
@@ -2048,6 +2047,49 @@ static void XKECTickQiJin(void) {
     } else {
         gQJNextAt = t + 0.030;
     }
+}
+
+// ---- 仅用于 iOS 真机测参数的测试循环（每次只跑一次，不循环）----
+// 901/902/903：3 技能(11006) 后等 0.90/0.85/0.80s 接闪避(2976)
+// 904：1 技能(1100401) 按下后每 30ms 打一行读条采样 bv，到 <=0.10 或 5s 结束
+static int  gXKETestKind = 0, gXKETestPhase = 0;
+static double gXKETestStart = 0, gXKETestNext = 0;
+static void XKETestStart(int kind) {
+    gXKETestKind = kind; gXKETestPhase = 0;
+    gXKETestStart = CFAbsoluteTimeGetCurrent(); gXKETestNext = gXKETestStart;
+}
+static void XKECTickTest(void) {
+    if (!gXKEComboRunning || gXKETestKind < 901 || gXKETestKind > 904) return;
+    NSTimeInterval t = CFAbsoluteTimeGetCurrent();
+    if (t < gXKETestNext) return;
+    if (gXKETestPhase == 0) {
+        int id = (gXKETestKind == 904) ? 1100401 : 11006;
+        NSString *va = XKELuaStr([NSString stringWithFormat:@"return __xke_qj_avail(%d)", id]);
+        if (!va.length || ![va hasPrefix:@"ready:"]) { gXKETestNext = t + 0.020; return; }
+        NSString *r = XKELuaStr([NSString stringWithFormat:@"return __xke_quick(%d,15)", id]);
+        if (r.length && [r hasPrefix:@"ok:"]) {
+            gXKETestStart = t; gXKETestPhase = 1; gXKETestNext = t + 0.030;
+            XKELog(@"测试 按下 %d %@ (kind=%d)", id, r, gXKETestKind);
+        } else { gXKETestNext = t + 0.030; }
+        return;
+    }
+    double dt = (t - gXKETestStart) * 1000.0;
+    if (gXKETestKind == 904) {
+        NSString *br = XKELuaStr(@"return __xke_bar()");
+        double bv = br.length ? [br doubleValue] : -1;
+        XKELog(@"测试 1读条采样 dt=%.0fms bv=%.4f", dt, bv);
+        if ((bv >= 0 && bv <= 0.10) || dt > 5000.0) {
+            XKELog(@"测试 1读条结束 dt=%.0fms bv=%.4f", dt, bv);
+            XKECStop();
+        } else { gXKETestNext = t + 0.030; }
+        return;
+    }
+    double wait = (gXKETestKind == 901) ? 900.0 : (gXKETestKind == 902) ? 850.0 : 800.0;
+    if (dt >= wait) {
+        NSString *r = XKELuaStr(@"return __xke_quick(2976,15)");
+        XKELog(@"测试 3+闪避 wait=%.0fms 闪避 %@ (kind=%d)", wait, r ?: @"nil", gXKETestKind);
+        XKECStop();
+    } else { gXKETestNext = t + 0.010; }
 }
 
 static void XKECTickWang(void) {
@@ -2270,7 +2312,7 @@ static NSArray *XKECSeqForKind(int kind) {
     return out;
 }
 // ---- v193 连招选择：跟随当前侠客(默认) / 锁定某套；名字可备注 ----
-static NSArray *XKEComboKinds(void) { return @[@10, @33, @37]; }
+static NSArray *XKEComboKinds(void) { return @[@10, @33, @37, @901, @902, @903, @904]; }
 static BOOL XKEComboFollowGet(void) {
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
     if ([ud objectForKey:@"xke_combo_follow"] == nil) return YES;
@@ -2291,6 +2333,10 @@ static NSString *XKEComboNameGet(int kind) {
     NSString *s = [[NSUserDefaults standardUserDefaults] stringForKey:[NSString stringWithFormat:@"xke_combo_name_%d", kind]];
     if (s.length) return s;
     if (kind == 10) return @"祁进连招";
+    if (kind == 901) return @"测试3+闪避0.90";
+    if (kind == 902) return @"测试3+闪避0.85";
+    if (kind == 903) return @"测试3+闪避0.80";
+    if (kind == 904) return @"测试1读条采样";
     if (kind == 37) return @"王遗风连招";
     if (kind == 33) return @"叶英连招";
     return [NSString stringWithFormat:@"连招%d", kind];
@@ -2316,6 +2362,7 @@ static void XKECStart(void) {
     gXKECSeq = XKECSeqForKind(kind);
     gXKECWang = (kind == 37);
     gXKECQiJin = (kind == 10);
+    if (kind >= 901 && kind <= 904) XKETestStart(kind);
     if (gXKECQiJin) {
         gQJStage = 0; gQJIdx = 0; gQJWaiting = NO; gQJCurId = 0;
         gQJBarPhase = NO; gQJBarPrev = -1; gQJBarDropFrames = 0; gQJHoldMs = 0;
@@ -2343,7 +2390,7 @@ static void XKECStart(void) {
     gXKECNextAt = CFAbsoluteTimeGetCurrent();
     if (gXKECTimer) { [gXKECTimer invalidate]; gXKECTimer = nil; }
     gXKECTimer = [NSTimer scheduledTimerWithTimeInterval:0.03 repeats:YES block:^(NSTimer *t) {
-        @try { if (gXKECWang) XKECTickWang(); else if (gXKECQiJin) XKECTickQiJin(); else XKECTick(); } @catch (NSException *e) { XKELog(@"连招 tick 异常: %@", [e reason]); }
+        @try { if (gXKECWang) XKECTickWang(); else if (gXKECQiJin) XKECTickQiJin(); else if (gXKETestKind >= 901 && gXKETestKind <= 904) XKECTickTest(); else XKECTick(); } @catch (NSException *e) { XKELog(@"连招 tick 异常: %@", [e reason]); }
     }];
     if (gXKECWang) {
         XKELog(@"连招 槽位 %@", XKELuaStr(@"return __xke_slots()") ?: @"nil");
