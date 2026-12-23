@@ -1908,6 +1908,42 @@ static const char *kXKECHelperLua =
 "  o[#o+1]='l2cs='..type(Lua2CS)..',cast='..type(Lua2CS and Lua2CS.CastSkill)..',sdcbs='..type(SkillData and SkillData.CastSkillBySlot)\n"
 "  return table.concat(o,' ')\n"
 "end\n"
+"function __xke_wrap_install()\n"
+"  local v=__xke_view(); if not v then return 'noview' end\n"
+"  local s=nil\n"
+"  for i=1,#v.tSkillScriptList do local t=v.tSkillScriptList[i]; if type(t)=='table' then s=t; break end end\n"
+"  if not s then return 'noslot' end\n"
+"  local mt=getmetatable(s); if type(mt)~='table' then return 'nomt' end\n"
+"  local idx=mt.__index; if type(idx)~='table' then return 'noindex' end\n"
+"  if idx.__xke_wrap_onpress then return 'already' end\n"
+"  local orig=idx.OnPress; if type(orig)~='function' then return 'noop' end\n"
+"  idx.OnPress=function(self, ...)\n"
+"    local id=nil; pcall(function() id=self.nCurrentSkillID end)\n"
+"    if id~=11009 then return orig(self, ...) end\n"
+"    local args={...}; local n=select('#',...)\n"
+"    local ci=debug.getinfo(2)\n"
+"    local loc=(ci and (tostring(ci.short_src)..':'..tostring(ci.currentline))) or '?'\n"
+"    local a1=(n>=1 and tostring(args[1])) or '-'\n"
+"    local lg=_G.__xke_wrap_log or ''\n"
+"    lg=lg..'call n='..n..' a1='..a1..'@'..loc..' ; '\n"
+"    if #lg>1800 then lg=lg:sub(-1200) end\n"
+"    _G.__xke_wrap_log=lg\n"
+"    local ok,res=pcall(function() return orig(self, table.unpack(args,1,n)) end)\n"
+"    if ok then\n"
+"      lg=(_G.__xke_wrap_log or '')..'ok ; '; _G.__xke_wrap_log=lg; return res\n"
+"    else\n"
+"      local m=''; pcall(function() m=tostring(res) end)\n"
+"      lg=(_G.__xke_wrap_log or '')..'ERR:'..m:sub(1,120)..' ; '; _G.__xke_wrap_log=lg; return nil\n"
+"    end\n"
+"  end\n"
+"  idx.__xke_wrap_onpress=true\n"
+"  return 'installed'\n"
+"end\n"
+"function __xke_wrap_take()\n"
+"  local t=_G.__xke_wrap_log or ''\n"
+"  _G.__xke_wrap_log=nil\n"
+"  return t\n"
+"end\n"
 "function __xke_qj_alt(kind)\n"
 "  local ok,r=pcall(function()\n"
 "    if kind==1 then Lua2CS.CastSkill(11009,1)\n"
@@ -2078,6 +2114,12 @@ static NSString *XKECQiJinAvail(int id) {
 static void XKECTickQiJin(void) {
     if (!gXKEComboRunning || !gQJSeq.count) return;
     NSTimeInterval t = CFAbsoluteTimeGetCurrent();
+    static double wrapAt = 0;
+    if (t - wrapAt > 1.0) {
+        wrapAt = t;
+        NSString *wl = XKELuaStr(@"return __xke_wrap_take()");
+        if (wl.length) XKELog(@"连招 祁进 包装 %@", wl.length > 400 ? [wl substringToIndex:400] : wl);
+    }
     if (t < gQJNextAt) return;
     // 1) 读条/三连击等待：1 技能读到 0.085 打断读条直接接凭虚
     if (gQJBarPhase) {
@@ -2487,6 +2529,8 @@ static void XKECStart(void) {
         gQJBarPhase = NO; gQJBarHigh = NO; gQJBarPrev = -1; gQJBarDropFrames = 0; gQJHoldMs = 0;
         gQJNextAt = CFAbsoluteTimeGetCurrent();
         XKECQiJinLoadSeq();
+        NSString *wi = XKELuaStr(@"return __xke_wrap_install()");
+        XKELog(@"连招 祁进 包装安装 %@", wi ?: @"nil");
     }
     gWPending = NO; gWHolding = NO; gWNormal = NO; gWCurId = 0; gWPre = 0;
     gWPA = NO; gWPAEnd = 0; gWPendStart = 0;
