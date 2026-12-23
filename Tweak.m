@@ -408,6 +408,8 @@ static NSString *kXKEWdCurWp   = @"xke_wd_cur_wp";
 static NSString *kXKEWdCurSwEx = @"xke_wd_cur_sw_ex";
 static NSString *kXKEWdCurSwFx = @"xke_wd_cur_sw_fx";
 static NSString *kXKEWdPresets = @"xke_wd_presets";
+static NSString *kXKEWdAutoScene = @"xke_wd_auto_scene";
+static NSString *kXKEWdLastPreset = @"xke_wd_last_preset";
 static UIView *xkePresetPanel = nil;
 static UIScrollView *xkePresetScroll = nil;
 static UITextField *xkePresetNameTf = nil;
@@ -464,6 +466,78 @@ static void XKEWdApplyPreset(NSDictionary *p) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.60 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{ if (sfx > 0) @try { XKEApplySuperFx(sfx); } @catch (NSException *e) {} });
     XKELog(@"预设切换: ext=%d gen=%d wp=%d sw_ex=%d sw_fx=%d", ext, gen, wp, sex, sfx);
+}
+
+// ===== 换场景自动穿：勾选后换场景自动重穿上次切换的预设 =====
+static NSTimer *gXKEWdAutoTimer = nil;
+static NSString *gXKEWdSceneLast = nil;
+static double gXKEWdAutoApplyAt = 0;
+static void XKEWdAutoStart(void);
+static void XKEWdAutoStop(void);
+static BOOL XKEWdAutoGet(void) {
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    if ([ud objectForKey:kXKEWdAutoScene] == nil) return NO;
+    return [ud boolForKey:kXKEWdAutoScene];
+}
+static void XKEWdAutoSet(BOOL v) {
+    [[NSUserDefaults standardUserDefaults] setBool:v forKey:kXKEWdAutoScene];
+    [[NSUserDefaults standardUserDefaults] synchronize];
+    if (v) XKEWdAutoStart(); else XKEWdAutoStop();
+}
+static NSDictionary *XKEWdLastPresetGet(void) {
+    NSDictionary *d = [[NSUserDefaults standardUserDefaults] dictionaryForKey:kXKEWdLastPreset];
+    return (d && d.count) ? d : nil;
+}
+static void XKEWdLastPresetSet(NSDictionary *p) {
+    if (p && p.count) {
+        [[NSUserDefaults standardUserDefaults] setObject:p forKey:kXKEWdLastPreset];
+        [[NSUserDefaults standardUserDefaults] synchronize];
+    }
+}
+// 当前场景指纹：KScene.dwID + Scene.GetSceneID() + 是否战斗场景
+static NSString *XKEWdSceneToken(void) {
+    NSString *r = nil;
+    @try {
+        r = XKELuaStr(@"local o={} "
+                      "pcall(function() o[#o+1]='k='..tostring(KScene and KScene.dwID) end) "
+                      "pcall(function() if Scene and Scene.GetSceneID then o[#o+1]='s='..tostring(Scene:GetSceneID()) end end) "
+                      "pcall(function() o[#o+1]='b='..tostring(IsInUIBattleScene and IsInUIBattleScene()) end) "
+                      "return table.concat(o,'|')");
+    } @catch (NSException *e) { r = nil; }
+    return (r.length) ? r : nil;
+}
+static void XKEWdAutoApplyNow(void) {
+    NSDictionary *p = XKEWdLastPresetGet();
+    if (!p || !XKEWdAutoGet()) return;
+    XKELog(@"换场景自动穿: %@ scene=%@", p[@"name"] ?: @"预设", gXKEWdSceneLast ?: @"?");
+    @try { XKEWdApplyPreset(p); } @catch (NSException *e) { XKELog(@"换场景自动穿异常: %@", [e reason]); }
+}
+static void XKEWdAutoTick(void) {
+    if (!XKEWdAutoGet()) { XKEWdAutoStop(); return; }
+    NSString *tk = XKEWdSceneToken();
+    if (!tk) return;
+    if (!gXKEWdSceneLast) { gXKEWdSceneLast = tk; return; }
+    if (![tk isEqualToString:gXKEWdSceneLast]) {
+        gXKEWdSceneLast = tk;
+        gXKEWdAutoApplyAt = CFAbsoluteTimeGetCurrent() + 1.0;   // 等新场景加载完再穿
+        XKELog(@"换场景检测: %@", tk);
+        return;
+    }
+    if (gXKEWdAutoApplyAt > 0 && CFAbsoluteTimeGetCurrent() >= gXKEWdAutoApplyAt) {
+        gXKEWdAutoApplyAt = 0;
+        XKEWdAutoApplyNow();
+    }
+}
+static void XKEWdAutoStart(void) {
+    if (gXKEWdAutoTimer) return;
+    gXKEWdSceneLast = XKEWdSceneToken();   // 记录当前场景为基准，不立即重穿
+    gXKEWdAutoTimer = [NSTimer scheduledTimerWithTimeInterval:1.0 repeats:YES block:^(NSTimer *t) {
+        XKEWdAutoTick();
+    }];
+}
+static void XKEWdAutoStop(void) {
+    if (gXKEWdAutoTimer) { [gXKEWdAutoTimer invalidate]; gXKEWdAutoTimer = nil; }
+    gXKEWdAutoApplyAt = 0;
 }
 
 // ===== v187b：恢复装扮名称映射（XKEDecorateItem / 成衣名 仍需要）=====
@@ -1050,6 +1124,7 @@ static void XKEBuildEdit(int slot, BOOL isNew) {
 - (void)presetSaveCur:(id)s;
 - (void)presetExport:(id)s;
 - (void)presetImport:(id)s;
+- (void)presetAutoToggle:(id)s;
 @end
 static XKEWardrobeHelper *xkeWardrobeHelper = nil;
 static UIView *xkeWardBox = nil;
@@ -1522,7 +1597,7 @@ static UIButton *XKEWdBtn(NSString *t, CGFloat x, CGFloat y, CGFloat w, CGFloat 
     t.font = [UIFont boldSystemFontOfSize:11];
     [xkePresetPanel addSubview:t];
     [xkePresetPanel addSubview:XKEWdBtn(@"✕", pw-34, 4, 28, 24, self, @selector(closePresets:), [UIColor colorWithRed:0.75 green:0.15 blue:0.15 alpha:1])];
-    xkePresetScroll = [[UIScrollView alloc] initWithFrame:CGRectMake(8, 32, pw-16, ph-140)];
+    xkePresetScroll = [[UIScrollView alloc] initWithFrame:CGRectMake(8, 32, pw-16, ph-170)];
     xkePresetScroll.backgroundColor = [UIColor colorWithWhite:0.05 alpha:0.6];
     [[xkePresetScroll layer] setCornerRadius:6];
     [xkePresetPanel addSubview:xkePresetScroll];
@@ -1536,6 +1611,9 @@ static UIButton *XKEWdBtn(NSString *t, CGFloat x, CGFloat y, CGFloat w, CGFloat 
     [xkePresetPanel addSubview:XKEWdBtn(@"复制全部配置", 10, ph-66, (pw-28)/2, 28, self, @selector(presetExport:), [UIColor colorWithRed:0.25 green:0.45 blue:0.75 alpha:1])];
     [xkePresetPanel addSubview:XKEWdBtn(@"粘贴导入", 18+(pw-28)/2, ph-66, (pw-28)/2, 28, self, @selector(presetImport:), [UIColor colorWithRed:0.25 green:0.45 blue:0.75 alpha:1])];
     [xkePresetPanel addSubview:XKEWdBtn(@"关闭", 10, ph-32, pw-20, 26, self, @selector(closePresets:), [UIColor colorWithRed:0.25 green:0.25 blue:0.3 alpha:1])];
+    UIButton *autoBtn = XKEWdBtn(XKEWdAutoGet() ? @"☑ 换场景自动穿" : @"☐ 换场景自动穿", 10, ph-134, pw-20, 26,
+                                 self, @selector(presetAutoToggle:), [UIColor colorWithRed:0.2 green:0.32 blue:0.5 alpha:1]);
+    [xkePresetPanel addSubview:autoBtn];
     [self reloadPresetList];
 }
 - (void)closePresets:(id)s {
@@ -1575,6 +1653,7 @@ static UIButton *XKEWdBtn(NSString *t, CGFloat x, CGFloat y, CGFloat w, CGFloat 
     int i = (int)b.tag - 1000;
     if (i < 0 || i >= (int)list.count) return;
     NSDictionary *p = list[i];
+    XKEWdLastPresetSet(p);
     xkeStatus.text = [NSString stringWithFormat:@"切换预设 %@", p[@"name"] ?: @""];
     @try { XKEWdApplyPreset(p); } @catch (NSException *e) { XKELog(@"预设切换异常: %@", [e reason]); }
     [self closePresets:nil];
@@ -1609,6 +1688,15 @@ static UIButton *XKEWdBtn(NSString *t, CGFloat x, CGFloat y, CGFloat w, CGFloat 
     [UIPasteboard generalPasteboard].string = json;
     xkeStatus.text = [NSString stringWithFormat:@"已复制 %d 套预设到剪贴板", (int)list.count];
     XKELog(@"预设导出 %lu 套: %@", (unsigned long)list.count, json);
+}
+- (void)presetAutoToggle:(id)s {
+    BOOL nv = !XKEWdAutoGet();
+    XKEWdAutoSet(nv);
+    // 重画面板让勾选状态立即更新
+    [xkePresetPanel removeFromSuperview];
+    xkePresetPanel = nil; xkePresetScroll = nil; xkePresetNameTf = nil;
+    [self openPresets:nil];
+    xkeStatus.text = nv ? @"换场景自动穿: 开" : @"换场景自动穿: 关";
 }
 - (void)presetImport:(id)s {
     NSString *js = [UIPasteboard generalPasteboard].string;
@@ -2882,5 +2970,6 @@ __attribute__((constructor)) static void XKEInit(void) {
                    dispatch_get_main_queue(), ^{
         @try { XKEBuildUI(); }
         @catch (NSException *e) { XKELog(@"异常: %@", [e reason]); }
+        if (XKEWdAutoGet()) XKEWdAutoStart();
     });
 }
