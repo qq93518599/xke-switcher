@@ -2132,6 +2132,7 @@ static void XKECTickTest(void) {
     NSString *scan = XKELuaStr(@"return __xke_qj_scan()");
     NSString *bs = XKELuaStr(@"return tostring(__xke_qj_bar())");
     double bv = bs.length ? [bs doubleValue] : -2;
+    XKELog(@"测试 采样 dt=%.0fms bv=%.4f scan=%@", dt, bv, scan ?: @"-");
     if (bv >= 0) gXKETestBarPrev = bv;
     double th = XKETestThresh(gXKETestKind);
     if ((gXKETestBarPrev > th && bv >= 0 && bv <= th) || dt > 5000.0) {
