@@ -1830,6 +1830,18 @@ static const char *kXKECHelperLua =
 "  if plv>=0 and lv>=0 and lv<plv then return 'lv:'..plv..'->'..lv end\n"
 "  return 'cd:'..string.format('%.3f',__xke_cd(s))\n"
 "end\n"
+"function __xke_trig(id)\n"
+"  local v=__xke_view(); if not v then return false end\n"
+"  for i=1,#v.tSkillScriptList do local s=v.tSkillScriptList[i]\n"
+"    if type(s)=='table' and s.nCurrentSkillID==id then\n"
+"      if s._bShowSkill==false then return false end\n"
+"      if s.bShowTriggerSkill==false then return false end\n"
+"      if s.bInCD then return false end\n"
+"      return true\n"
+"    end\n"
+"  end\n"
+"  return false\n"
+"end\n"
 "function __xke_bar()\n"
 "  local ok,v=pcall(function() return UINavigateHelper.FindViewByID(226) end)\n"
 "  if not ok or not v or not v.view then return -1 end\n"
@@ -1857,6 +1869,138 @@ static double gWPAEnd = 0;        // 松开时间
 static double gWPendStart = 0;    // v212：本次 pending 开始时间（2.5s 兜底）
 static int gWCurId = 0, gWIdx = 0;
 static double gWPre = 0, gWNextAt = 0, gWTrigStart = 0, gWSkillT = 0, gWHoldStart = 0;
+
+// ---- v226 祁进(kind=10) 一键循环：按用户祁进循环公式 ----
+// 编号 -> 技能ID：1=11001, 2=1100401, 3=1965, 4=11006, 凭虚=11009
+// 一条基准链 21凭虚43；4 未 ready 时按状态切到「垫 3241」或「跳过 4」。
+static BOOL gXKECQiJin = NO;
+static BOOL gQJWaiting = NO;      // 等待当前技能真正触发
+static int  gQJCurId = 0;         // 当前按下的技能 ID
+static double gQJPre = 0;         // 按下前的 CD 值
+static double gQJNextAt = 0;      // 下次 tick 时间
+static double gQJWaitStart = 0;   // 本次等待开始
+static double gQJRepressAt = 0;   // 下次允许重按的时间
+static int  gQJIdx = 0;           // 当前序列位置
+static int  gQJStage = 0;         // 0=主链 1=4卡住垫3241 2=4未好跳过
+static NSArray *gQJSeq = nil;
+
+static void XKECQiJinLoadSeq(void) {
+    if (gQJStage == 1) {
+        // 4 卡住：垫 3 → 2 → 4 → 1，把相位拉回 2
+        gQJSeq = @[@1965, @1100401, @11006, @11001];
+    } else if (gQJStage == 2) {
+        // 4 真没好：只走 3，回 2
+        gQJSeq = @[@1965];
+    } else {
+        // 基准：2 → 1 → 凭虚 → 4 → 3；回 2
+        gQJSeq = @[@1100401, @11001, @11009, @11006, @1965];
+    }
+    gQJIdx = 0;
+}
+
+static void XKECQiJinAdvance(void) {
+    gQJWaiting = NO;
+    gQJCurId = 0;
+    gQJIdx++;
+    if (gQJIdx >= (int)gQJSeq.count) {
+        gQJStage = 0;
+        XKECQiJinLoadSeq();
+    }
+    gQJNextAt = CFAbsoluteTimeGetCurrent();
+}
+
+static void XKECTickQiJin(void) {
+    if (!gXKEComboRunning || !gQJSeq.count) return;
+    NSTimeInterval t = CFAbsoluteTimeGetCurrent();
+    if (t < gQJNextAt) return;
+    // 1) 等待已按下的技能触发（CD 跳变 / 充能变化 / 槽位变化）
+    if (gQJWaiting) {
+        NSString *c = XKELuaStr([NSString stringWithFormat:@"return __xke_check(%d)", gQJCurId]);
+        BOOL trig = NO;
+        if (c.length) {
+            if ([c hasPrefix:@"changed:"] || [c isEqualToString:@"gone"] || [c hasPrefix:@"lv:"]) trig = YES;
+            else if ([c hasPrefix:@"cd:"]) {
+                double post = [[c substringFromIndex:3] doubleValue];
+                if (post - gQJPre >= 1.0 || (post > 0 && gQJPre == 0)) trig = YES;
+            }
+        }
+        if (trig) {
+            XKELuaStr(@"return __xke_up()");
+            XKELog(@"连招 祁进 触发 %d %@", gQJCurId, c);
+            XKECQiJinAdvance();
+            return;
+        }
+        // 400ms 未触发 -> 重按一次，避免施法延迟导致漏放
+        if (t >= gQJRepressAt) {
+            NSString *rr = XKELuaStr([NSString stringWithFormat:@"return __xke_repress(%d)", gQJCurId]);
+            XKELog(@"连招 祁进 重按 %d %@", gQJCurId, rr ?: @"nil");
+            gQJRepressAt = t + 0.400;
+        }
+        // 2.5s 兜底，防止一次漏放把循环卡死
+        if (t - gQJWaitStart > 2.500) {
+            XKELuaStr(@"return __xke_up()");
+            XKELog(@"连招 祁进 等待超时 %d -> 跳过", gQJCurId);
+            XKECQiJinAdvance();
+        }
+        return;
+    }
+    int id = [gQJSeq[gQJIdx] intValue];
+    // 2) 主链走到 4 时判断 4 的状态：卡住垫 3241，真没好跳过 4
+    if (gQJStage == 0 && id == 11006) {
+        NSString *va4 = XKELuaStr(@"return __xke_avail(11006)");
+        if (![va4 hasPrefix:@"ready:"]) {
+            if ([va4 isEqualToString:@"hidden"] || [va4 isEqualToString:@"none"]) {
+                XKELog(@"连招 祁进 4不可用(%@) -> 跳过 4", va4 ?: @"nil");
+                gQJStage = 2;
+            } else {
+                NSString *va3 = XKELuaStr(@"return __xke_avail(1965)");
+                NSString *va2 = XKELuaStr(@"return __xke_avail(1100401)");
+                if ([va3 hasPrefix:@"ready:"] && [va2 hasPrefix:@"ready:"]) {
+                    XKELog(@"连招 祁进 4卡住(%@) -> 垫 3241", va4 ?: @"nil");
+                    gQJStage = 1;
+                } else {
+                    XKELog(@"连招 祁进 4未好(%@) -> 跳过 4", va4 ?: @"nil");
+                    gQJStage = 2;
+                }
+            }
+            XKECQiJinLoadSeq();
+            return;
+        }
+    }
+    // 3) 凭虚御风(11009) 是触发技能，未点亮时跳过，不空等
+    if (id == 11009) {
+        NSString *tr = XKELuaStr(@"return __xke_trig(11009) ? '1' : '0'");
+        if (![tr isEqualToString:@"1"]) {
+            XKELog(@"连招 祁进 凭虚未触发 -> 跳过");
+            XKECQiJinAdvance();
+            return;
+        }
+    }
+    NSString *va = XKELuaStr([NSString stringWithFormat:@"return __xke_avail(%d)", id]);
+    // 槽位隐藏/消失：跳过，避免原地空等把循环卡死
+    if ([va isEqualToString:@"hidden"] || [va isEqualToString:@"none"]) {
+        XKELog(@"连招 祁进 跳过不可用技能 %d (%@)", id, va ?: @"nil");
+        XKECQiJinAdvance();
+        return;
+    }
+    if (![va hasPrefix:@"ready:"]) {
+        // 等 CD/充能，不跳过（避免乱序）
+        gQJNextAt = t + 0.020;
+        return;
+    }
+    NSString *r = XKELuaStr([NSString stringWithFormat:@"return __xke_quick(%d,15)", id]);
+    if (r.length && [r hasPrefix:@"ok:"]) {
+        NSArray *p = [r componentsSeparatedByString:@":"];
+        gQJPre = p.count >= 3 ? [p[2] doubleValue] : 0;
+        gQJCurId = id;
+        gQJWaiting = YES;
+        gQJWaitStart = t;
+        gQJRepressAt = t + 0.400;
+        XKELog(@"连招 祁进 按下 %d %@", id, r);
+    } else {
+        gQJNextAt = t + 0.030;
+    }
+}
 
 static void XKECTickWang(void) {
     if (!gXKEComboRunning || !gXKECSeq.count) return;
@@ -2056,6 +2200,7 @@ static NSArray *XKECSeqForKind(int kind) {
     NSString *str = [ud stringForKey:key];
     if (!str.length) {
         if (kind == 37) str = @"9623,9621,9622,9624,9623,9622,9621,9623,9622,9624,9627,9622";
+        else if (kind == 10) str = @"1100401,11001,11009,11006,1965";
         else str = @"8208,8167,9538,13519,8210,8213,8167,9538";
         [ud setObject:str forKey:key];
         [ud synchronize];
@@ -2077,7 +2222,7 @@ static NSArray *XKECSeqForKind(int kind) {
     return out;
 }
 // ---- v193 连招选择：跟随当前侠客(默认) / 锁定某套；名字可备注 ----
-static NSArray *XKEComboKinds(void) { return @[@33, @37]; }
+static NSArray *XKEComboKinds(void) { return @[@10, @33, @37]; }
 static BOOL XKEComboFollowGet(void) {
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
     if ([ud objectForKey:@"xke_combo_follow"] == nil) return YES;
@@ -2097,6 +2242,7 @@ static void XKEComboSelSet(int k) {
 static NSString *XKEComboNameGet(int kind) {
     NSString *s = [[NSUserDefaults standardUserDefaults] stringForKey:[NSString stringWithFormat:@"xke_combo_name_%d", kind]];
     if (s.length) return s;
+    if (kind == 10) return @"祁进连招";
     if (kind == 37) return @"王遗风连招";
     if (kind == 33) return @"叶英连招";
     return [NSString stringWithFormat:@"连招%d", kind];
@@ -2121,6 +2267,12 @@ static void XKECStart(void) {
     }
     gXKECSeq = XKECSeqForKind(kind);
     gXKECWang = (kind == 37);
+    gXKECQiJin = (kind == 10);
+    if (gXKECQiJin) {
+        gQJStage = 0; gQJIdx = 0; gQJWaiting = NO; gQJCurId = 0;
+        gQJNextAt = CFAbsoluteTimeGetCurrent();
+        XKECQiJinLoadSeq();
+    }
     gWPending = NO; gWHolding = NO; gWNormal = NO; gWCurId = 0; gWPre = 0;
     gWPA = NO; gWPAEnd = 0; gWPendStart = 0;
     gWNextAt = CFAbsoluteTimeGetCurrent(); gWTrigStart = 0; gWSkillT = 0; gWHoldStart = 0;
@@ -2142,7 +2294,7 @@ static void XKECStart(void) {
     gXKECNextAt = CFAbsoluteTimeGetCurrent();
     if (gXKECTimer) { [gXKECTimer invalidate]; gXKECTimer = nil; }
     gXKECTimer = [NSTimer scheduledTimerWithTimeInterval:0.03 repeats:YES block:^(NSTimer *t) {
-        @try { if (gXKECWang) XKECTickWang(); else XKECTick(); } @catch (NSException *e) { XKELog(@"连招 tick 异常: %@", [e reason]); }
+        @try { if (gXKECWang) XKECTickWang(); else if (gXKECQiJin) XKECTickQiJin(); else XKECTick(); } @catch (NSException *e) { XKELog(@"连招 tick 异常: %@", [e reason]); }
     }];
     if (gXKECWang) {
         XKELog(@"连招 槽位 %@", XKELuaStr(@"return __xke_slots()") ?: @"nil");
@@ -2157,6 +2309,7 @@ static void XKECStart(void) {
 static void XKECStop(void) {
     if (gWHolding) { XKELuaStr(@"return __xke_release()"); gWHolding = NO; }
     if (gWPA) { XKELuaStr(@"return __xke_pa_up()"); gWPA = NO; }
+    if (gQJWaiting) { XKELuaStr(@"return __xke_up()"); gQJWaiting = NO; }
     gXKEComboRunning = NO;
     gXKEComboGen++;
     if (gXKECTimer) { [gXKECTimer invalidate]; gXKECTimer = nil; }
