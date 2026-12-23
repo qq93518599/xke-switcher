@@ -862,18 +862,12 @@ static int gXKEDotGen = 0;
     if (xkeDrawerBox && XKEHitContains(pt, [xkeDrawerBox frame])) return;
     XKECloseDrawer();
 }
-static void XKECStart(void);
 - (void)cselTap:(UIButton *)b {
     if (b.tag == 100) {
         XKEComboFollowSet(!XKEComboFollowGet());
     } else {
         XKEComboSelSet((int)b.tag);
         XKEComboFollowSet(NO);
-        // 选中测试项时，若连招正在运行则立即按新 kind 重启测试，无需再点连招开关
-        if (b.tag >= 901 && b.tag <= 906 && gXKEComboRunning) {
-            XKECStop();
-            XKECStart();
-        }
     }
     XKEBuildComboSel();
 }
@@ -1877,28 +1871,46 @@ static const char *kXKECHelperLua =
 "  return 'ok'\n"
 "end\n"
 "function __xke_qj_scan()\n"
-"  local ids={217,226,234,237,239,241,243,253,257,653,1004,1005,1006,1007,1009,1010,1015,1020,1022,1024,1025,1055,1702}\n"
-"  local out={}\n"
-"  for _,id in ipairs(ids) do\n"
-"    local ok,v=pcall(function() return UINavigateHelper.FindViewByID(id) end)\n"
-"    if ok and v and v.view and v.view.transform then\n"
-"      local tr=v.view.transform\n"
-"      for _,cn in ipairs({'UISpriteSlider','UISlider'}) do\n"
-"        local ok2,arr=pcall(function() return tr:GetComponentsInChildren(cn,true) end)\n"
+"  local cur={}\n"
+"  local sv=UINavigateHelper.FindViewScriptByViewID(234)\n"
+"  if sv and type(sv.tSkillScriptList)=='table' then\n"
+"    local s=sv.tSkillScriptList[2]\n"
+"    if type(s)=='table' then\n"
+"      for _,k in ipairs({'nPressStartTime','_CountDownCache','bInCD','fPressTime','nJoinTime','bStartIntervalCastSkill','bWaitChannelResult'}) do\n"
+"        local a,x=pcall(function() return s[k] end)\n"
+"        if a and x~=nil then cur['slot:'..k]=tostring(x) end\n"
+"      end\n"
+"      local ot=pcall(function() return s.view and s.view.transform end)\n"
+"      local tr=select(2,ot)\n"
+"      if tr then\n"
+"        local ok2,arr=pcall(function() return tr:GetComponentsInChildren('UIWidget',true) end)\n"
 "        if ok2 and arr then\n"
 "          for i=1,arr.Length do\n"
-"            local c=arr[i]\n"
-"            local ok3,val=pcall(function() return c.value end)\n"
-"            local ok4,act=pcall(function() return c.gameObject.activeInHierarchy end)\n"
-"            if ok3 and val~=nil and (val~=0 or (ok4 and act)) then\n"
-"              out[#out+1]=id..':'..cn..'#'..i..'='..string.format('%.3f',val)..(act and 'A' or '')\n"
+"            local w=arr[i]; local nm=tostring(w.gameObject.name)\n"
+"            local key='btn:'..nm..'#'..i\n"
+"            for _,p in ipairs({'value','fillAmount','text'}) do\n"
+"              local a,x=pcall(function() return w[p] end)\n"
+"              if a and x~=nil then cur[key..'.'..p]=tostring(x) end\n"
 "            end\n"
+"            local a3,ac=pcall(function() return w.gameObject.activeInHierarchy end)\n"
+"            if a3 then cur[key..'.act']=tostring(ac) end\n"
 "          end\n"
 "        end\n"
 "      end\n"
 "    end\n"
 "  end\n"
-"  return table.concat(out,' ')\n"
+"  local ov=UINavigateHelper.FindViewByID(226)\n"
+"  if ov and ov.view then\n"
+"    local ok2,arr=pcall(function() return ov.view.transform:GetComponentsInChildren('UISlider',true) end)\n"
+"    cur['226.n']=tostring(ok2 and arr and arr.Length or -1)\n"
+"    if ok2 and arr and arr.Length>0 then local a,x=pcall(function() return arr[1].value end); cur['226.v']=a and tostring(x) or '?' end\n"
+"  else cur['226.n']='noview' end\n"
+"  local prev=_G.__xke_qj_scan_prev or {}\n"
+"  local d={}\n"
+"  for k,v in pairs(cur) do if prev[k]~=v then d[#d+1]=k..'='..v end end\n"
+"  for k,v in pairs(prev) do if cur[k]==nil then d[#d+1]=k..'=GONE' end end\n"
+"  _G.__xke_qj_scan_prev=cur\n"
+"  return table.concat(d,' ')\n"
 "end\n"
 "function __xke_bar()\n"
 "  local ok,v=pcall(function() return UINavigateHelper.FindViewByID(226) end)\n"
@@ -2112,24 +2124,16 @@ static void XKECTickTest(void) {
         return;
     }
     double dt = (t - gXKETestStart) * 1000.0;
-    NSString *bs = XKELuaStr(@"return tostring(__xke_bar())");
-    double bv = bs.length ? [bs doubleValue] : -1;
-    if (bv >= 0) gXKETestBarPrev = bv;
-    double th = XKETestThresh(gXKETestKind);
-    // 所有测试项都打组件扫描，避免选错档位白跑一轮
     NSString *scan = XKELuaStr(@"return __xke_qj_scan()");
-    XKELog(@"测试 1读条扫描 dt=%.0fms bv=%.4f scan=%@", dt, bv, scan.length ? scan : @"-");
-    if (gXKETestKind == 906) {
-        if (dt > 3000.0) { XKECStop(); return; }
-        gXKETestNext = t + 0.100;
+    if (scan.length && ![scan isEqualToString:@"-"]) {
+        XKELog(@"测试 1读条扫描 dt=%.0fms %@", dt, scan);
+    }
+    if (dt > 3000.0) {
+        XKELog(@"测试 1读条扫描结束");
+        XKECStop();
         return;
     }
-    BOOL done = (gXKETestBarPrev > th && bv >= 0 && bv <= th);
-    if (done || dt > 5000.0) {
-        NSString *r = XKELuaStr(@"return __xke_quick(2976,15)");
-        XKELog(@"测试 1读条<=%.2f 闪避 dt=%.0fms bv=%.4f 闪避=%@ (kind=%d)", th, dt, bv, r ?: @"nil", gXKETestKind);
-        XKECStop();
-    } else { gXKETestNext = t + 0.100; }
+    gXKETestNext = t + 0.020;
 }
 
 static void XKECTickWang(void) {
@@ -2378,7 +2382,7 @@ static NSString *XKEComboNameGet(int kind) {
     if (kind == 903) return @"测试1读条0.10+闪避";
     if (kind == 904) return @"测试1读条0.09+闪避";
     if (kind == 905) return @"测试1读条0.08+闪避";
-    if (kind == 906) return @"测试1读条组件扫描";
+    if (kind == 906) return @"测试1读条扫描";
     if (kind == 37) return @"王遗风连招";
     if (kind == 33) return @"叶英连招";
     return [NSString stringWithFormat:@"连招%d", kind];
