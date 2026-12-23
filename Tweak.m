@@ -731,6 +731,7 @@ static void XKESavePos(int slot, CGPoint c) {
 - (void)closeDrawer:(id)s;
 - (void)dotTapped:(id)s;
 - (void)dotDoubleTapped:(UITapGestureRecognizer *)g;
+- (void)dotLong:(UILongPressGestureRecognizer *)g;
 - (void)cselTap:(UIButton *)b;
 - (void)cselRename:(UIButton *)b;
 - (void)cselClose:(id)s;
@@ -838,17 +839,17 @@ static XKEHelper *xkeHelper = nil;
 - (void)onHideLong:(UILongPressGestureRecognizer *)g {
     if (g.state == UIGestureRecognizerStateBegan) XKESetAllHidden(YES);   // 按音量键恢复
 }
-#pragma mark v187 抽屉 / 固定（v192 小圆点：单击开抽屉，双击一键连招）
-static int gXKEDotGen = 0;
+#pragma mark v187 抽屉 / 固定（单击=开始/立即停止连招，长按=功能抽屉）
+static double gXKEDotLongAt = 0;
 - (void)dotTapped:(id)s {
-    gXKEDotGen++;
-    XKEDoToggleCombo();   // 单击立即响应，不做 0.28s 延迟等待
+    if (CFAbsoluteTimeGetCurrent() - gXKEDotLongAt < 1.0) return;   // 长按后松手的 touchUp 不切换
+    XKEDoToggleCombo();   // 单击立即切换，无延迟
 }
 - (void)dotDoubleTapped:(UITapGestureRecognizer *)g {
-    if (g.state == UIGestureRecognizerStateRecognized) {
-        gXKEDotGen++;
-        XKEOpenDrawer();                             // v196: 双击=打开功能抽屉
-    }
+    // 双击不再单独处理，避免与单击切换冲突
+}
+- (void)dotLong:(UILongPressGestureRecognizer *)g {
+    if (g.state == UIGestureRecognizerStateBegan) { gXKEDotLongAt = CFAbsoluteTimeGetCurrent(); XKEOpenDrawer(); }
 }
 - (void)openDrawer:(id)s { XKEOpenDrawer(); }
 - (void)closeDrawer:(id)s { XKECloseDrawer(); }
@@ -1866,6 +1867,33 @@ static const char *kXKECHelperLua =
 "  if type(s)=='table' then pcall(function() s:OnPress(false) end) end\n"
 "  return 'ok'\n"
 "end\n"
+"function __xke_qj_pxstate()\n"
+"  local v=__xke_view(); if not v then return 'noview' end\n"
+"  local s=v.tSkillScriptList[7]; if type(s)~='table' then return 'nil' end\n"
+"  local a,id=pcall(function() return s.nCurrentSkillID end)\n"
+"  local b,tg=pcall(function() return s.bShowTriggerSkill end)\n"
+"  local c,sh=pcall(function() return s._bShowSkill end)\n"
+"  return tostring(a and id or '?')..',trig='..tostring(b and tg or '?')..',show='..tostring(c and sh or '?')\n"
+"end\n"
+"function __xke_qj_bar_reset()\n"
+"  _G.__xke_qj_barc=nil\n"
+"  return 'ok'\n"
+"end\n"
+"function __xke_qj_bar()\n"
+"  local c=_G.__xke_qj_barc\n"
+"  if c then\n"
+"    local ok,val=pcall(function() return c.value end)\n"
+"    if ok and val~=nil then return val end\n"
+"    _G.__xke_qj_barc=nil\n"
+"  end\n"
+"  local ok,v=pcall(function() return UINavigateHelper.FindViewByID(226) end)\n"
+"  if not ok or not v or not v.view then return -1 end\n"
+"  local ok2,arr=pcall(function() return v.view.transform:GetComponentsInChildren('UISlider',true) end)\n"
+"  if not ok2 or not arr or arr.Length==0 then return -2 end\n"
+"  local ok3,val=pcall(function() return arr[1].value end)\n"
+"  if ok3 and val~=nil then _G.__xke_qj_barc=arr[1]; return val end\n"
+"  return -3\n"
+"end\n"
 "function __xke_bar()\n"
 "  local ok,v=pcall(function() return UINavigateHelper.FindViewByID(226) end)\n"
 "  if not ok or not v or not v.view then return -1 end\n"
@@ -1908,24 +1936,26 @@ static BOOL gQJBarPhase = NO;
 static double gQJBarStart = 0, gQJBarPrev = -1;
 static BOOL gQJBarHigh = NO;
 static int  gQJBarDropFrames = 0, gQJHoldMs = 0;
+static int  gQJWaitLogged = 0;
 
 static void XKECQiJinLoadSeq(void) {
     if (gQJStage == 1)      gQJSeq = @[@11006, @1965, @11010, @1100401];        // 3→2→4→1
     else if (gQJStage == 2) gQJSeq = @[@11009, @11006, @1965, @11010, @1100401]; // 凭虚→3→2→4→1
     else                    gQJSeq = @[@1965, @1100401, @11009, @11010, @11006]; // 2→1→凭虚→4→3
-    gQJIdx = 0; gQJReadyStart = 0;
+    gQJIdx = 0; gQJReadyStart = 0; gQJWaitLogged = 0;
 }
 static void XKECQiJinEnterBar(int id) {
     if (id == 1100401) { // 1 技能读条到 0.085 打断接凭虚
         gQJBarPhase = YES; gQJBarStart = CFAbsoluteTimeGetCurrent();
         gQJBarId = id; gQJBarHigh = NO; gQJBarPrev = -1; gQJBarDropFrames = 0; gQJHoldMs = 0;
+        XKELuaStr(@"return __xke_qj_bar_reset()");
     } else if (id == 11006) { // 3 技能三连击后 0.9s
         gQJBarPhase = YES; gQJBarStart = CFAbsoluteTimeGetCurrent();
         gQJBarId = id; gQJBarPrev = -1; gQJBarDropFrames = 0; gQJHoldMs = 900;
     }
 }
 static void XKECQiJinAdvance(void) {
-    gQJWaiting = NO; gQJCurId = 0; gQJIdx++; gQJReadyStart = 0;
+    gQJWaiting = NO; gQJCurId = 0; gQJIdx++; gQJReadyStart = 0; gQJWaitLogged = 0;
     if (gQJIdx >= (int)gQJSeq.count) {
         // 3241 段打完（1 之后）进入并始终留在凭虚环，不回 2→1 空等
         int next = (gQJStage == 0) ? 0 : 2;
@@ -1944,7 +1974,7 @@ static void XKECTickQiJin(void) {
     if (t < gQJNextAt) return;
     // 1) 读条/三连击等待：1 技能读到 0.085 打断读条直接接凭虚
     if (gQJBarPhase) {
-        NSString *bs = XKELuaStr(@"return tostring(__xke_bar())");
+        NSString *bs = XKELuaStr(@"return tostring(__xke_qj_bar())");
         double bv = bs.length ? [bs doubleValue] : -1;
         BOOL done = NO;
         if (gQJHoldMs > 0) {
@@ -2020,12 +2050,18 @@ static void XKECTickQiJin(void) {
             XKELog(@"连招 祁进 按下 凭虚");
         } else {
             if (gQJReadyStart <= 0) gQJReadyStart = t;
-            if (t - gQJReadyStart > 3.0) {
+            double waited = t - gQJReadyStart;
+            if (waited > 15.0) {
                 XKELog(@"连招 祁进 凭虚等待超时->跳过");
                 gQJReadyStart = 0;
                 XKECQiJinAdvance();
             } else {
-                gQJNextAt = t + 0.020;
+                if ((int)waited > gQJWaitLogged) {
+                    gQJWaitLogged = (int)waited;
+                    NSString *st = XKELuaStr(@"return __xke_qj_pxstate()");
+                    XKELog(@"连招 祁进 凭虚等待%ds slot7=%@", gQJWaitLogged, st ?: @"-");
+                }
+                gQJNextAt = t + 0.030;
             }
         }
         return;
@@ -2305,11 +2341,16 @@ static NSString *XKEComboSelLabel(void) {
     return k > 0 ? XKEComboNameGet(k) : @"未选";
 }
 
+static NSArray *XKEComboKinds(void);
 static void XKECStart(void) {
     int kind = XKECaptainKind();
     if (!XKEComboFollowGet()) {
         int sel = XKEComboSelGet();
-        if (sel > 0) kind = sel;
+        NSArray *valid = XKEComboKinds();
+        BOOL ok = NO;
+        for (NSNumber *n in valid) if ([n intValue] == sel) { ok = YES; break; }
+        if (ok) kind = sel;
+        else { XKEComboFollowSet(YES); }
     }
     gXKECSeq = XKECSeqForKind(kind);
     gXKECWang = (kind == 37);
@@ -2354,19 +2395,21 @@ static void XKECStart(void) {
 }
 
 static void XKECStop(void) {
-    // 先立刻停 tick 与运行标志，保证停手响应，再做抬手
+    // 先立刻停 tick 与运行标志，抬手放到下一轮主队列，点击后立刻返回不卡手
     gXKEComboRunning = NO;
     gXKEComboGen++;
     if (gXKECTimer) { [gXKECTimer invalidate]; gXKECTimer = nil; }
     BOOL wh = gWHolding, wpa = gWPA, qjw = gQJWaiting;
     int qjid = gQJCurId;
     gWHolding = NO; gWPA = NO; gQJWaiting = NO;
-    if (wh) { XKELuaStr(@"return __xke_release()"); }
-    if (wpa) { XKELuaStr(@"return __xke_pa_up()"); }
-    if (qjw) {
-        if (qjid == 11009) XKELuaStr(@"return __xke_qj_px_done()");
-        else XKELuaStr(@"return __xke_up()");
-    }
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (wh) { XKELuaStr(@"return __xke_release()"); }
+        if (wpa) { XKELuaStr(@"return __xke_pa_up()"); }
+        if (qjw) {
+            if (qjid == 11009) XKELuaStr(@"return __xke_qj_px_done()");
+            else XKELuaStr(@"return __xke_up()");
+        }
+    });
     XKELog(@"■ 自定义连招停止");
 }
 
@@ -2379,17 +2422,18 @@ static void XKECStop(void) {
 - (void)toggleComboSafe {
     // v187：自定义连招引擎（UIBattleSkill:OnPress + CD跳变判定 + 9538读条等待）
     if (gXKEComboRunning) {
-        XKECStop();
+        // 先更新按钮反馈再停，点击后立即有响应
         [xkeComboBtn setTitle:@"▶连招" forState:UIControlStateNormal];
         [xkeComboBtn setTitleColor:[UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1]
                            forState:UIControlStateNormal];
         if (xkeDrawerBtn) xkeDrawerBtn.alpha = 0.55;   // v199：关闭 → 半透明
+        XKECStop();
     } else {
-        XKECStart();
         [xkeComboBtn setTitle:@"■停止" forState:UIControlStateNormal];
         [xkeComboBtn setTitleColor:[UIColor colorWithRed:1.0 green:0.45 blue:0.35 alpha:1]
                            forState:UIControlStateNormal];
         if (xkeDrawerBtn) xkeDrawerBtn.alpha = 1.0;    // v199：运行中 → 原图不透明
+        XKECStart();
     }
 }
 - (void)comboToast:(NSString *)msg {
@@ -2752,9 +2796,9 @@ static void XKEBuildUI(void) {
     }
     [xkeDrawerBtn setAlpha:0.55];   // v199：闲置=半透明（降低透明度）；运行中=原图不透明
     [xkeDrawerBtn addTarget:xkeHelper action:@selector(dotTapped:) forControlEvents:UIControlEventTouchUpInside];
-    UITapGestureRecognizer *dtap = [[UITapGestureRecognizer alloc] initWithTarget:xkeHelper action:@selector(dotDoubleTapped:)];
-    dtap.numberOfTapsRequired = 2;
-    [xkeDrawerBtn addGestureRecognizer:dtap];
+    UILongPressGestureRecognizer *dlp = [[UILongPressGestureRecognizer alloc] initWithTarget:xkeHelper action:@selector(dotLong:)];
+    dlp.minimumPressDuration = 0.6;
+    [xkeDrawerBtn addGestureRecognizer:dlp];
     [xkeDrawerBtn addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:xkeDrawerBtn action:@selector(onPan:)]];
     [xkePass addSubview:xkeDrawerBtn];
 
