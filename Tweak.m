@@ -1873,11 +1873,49 @@ static const char *kXKECHelperLua =
 "    while os.clock()-t0 < 0.015 do end\n"
 "    pcall(function() s:OnPress(false) end)\n"
 "    _G.__xke_cur=s; _G.__xke_curi=idx; _G.__xke_prelv=-1\n"
+"    if _G.__xke_px_op==nil then _G.__xke_px_op=s.OnPress end\n"
 "    return 'ok:px:'..idx\n"
 "  end)\n"
 "  if oke then return res end\n"
 "  _G.__xke_qj_err=res\n"
 "  return 'err'\n"
+"end\n"
+"function __xke_qj_onpressinfo()\n"
+"  local v=__xke_view(); if not v then return 'noview' end\n"
+"  local s=nil; local idx=0\n"
+"  for i=1,#v.tSkillScriptList do local t=v.tSkillScriptList[i]\n"
+"    if type(t)=='table' then\n"
+"      local ok,e=pcall(function() return t.nCurrentSkillID end)\n"
+"      if ok and tostring(e)=='11009' then s=t; idx=i; break end\n"
+"    end\n"
+"  end\n"
+"  if not s then return 'noslot' end\n"
+"  local o={'idx='..idx}\n"
+"  local op=s.OnPress\n"
+"  o[#o+1]='op='..type(op)\n"
+"  if type(op)=='function' then\n"
+"    o[#o+1]='same='..tostring(op==_G.__xke_px_op)\n"
+"    local ok2,inf=pcall(function() return debug.getinfo(op,'S') end)\n"
+"    if ok2 and inf then o[#o+1]='src='..tostring(inf.short_src)..':'..tostring(inf.linedefined)..'-'..tostring(inf.lastlinedefined) end\n"
+"    if _G.__xke_px_op then\n"
+"      local ok3,inf2=pcall(function() return debug.getinfo(_G.__xke_px_op,'S') end)\n"
+"      if ok3 and inf2 then o[#o+1]='first='..tostring(inf2.short_src)..':'..tostring(inf2.linedefined)..'-'..tostring(inf2.lastlinedefined) end\n"
+"    end\n"
+"  end\n"
+"  local mt=getmetatable(s)\n"
+"  o[#o+1]='mt='..type(mt)\n"
+"  if type(mt)=='table' then o[#o+1]='mti='..type(mt.__index) end\n"
+"  o[#o+1]='l2cs='..type(Lua2CS)..',cast='..type(Lua2CS and Lua2CS.CastSkill)..',sdcbs='..type(SkillData and SkillData.CastSkillBySlot)\n"
+"  return table.concat(o,' ')\n"
+"end\n"
+"function __xke_qj_alt(kind)\n"
+"  local ok,r=pcall(function()\n"
+"    if kind==1 then Lua2CS.CastSkill(11009,1)\n"
+"    elseif kind==2 then Lua2CS.CastSkill(7)\n"
+"    elseif kind==3 then SkillData.CastSkillBySlot(7)\n"
+"    end\n"
+"  end)\n"
+"  return 'alt'..tostring(kind)..'='..tostring(ok)..':'..tostring(r)\n"
 "end\n"
 "function __xke_qj_errinfo()\n"
 "  local r=_G.__xke_qj_err\n"
@@ -2006,6 +2044,7 @@ static BOOL gQJBarHigh = NO;
 static int  gQJBarDropFrames = 0, gQJHoldMs = 0;
 static int  gQJWaitLogged = 0;
 static double gQJErrLogAt = 0;
+static int gQJAltStep = 0;
 
 static void XKECQiJinLoadSeq(void) {
     if (gQJStage == 1)      gQJSeq = @[@11006, @1965, @11010, @1100401];        // 3→2→4→1
@@ -2023,7 +2062,7 @@ static void XKECQiJinEnterBar(int id) {
     }
 }
 static void XKECQiJinAdvance(void) {
-    gQJWaiting = NO; gQJCurId = 0; gQJIdx++; gQJReadyStart = 0; gQJWaitLogged = 0;
+    gQJWaiting = NO; gQJCurId = 0; gQJIdx++; gQJReadyStart = 0; gQJWaitLogged = 0; gQJAltStep = 0;
     if (gQJIdx >= (int)gQJSeq.count) {
         // 3241 段打完（1 之后）进入并始终留在凭虚环，不回 2→1 空等
         int next = (gQJStage == 0) ? 0 : 2;
@@ -2077,7 +2116,6 @@ static void XKECTickQiJin(void) {
                 XKELuaStr(@"return __xke_qj_px_done()");
                 XKELog(@"连招 祁进 触发 凭虚 %@", c);
                 XKECQiJinEnterBar(11009); XKECQiJinAdvance();
-                gQJNextAt = t + 0.500;   // 让凭虚施法收尾，再按 4，避免打断后把触发技能卡住
                 return;
             }
             if (t >= gQJRepressAt) { XKELuaStr(@"return __xke_qj_px()"); gQJRepressAt = t + 0.400; }
@@ -2129,8 +2167,11 @@ static void XKECTickQiJin(void) {
                     if (t - gQJErrLogAt > 1.0) {
                         gQJErrLogAt = t;
                         NSString *ei = XKELuaStr(@"return __xke_qj_errinfo()");
-                        NSString *sd = XKELuaStr(@"return __xke_qj_slotdump()");
-                        XKELog(@"连招 祁进 凭虚按失败 %@ | %@ | %@", px ?: @"nil", ei ?: @"-", sd ?: @"-");
+                        NSString *oi = XKELuaStr(@"return __xke_qj_onpressinfo()");
+                        NSString *alt = @"-";
+                        gQJAltStep++;
+                        if (gQJAltStep <= 3) alt = XKELuaStr([NSString stringWithFormat:@"return __xke_qj_alt(%d)", gQJAltStep]);
+                        XKELog(@"连招 祁进 凭虚按失败 %@ | %@ | %@ | %@", px ?: @"nil", ei ?: @"-", oi ?: @"-", alt ?: @"-");
                     }
                 }
             }
