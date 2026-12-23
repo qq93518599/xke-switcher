@@ -862,12 +862,18 @@ static int gXKEDotGen = 0;
     if (xkeDrawerBox && XKEHitContains(pt, [xkeDrawerBox frame])) return;
     XKECloseDrawer();
 }
+static void XKECStart(void);
 - (void)cselTap:(UIButton *)b {
     if (b.tag == 100) {
         XKEComboFollowSet(!XKEComboFollowGet());
     } else {
         XKEComboSelSet((int)b.tag);
         XKEComboFollowSet(NO);
+        // 选中测试项时，若连招正在运行则立即按新 kind 重启测试，无需再点连招开关
+        if (b.tag >= 901 && b.tag <= 906 && gXKEComboRunning) {
+            XKECStop();
+            XKECStart();
+        }
     }
     XKEBuildComboSel();
 }
@@ -2110,9 +2116,10 @@ static void XKECTickTest(void) {
     double bv = bs.length ? [bs doubleValue] : -1;
     if (bv >= 0) gXKETestBarPrev = bv;
     double th = XKETestThresh(gXKETestKind);
+    // 所有测试项都打组件扫描，避免选错档位白跑一轮
+    NSString *scan = XKELuaStr(@"return __xke_qj_scan()");
+    XKELog(@"测试 1读条扫描 dt=%.0fms bv=%.4f scan=%@", dt, bv, scan.length ? scan : @"-");
     if (gXKETestKind == 906) {
-        NSString *scan = XKELuaStr(@"return __xke_qj_scan()");
-        XKELog(@"测试 1读条扫描 dt=%.0fms bv=%.4f scan=%@", dt, bv, scan.length ? scan : @"-");
         if (dt > 3000.0) { XKECStop(); return; }
         gXKETestNext = t + 0.100;
         return;
@@ -2122,7 +2129,7 @@ static void XKECTickTest(void) {
         NSString *r = XKELuaStr(@"return __xke_quick(2976,15)");
         XKELog(@"测试 1读条<=%.2f 闪避 dt=%.0fms bv=%.4f 闪避=%@ (kind=%d)", th, dt, bv, r ?: @"nil", gXKETestKind);
         XKECStop();
-    } else { gXKETestNext = t + 0.010; }
+    } else { gXKETestNext = t + 0.100; }
 }
 
 static void XKECTickWang(void) {
