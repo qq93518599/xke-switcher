@@ -2134,7 +2134,7 @@ static void XKECTickQiJin(void) {
                     }
                 }
             }
-            if (waited > 20.0) {
+            if (waited > 2.0) {
                 XKELog(@"连招 祁进 凭虚等待超时->跳过");
                 gQJReadyStart = 0;
                 XKECQiJinAdvance();
