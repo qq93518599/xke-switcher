@@ -2031,6 +2031,16 @@ static void XKECQiJinAdvance(void) {
     }
     gQJNextAt = CFAbsoluteTimeGetCurrent();
 }
+// 朝向探测（只读）：返回朝向/选中目标/接口可用性
+static void XKECQiJinFace(const char *tag) {
+    NSString *r = XKELuaStr(@"local o={} "
+        "pcall(function() o[#o+1]='face='..tostring(Lua2CSData and Lua2CSData.GetMainCharacterFaceDirection and Lua2CSData.GetMainCharacterFaceDirection()) end) "
+        "pcall(function() o[#o+1]='sel='..tostring(Lua2CS and Lua2CS.GetSelectUserID and Lua2CS.GetSelectUserID()) end) "
+        "pcall(function() o[#o+1]='last='..tostring(Lua2CS and Lua2CS.GetLastSelectUserID and Lua2CS.GetLastSelectUserID()) end) "
+        "pcall(function() o[#o+1]='l2csdata='..type(Lua2CSData)..' faceto='..type(Lua2CS and Lua2CS.MainCharacterFaceTo)..' afs='..type(Lua2CS and Lua2CS.AutoSelectEnemy)..' bst='..type(Lua2CS and Lua2CS.EnableSkillBestTarget)..' inp='..type(InputManager and InputManager.FaceTo) end) "
+        "return table.concat(o,' ')");
+    XKELog(@"朝向探测[%s] %@", tag, r ?: @"nil");
+}
 static NSString *XKECQiJinAvail(int id) {
     NSString *r = XKELuaStr([NSString stringWithFormat:@"return __xke_qj_avail(%d)", id]);
     return (r.length) ? r : @"";
@@ -2085,6 +2095,7 @@ static void XKECTickQiJin(void) {
         if (trig && ((![c hasPrefix:@"cd:"]) || ([[c substringFromIndex:3] doubleValue] - gQJPre) >= 1.0)) {
             XKELuaStr(@"return __xke_up()");
             XKELog(@"连招 祁进 触发 %d %@", gQJCurId, c);
+            if (gQJCurId == 11010) XKECQiJinFace("after4");
             XKECQiJinEnterBar(gQJCurId); XKECQiJinAdvance(); return;
         }
         if (t >= gQJRepressAt) {
@@ -2110,6 +2121,7 @@ static void XKECTickQiJin(void) {
             XKELog(@"连招 祁进 4在CD->切3241 (%@)", va4);
             gQJStage = 1; XKECQiJinLoadSeq(); return;
         }
+        XKECQiJinFace("before4");
     }
     // 4) 凭虚(11009) 槽7触发技能：等点亮再按（按失败要退避，不能 30ms 连点刷 GCD）
     if (id == 11009) {
@@ -2151,6 +2163,7 @@ static void XKECTickQiJin(void) {
         XKECQiJinAdvance(); return;
     }
     if (![va hasPrefix:@"ready:"]) { gQJNextAt = t + 0.020; return; }
+    if (id == 1965) XKECQiJinFace("before2");
     NSString *r = XKELuaStr([NSString stringWithFormat:@"return __xke_quick(%d,15)", id]);
     if (r.length && [r hasPrefix:@"ok:"]) {
         NSArray *p = [r componentsSeparatedByString:@":"];
