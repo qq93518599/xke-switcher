@@ -326,7 +326,34 @@ static NSString *XKELuaStr(NSString *code) {
                                           length:(NSUInteger)len]; }
     @catch (NSException *e) { return nil; }
 }
-// ★ v117：恢复 v115 已验证成功逻辑（30s/0.5s），保留补全模板表
+// 带诊断的读回：把 nil 的原因（空指针/非字符串/长度）记到 gXKELuaDiag
+static NSString *gXKELuaDiag = nil;
+static NSString *XKELuaStrDiag(NSString *code) {
+    void *rv = XKERunLua(code);
+    NSString *why = @"ok";
+    NSString *out = nil;
+    if (!rv) { why = @"null"; }
+    else if (!XKEValidPtr(rv)) { why = [NSString stringWithFormat:@"badvptr=%p", rv]; }
+    else {
+        void *strKlass = XKEStringKlass();
+        void *isa = *(void **)rv;
+        if (strKlass && isa != strKlass) {
+            why = [NSString stringWithFormat:@"notstr isa=%p klass=%p", isa, strKlass];
+        } else {
+            int32_t len = *(int32_t *)((uint8_t *)rv + 0x10);
+            if (len <= 0) why = [NSString stringWithFormat:@"len=%d", len];
+            else if (len > 8192) why = [NSString stringWithFormat:@"len=%d", len];
+            else {
+                @try {
+                    out = [NSString stringWithCharacters:(const unichar *)((uint8_t *)rv + 0x14) length:(NSUInteger)len];
+                    why = @"ok";
+                } @catch (NSException *e) { why = @"exc"; }
+            }
+        }
+    }
+    if (!out) gXKELuaDiag = why;
+    return out;
+}
 //   切图自停判据仅记录日志、不用于停止（v116 常驻失败疑似判据误判）
 static int gXKEFxGen = 0;
 static NSArray *XKEPersistentTemplates(void) {
@@ -1871,6 +1898,7 @@ static const char *kXKECHelperLua =
 "    _G.__xke_px_step='3:scan_done idx='..tostring(idx)\n"
 "    if not idx then _G.__xke_px_inner='wait'; return 'wait' end\n"
 "    local s=v.tSkillScriptList[idx]\n"
+"    _G.__xke_px_ident='sid='..tostring(s)..' sameS='..tostring(rawequal(s,_G.__xke_px_s0))..' opEq='..tostring(s.OnPress==_G.__xke_px_op)..' rawOp='..type(rawget(s,'OnPress'))\n"
 "    _G.__xke_px_step='4:pre_onpress idx='..idx\n"
 "    local a,r=pcall(function() s:OnPress(true) end)\n"
 "    _G.__xke_px_step='5:post_onpress a='..tostring(a)\n"
@@ -1882,6 +1910,7 @@ static const char *kXKECHelperLua =
 "    _G.__xke_px_step='7:released'\n"
 "    _G.__xke_cur=s; _G.__xke_curi=idx; _G.__xke_prelv=-1\n"
 "    if _G.__xke_px_op==nil then _G.__xke_px_op=s.OnPress end\n"
+"    if _G.__xke_px_s0==nil then _G.__xke_px_s0=s end\n"
 "    _G.__xke_px_step='8:done'\n"
 "    _G.__xke_px_inner='ok'\n"
 "    return 'ok:px:'..idx\n"
@@ -2233,7 +2262,7 @@ static void XKECTickQiJin(void) {
         if (gQJReadyStart <= 0) gQJReadyStart = t;
         double waited = t - gQJReadyStart;
         NSString *px = @"backoff";
-        if (t >= gQJRepressAt) px = XKELuaStr(@"return __xke_qj_px()");
+        if (t >= gQJRepressAt) px = XKELuaStrDiag(@"return __xke_qj_px()");
         if (px.length && [px hasPrefix:@"ok:px"]) {
             gQJCurId = 11009; gQJWaiting = YES; gQJWaitStart = t; gQJRepressAt = t + 0.400; gQJPre = 0; gQJWaitLogged = 0;
             XKELog(@"连招 祁进 按下 凭虚 %@", px);
@@ -2249,7 +2278,8 @@ static void XKECTickQiJin(void) {
                         gQJAltStep++;
                         if (gQJAltStep <= 3) alt = XKELuaStr([NSString stringWithFormat:@"return __xke_qj_alt(%d)", gQJAltStep]);
                         NSString *stp = XKELuaStr(@"return tostring(_G.__xke_px_step)");
-                        XKELog(@"连招 祁进 凭虚按失败 %@ | %@ | %@ | %@ | step=%@", px ?: @"nil", ei ?: @"-", oi ?: @"-", alt ?: @"-", stp ?: @"-");
+                        NSString *idt = XKELuaStr(@"return tostring(_G.__xke_px_ident)");
+                        XKELog(@"连招 祁进 凭虚按失败 %@ | %@ | %@ | %@ | step=%@ | %@ | rvd=%@", px ?: @"nil", ei ?: @"-", oi ?: @"-", alt ?: @"-", stp ?: @"-", idt ?: @"-", gXKELuaDiag ?: @"-");
                     }
                 }
             }
