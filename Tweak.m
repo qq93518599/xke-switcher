@@ -1881,6 +1881,7 @@ static const char *kXKECHelperLua =
 "end\n"
 "function __xke_qj_px()\n"
 "  _G.__xke_px_step='0:enter'\n"
+"  _G.__xke_px_n=(_G.__xke_px_n or 0)+1\n"
 "  local oke,res=pcall(function()\n"
 "    _G.__xke_px_step='1:before_view'\n"
 "    local v=__xke_view(); if not v then _G.__xke_px_step='1:noview'; _G.__xke_px_inner='noview'; return 'noview' end\n"
@@ -2265,7 +2266,10 @@ static void XKECTickQiJin(void) {
         if (gQJReadyStart <= 0) gQJReadyStart = t;
         double waited = t - gQJReadyStart;
         NSString *px = @"backoff";
-        if (t >= gQJRepressAt) px = XKELuaStrDiag(@"return __xke_qj_px()");
+        if (t >= gQJRepressAt) {
+            XKELuaStr(@"_G.__xke_px_step='PRE'; _G.__xke_px_ident='PRE'; _G.__xke_px_inner='PRE'; return 'r'");
+            px = XKELuaStrDiag(@"local ok,res=pcall(function() return __xke_qj_px() end); if ok then return res end; return 'E:'..tostring(res)");
+        }
         if (px.length && [px hasPrefix:@"ok:px"]) {
             gQJCurId = 11009; gQJWaiting = YES; gQJWaitStart = t; gQJRepressAt = t + 0.400; gQJPre = 0; gQJWaitLogged = 0;
             XKELog(@"连招 祁进 按下 凭虚 %@", px);
@@ -2284,7 +2288,8 @@ static void XKECTickQiJin(void) {
                         if (gQJAltStep <= 3) alt = XKELuaStr([NSString stringWithFormat:@"return __xke_qj_alt(%d)", gQJAltStep]);
                         NSString *stp = XKELuaStr(@"return tostring(_G.__xke_px_step)");
                         NSString *idt = XKELuaStr(@"return tostring(_G.__xke_px_ident)");
-                        XKELog(@"连招 祁进 凭虚按失败 %@ | %@ | %@ | %@ | step=%@ | %@ | rvd=%@", px ?: @"nil", ei ?: @"-", oi ?: @"-", alt ?: @"-", stp ?: @"-", idt ?: @"-", gXKELuaDiag ?: @"-");
+                        NSString *pn = XKELuaStr(@"return tostring(_G.__xke_px_n)");
+                        XKELog(@"连招 祁进 凭虚按失败 %@ | %@ | %@ | %@ | step=%@ | %@ | rvd=%@ | n=%@", px ?: @"nil", ei ?: @"-", oi ?: @"-", alt ?: @"-", stp ?: @"-", idt ?: @"-", gXKELuaDiag ?: @"-", pn ?: @"-");
                     }
                 }
             }
