@@ -1947,7 +1947,8 @@ static void XKECTickQiJin(void) {
     if (t < gQJNextAt) return;
     // 1) 读条/三连击等待：1 技能按 iOS __xke_bar() 判定，读到过正值后再降到 <=0.10 才算读完
     if (gQJBarPhase) {
-        double bv = [[XKELuaStr(@"return __xke_bar()") description] doubleValue];
+        NSString *bs = XKELuaStr(@"return tostring(__xke_bar())");
+        double bv = bs.length ? [bs doubleValue] : -1;
         BOOL done = NO;
         if (gQJHoldMs > 0) {
             done = (t - gQJBarStart) * 1000.0 >= gQJHoldMs;
