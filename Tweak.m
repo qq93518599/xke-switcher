@@ -471,7 +471,7 @@ static void XKEWdApplyPreset(NSDictionary *p) {
 // ===== 换场景自动穿：勾选后换场景自动重穿上次切换的预设 =====
 static NSTimer *gXKEWdAutoTimer = nil;
 static NSString *gXKEWdSceneLast = nil;
-static double gXKEWdAutoApplyAt = 0;
+static double gXKEWdAutoApplyAt = 0, gXKEWdAutoApply2At = 0;
 static void XKEWdAutoStart(void);
 static void XKEWdAutoStop(void);
 static BOOL XKEWdAutoGet(void) {
@@ -519,12 +519,19 @@ static void XKEWdAutoTick(void) {
     if (!gXKEWdSceneLast) { gXKEWdSceneLast = tk; return; }
     if (![tk isEqualToString:gXKEWdSceneLast]) {
         gXKEWdSceneLast = tk;
-        gXKEWdAutoApplyAt = CFAbsoluteTimeGetCurrent() + 1.0;   // 等新场景加载完再穿
+        double now = CFAbsoluteTimeGetCurrent();
+        gXKEWdAutoApplyAt = now + 1.0;    // 等新场景加载完再穿
+        gXKEWdAutoApply2At = now + 3.5;   // 角色模型晚点才刷出来时再补一次
         XKELog(@"换场景检测: %@", tk);
         return;
     }
-    if (gXKEWdAutoApplyAt > 0 && CFAbsoluteTimeGetCurrent() >= gXKEWdAutoApplyAt) {
+    double now = CFAbsoluteTimeGetCurrent();
+    if (gXKEWdAutoApplyAt > 0 && now >= gXKEWdAutoApplyAt) {
         gXKEWdAutoApplyAt = 0;
+        XKEWdAutoApplyNow();
+    }
+    if (gXKEWdAutoApply2At > 0 && now >= gXKEWdAutoApply2At) {
+        gXKEWdAutoApply2At = 0;
         XKEWdAutoApplyNow();
     }
 }
@@ -537,7 +544,7 @@ static void XKEWdAutoStart(void) {
 }
 static void XKEWdAutoStop(void) {
     if (gXKEWdAutoTimer) { [gXKEWdAutoTimer invalidate]; gXKEWdAutoTimer = nil; }
-    gXKEWdAutoApplyAt = 0;
+    gXKEWdAutoApplyAt = 0; gXKEWdAutoApply2At = 0;
 }
 
 // ===== v187b：恢复装扮名称映射（XKEDecorateItem / 成衣名 仍需要）=====
