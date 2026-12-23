@@ -1860,7 +1860,7 @@ static const char *kXKECHelperLua =
 "  if s.bShowTriggerSkill==false then return 'wait' end\n"
 "  local a,r=pcall(function() s:OnPress(true) end)\n"
 "  if a then _G.__xke_qj_px=s; return 'ok:px' end\n"
-"  return 'err:'..tostring(r)\n"
+"  return 'err:'..string.sub(tostring(r),1,150)\n"
 "end\n"
 "function __xke_qj_px_done()\n"
 "  local s=_G.__xke_qj_px; _G.__xke_qj_px=nil\n"
@@ -2029,16 +2029,19 @@ static void XKECTickQiJin(void) {
     if (id == 11009) {
         if (gQJReadyStart <= 0) gQJReadyStart = t;
         double waited = t - gQJReadyStart;
-        NSString *px = (t >= gQJRepressAt) ? XKELuaStr(@"return __xke_qj_px()") : @"backoff";
+        NSString *px = @"backoff";
+        if (t >= gQJRepressAt) px = XKELuaStr(@"return __xke_qj_px()");
         if (px.length && [px isEqualToString:@"ok:px"]) {
             gQJCurId = 11009; gQJWaiting = YES; gQJWaitStart = t; gQJRepressAt = t + 0.400; gQJPre = 0; gQJWaitLogged = 0;
             XKELog(@"连招 祁进 按下 凭虚");
         } else {
-            if (px.length == 0 || ![px isEqualToString:@"wait"]) {
-                gQJRepressAt = t + 0.800;   // 按失败/异常退避，避免连点刷 GCD
-                if (t - gQJErrLogAt > 1.0) {
-                    gQJErrLogAt = t;
-                    XKELog(@"连招 祁进 凭虚按失败 %@", px.length > 200 ? [px substringToIndex:200] : (px ?: @"nil"));
+            if (![px isEqualToString:@"backoff"]) {
+                if (px.length == 0 || ![px isEqualToString:@"wait"]) {
+                    gQJRepressAt = t + 0.800;   // 按失败/异常退避，避免连点刷 GCD
+                    if (t - gQJErrLogAt > 1.0) {
+                        gQJErrLogAt = t;
+                        XKELog(@"连招 祁进 凭虚按失败 %@", px.length > 200 ? [px substringToIndex:200] : (px ?: @"nil"));
+                    }
                 }
             }
             if (waited > 15.0) {
