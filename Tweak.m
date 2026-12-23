@@ -1950,7 +1950,6 @@ static const char *kXKECHelperLua =
 "end\n"
 "function __xke_wrap_install()\n"
 "  local v=__xke_view(); if not v then return 'noview' end\n"
-"  if _G.__xke_wrap_on then return 'already' end\n"
 "  local list=v.tSkillScriptList\n"
 "  local mkwrap=function(orig, tag)\n"
 "    return function(self, ...)\n"
@@ -1983,8 +1982,9 @@ static const char *kXKECHelperLua =
 "      local idx=(type(mt)=='table' and type(mt.__index)=='table') and mt.__index or nil\n"
 "      if idx and type(idx.OnPress)=='function' then cls=idx.OnPress end\n"
 "      local orig=(type(own)=='function' and own) or cls\n"
-"      if type(orig)=='function' then\n"
+"      if type(orig)=='function' and not rawget(s,'__xke_wrapped') then\n"
 "        s.OnPress=mkwrap(orig,'inst'..i)\n"
+"        s.__xke_wrapped=true\n"
 "        if #info<14 then info[#info+1]=i..':'..type(own) end\n"
 "      end\n"
 "    end\n"
@@ -1995,7 +1995,10 @@ static const char *kXKECHelperLua =
 "      if type(s)=='table' then\n"
 "        local mt=getmetatable(s)\n"
 "        local idx=(type(mt)=='table' and type(mt.__index)=='table') and mt.__index or nil\n"
-"        if idx then idx.OnPress=mkwrap(cls,'cls') end\n"
+"        if idx and not rawget(idx,'__xke_cls_wrapped') then\n"
+"          idx.OnPress=mkwrap(cls,'cls')\n"
+"          idx.__xke_cls_wrapped=true\n"
+"        end\n"
 "        break\n"
 "      end\n"
 "    end\n"
@@ -2272,6 +2275,8 @@ static void XKECTickQiJin(void) {
                     gQJRepressAt = t + 0.800;   // 按失败/异常退避，避免连点刷 GCD
                     if (t - gQJErrLogAt > 1.0) {
                         gQJErrLogAt = t;
+                        NSString *wi2 = XKELuaStr(@"return __xke_wrap_install()");
+                        if (wi2.length) XKELog(@"连招 祁进 包装重装 %@", wi2.length > 200 ? [wi2 substringToIndex:200] : wi2);
                         NSString *ei = XKELuaStr(@"return __xke_qj_errinfo()");
                         NSString *oi = XKELuaStr(@"return __xke_qj_onpressinfo()");
                         NSString *alt = @"-";
