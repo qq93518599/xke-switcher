@@ -1880,6 +1880,7 @@ static double gQJPre = 0;         // 按下前的 CD 值
 static double gQJNextAt = 0;      // 下次 tick 时间
 static double gQJWaitStart = 0;   // 本次等待开始
 static double gQJRepressAt = 0;   // 下次允许重按的时间
+static double gQJReadyStart = 0;  // 等待技能 ready 的开始时间（防空转兜底）
 static int  gQJIdx = 0;           // 当前序列位置
 static int  gQJStage = 0;         // 0=主链 1=4卡住垫3241 2=4未好跳过
 static NSArray *gQJSeq = nil;
@@ -1907,6 +1908,7 @@ static void XKECQiJinAdvance(void) {
         XKECQiJinLoadSeq();
     }
     gQJNextAt = CFAbsoluteTimeGetCurrent();
+    gQJReadyStart = gQJNextAt;
 }
 
 static void XKECTickQiJin(void) {
@@ -1984,10 +1986,18 @@ static void XKECTickQiJin(void) {
         return;
     }
     if (![va hasPrefix:@"ready:"]) {
-        // 等 CD/充能，不跳过（避免乱序）
+        // 等 CD/充能，不跳过（避免乱序）；超过 2.5s 仍不 ready -> 退回主链，防止卡死
+        if (gQJReadyStart <= 0) gQJReadyStart = t;
+        if (t - gQJReadyStart > 2.500) {
+            XKELog(@"连招 祁进 等 %d 超时(%@) -> 退回主链", id, va ?: @"nil");
+            gQJStage = 0;
+            XKECQiJinLoadSeq();
+            return;
+        }
         gQJNextAt = t + 0.020;
         return;
     }
+    gQJReadyStart = 0;
     NSString *r = XKELuaStr([NSString stringWithFormat:@"return __xke_quick(%d,15)", id]);
     if (r.length && [r hasPrefix:@"ok:"]) {
         NSArray *p = [r componentsSeparatedByString:@":"];
