@@ -2099,11 +2099,12 @@ static void XKECStop(void); // 测试循环复用停止逻辑
 static int  gXKETestKind = 0, gXKETestPhase = 0;
 static double gXKETestStart = 0, gXKETestNext = 0, gXKETestBarPrev = -1;
 static double XKETestThresh(int kind) {
-    if (kind == 901) return 0.12;
-    if (kind == 902) return 0.11;
+    if (kind == 901) return 0.08;
+    if (kind == 902) return 0.09;
     if (kind == 903) return 0.10;
-    if (kind == 904) return 0.09;
-    return 0.08;   // 905
+    if (kind == 904) return 0.11;
+    if (kind == 905) return 0.12;
+    return 0.13;   // 906
 }
 static void XKETestStart(int kind) {
     gXKETestKind = kind; gXKETestPhase = 0; gXKETestBarPrev = -1;
@@ -2124,16 +2125,15 @@ static void XKECTickTest(void) {
         return;
     }
     double dt = (t - gXKETestStart) * 1000.0;
-    NSString *scan = XKELuaStr(@"return __xke_qj_scan()");
-    if (scan.length && ![scan isEqualToString:@"-"]) {
-        XKELog(@"测试 1读条扫描 dt=%.0fms %@", dt, scan);
-    }
-    if (dt > 3000.0) {
-        XKELog(@"测试 1读条扫描结束");
+    NSString *bs = XKELuaStr(@"return tostring(__xke_bar())");
+    double bv = bs.length ? [bs doubleValue] : -1;
+    if (bv >= 0) gXKETestBarPrev = bv;
+    double th = XKETestThresh(gXKETestKind);
+    if ((gXKETestBarPrev > th && bv >= 0 && bv <= th) || dt > 5000.0) {
+        NSString *r = XKELuaStr(@"return __xke_quick(2976,15)");
+        XKELog(@"测试 阈值%.2f 闪避 dt=%.0fms bv=%.4f 闪避=%@ (kind=%d)", th, dt, bv, r ?: @"nil", gXKETestKind);
         XKECStop();
-        return;
-    }
-    gXKETestNext = t + 0.020;
+    } else { gXKETestNext = t + 0.020; }
 }
 
 static void XKECTickWang(void) {
@@ -2377,12 +2377,12 @@ static NSString *XKEComboNameGet(int kind) {
     NSString *s = [[NSUserDefaults standardUserDefaults] stringForKey:[NSString stringWithFormat:@"xke_combo_name_%d", kind]];
     if (s.length) return s;
     if (kind == 10) return @"祁进连招";
-    if (kind == 901) return @"测试1读条0.12+闪避";
-    if (kind == 902) return @"测试1读条0.11+闪避";
+    if (kind == 901) return @"测试1读条0.08+闪避";
+    if (kind == 902) return @"测试1读条0.09+闪避";
     if (kind == 903) return @"测试1读条0.10+闪避";
-    if (kind == 904) return @"测试1读条0.09+闪避";
-    if (kind == 905) return @"测试1读条0.08+闪避";
-    if (kind == 906) return @"测试1读条扫描";
+    if (kind == 904) return @"测试1读条0.11+闪避";
+    if (kind == 905) return @"测试1读条0.12+闪避";
+    if (kind == 906) return @"测试1读条0.13+闪避";
     if (kind == 37) return @"王遗风连招";
     if (kind == 33) return @"叶英连招";
     return [NSString stringWithFormat:@"连招%d", kind];
