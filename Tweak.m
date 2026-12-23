@@ -1909,7 +1909,23 @@ static const char *kXKECHelperLua =
 "  local c,sh=pcall(function() return s._bShowSkill end)\n"
 "  local d,bc=pcall(function() return s.bInCD end)\n"
 "  local e,cd=pcall(function() return s._CountDownCache end)\n"
-"  return tostring(a and id or '?')..',trig='..tostring(b and tg or '?')..',show='..tostring(c and sh or '?')..',inCD='..tostring(d and bc or '?')..',cd='..tostring(e and cd or '?')\n"
+"  return tostring(a and id or '?')..',trig='..tostring(b and tg or '?')..',show='..tostring(c and sh or '?')..',inCD='..(d and tostring(bc) or '?')..',cd='..(e and tostring(cd) or '?')\n"
+"end\n"
+"function __xke_qj_slotdump()\n"
+"  local v=__xke_view(); if not v then return 'noview' end\n"
+"  local s=v.tSkillScriptList[7]; if type(s)~='table' then return 'nil' end\n"
+"  local o={}; local n=0\n"
+"  local ok=pcall(function()\n"
+"    for k2,val in pairs(s) do\n"
+"      local t=type(val)\n"
+"      if t~='function' and t~='table' and t~='userdata' then\n"
+"        n=n+1\n"
+"        if n<=60 then o[#o+1]=tostring(k2)..'='..tostring(val) end\n"
+"      end\n"
+"    end\n"
+"  end)\n"
+"  if not ok then return 'pairs_err' end\n"
+"  return table.concat(o,' ')\n"
 "end\n"
 "function __xke_bar()\n"
 "  local ok,v=pcall(function() return UINavigateHelper.FindViewByID(226) end)\n"
@@ -2076,11 +2092,12 @@ static void XKECTickQiJin(void) {
                     if (t - gQJErrLogAt > 1.0) {
                         gQJErrLogAt = t;
                         NSString *ei = XKELuaStr(@"return __xke_qj_errinfo()");
-                        XKELog(@"连招 祁进 凭虚按失败 %@ | %@", px ?: @"nil", ei ?: @"-");
+                        NSString *sd = XKELuaStr(@"return __xke_qj_slotdump()");
+                        XKELog(@"连招 祁进 凭虚按失败 %@ | %@ | %@", px ?: @"nil", ei ?: @"-", sd ?: @"-");
                     }
                 }
             }
-            if (waited > 15.0) {
+            if (waited > 20.0) {
                 XKELog(@"连招 祁进 凭虚等待超时->跳过");
                 gQJReadyStart = 0;
                 XKECQiJinAdvance();
