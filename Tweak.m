@@ -1870,6 +1870,30 @@ static const char *kXKECHelperLua =
 "  if type(s)=='table' then pcall(function() s:OnPress(false) end) end\n"
 "  return 'ok'\n"
 "end\n"
+"function __xke_qj_scan()\n"
+"  local ids={217,226,234,237,239,241,243,253,257,653,1004,1005,1006,1007,1009,1010,1015,1020,1022,1024,1025,1055,1702}\n"
+"  local out={}\n"
+"  for _,id in ipairs(ids) do\n"
+"    local ok,v=pcall(function() return UINavigateHelper.FindViewByID(id) end)\n"
+"    if ok and v and v.view and v.view.transform then\n"
+"      local tr=v.view.transform\n"
+"      for _,cn in ipairs({'UISpriteSlider','UISlider'}) do\n"
+"        local ok2,arr=pcall(function() return tr:GetComponentsInChildren(cn,true) end)\n"
+"        if ok2 and arr then\n"
+"          for i=1,arr.Length do\n"
+"            local c=arr[i]\n"
+"            local ok3,val=pcall(function() return c.value end)\n"
+"            local ok4,act=pcall(function() return c.gameObject.activeInHierarchy end)\n"
+"            if ok3 and val~=nil and (val~=0 or (ok4 and act)) then\n"
+"              out[#out+1]=id..':'..cn..'#'..i..'='..string.format('%.3f',val)..(act and 'A' or '')\n"
+"            end\n"
+"          end\n"
+"        end\n"
+"      end\n"
+"    end\n"
+"  end\n"
+"  return table.concat(out,' ')\n"
+"end\n"
 "function __xke_bar()\n"
 "  local ok,v=pcall(function() return UINavigateHelper.FindViewByID(226) end)\n"
 "  if not ok or not v or not v.view then return -1 end\n"
@@ -2087,7 +2111,11 @@ static void XKECTickTest(void) {
     if (bv >= 0) gXKETestBarPrev = bv;
     double th = XKETestThresh(gXKETestKind);
     if (gXKETestKind == 906) {
-        XKELog(@"测试 1读条采样 dt=%.0fms bv=%.4f", dt, bv);
+        NSString *scan = XKELuaStr(@"return __xke_qj_scan()");
+        XKELog(@"测试 1读条扫描 dt=%.0fms bv=%.4f scan=%@", dt, bv, scan.length ? scan : @"-");
+        if (dt > 3000.0) { XKECStop(); return; }
+        gXKETestNext = t + 0.100;
+        return;
     }
     BOOL done = (gXKETestBarPrev > th && bv >= 0 && bv <= th);
     if (done || dt > 5000.0) {
@@ -2343,7 +2371,7 @@ static NSString *XKEComboNameGet(int kind) {
     if (kind == 903) return @"测试1读条0.10+闪避";
     if (kind == 904) return @"测试1读条0.09+闪避";
     if (kind == 905) return @"测试1读条0.08+闪避";
-    if (kind == 906) return @"测试1读条采样";
+    if (kind == 906) return @"测试1读条组件扫描";
     if (kind == 37) return @"王遗风连招";
     if (kind == 33) return @"叶英连招";
     return [NSString stringWithFormat:@"连招%d", kind];
