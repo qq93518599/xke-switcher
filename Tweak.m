@@ -1912,6 +1912,27 @@ static const char *kXKECHelperLua =
 "  _G.__xke_qj_scan_prev=cur\n"
 "  return table.concat(d,' ')\n"
 "end\n"
+"function __xke_qj_bar()\n"
+"  local sv=UINavigateHelper.FindViewScriptByViewID(234)\n"
+"  if sv and type(sv.tSkillScriptList)=='table' then\n"
+"    local s=sv.tSkillScriptList[2]\n"
+"    if type(s)=='table' then\n"
+"      for _,k in ipairs({'nPressStartTime','_CountDownCache','bInCD','fPressTime','nJoinTime','bStartIntervalCastSkill','bWaitChannelResult'}) do pcall(function() return s[k] end) end\n"
+"      local o,tr=pcall(function() return s.view and s.view.transform end)\n"
+"      if o and tr then\n"
+"        local o2,arr=pcall(function() return tr:GetComponentsInChildren('UIWidget',true) end)\n"
+"        if o2 and arr then for i=1,arr.Length do pcall(function() return arr[i].gameObject.name end) end end\n"
+"      end\n"
+"    end\n"
+"  end\n"
+"  local ok,v=pcall(function() return UINavigateHelper.FindViewByID(226) end)\n"
+"  if not ok or not v or not v.view then return -1 end\n"
+"  local ok2,arr=pcall(function() return v.view.transform:GetComponentsInChildren('UISlider',true) end)\n"
+"  if not ok2 or not arr or arr.Length==0 then return -2 end\n"
+"  local ok3,val=pcall(function() return arr[1].value end)\n"
+"  if ok3 and val~=nil then return val end\n"
+"  return -3\n"
+"end\n"
 "function __xke_bar()\n"
 "  local ok,v=pcall(function() return UINavigateHelper.FindViewByID(226) end)\n"
 "  if not ok or not v or not v.view then return -1 end\n"
@@ -1989,7 +2010,7 @@ static void XKECTickQiJin(void) {
     if (t < gQJNextAt) return;
     // 1) 读条/三连击等待：1 技能按 iOS __xke_bar() 判定，读到过正值后再降到 <=0.10 才算读完
     if (gQJBarPhase) {
-        NSString *bs = XKELuaStr(@"return tostring(__xke_bar())");
+        NSString *bs = XKELuaStr(@"return tostring(__xke_qj_bar())");
         double bv = bs.length ? [bs doubleValue] : -1;
         BOOL done = NO;
         if (gQJHoldMs > 0) {
@@ -2125,7 +2146,7 @@ static void XKECTickTest(void) {
         return;
     }
     double dt = (t - gXKETestStart) * 1000.0;
-    NSString *bs = XKELuaStr(@"return tostring(__xke_bar())");
+    NSString *bs = XKELuaStr(@"return tostring(__xke_qj_bar())");
     double bv = bs.length ? [bs doubleValue] : -1;
     if (bv >= 0) gXKETestBarPrev = bv;
     double th = XKETestThresh(gXKETestKind);
