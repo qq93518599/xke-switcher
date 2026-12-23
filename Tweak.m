@@ -1855,18 +1855,25 @@ static const char *kXKECHelperLua =
 "function __xke_qj_px()\n"
 "  local oke,res=pcall(function()\n"
 "    local v=__xke_view(); if not v then return 'noview' end\n"
-"    local s=v.tSkillScriptList[7]; if type(s)~='table' then return 'wait' end\n"
-"    local ok,e=pcall(function() return s.nCurrentSkillID end)\n"
-"    if not ok or tostring(e)~='11009' then return 'wait' end\n"
-"    local okt,tg=pcall(function() return s.bShowTriggerSkill end)\n"
-"    if not okt or tg==false then return 'wait' end\n"
+"    local idx=nil\n"
+"    for i=1,#v.tSkillScriptList do local s=v.tSkillScriptList[i]\n"
+"      if type(s)=='table' then\n"
+"        local ok,e=pcall(function() return s.nCurrentSkillID end)\n"
+"        if ok and tostring(e)=='11009' then\n"
+"          local okt,tg=pcall(function() return s.bShowTriggerSkill end)\n"
+"          if okt and tg~=false then idx=i; break end\n"
+"        end\n"
+"      end\n"
+"    end\n"
+"    if not idx then return 'wait' end\n"
+"    local s=v.tSkillScriptList[idx]\n"
 "    local a,r=pcall(function() s:OnPress(true) end)\n"
 "    if not a then _G.__xke_qj_err=r; return 'err' end\n"
 "    local t0=os.clock()\n"
 "    while os.clock()-t0 < 0.015 do end\n"
 "    pcall(function() s:OnPress(false) end)\n"
-"    _G.__xke_cur=s; _G.__xke_curi=7; _G.__xke_prelv=-1\n"
-"    return 'ok:px'\n"
+"    _G.__xke_cur=s; _G.__xke_curi=idx; _G.__xke_prelv=-1\n"
+"    return 'ok:px:'..idx\n"
 "  end)\n"
 "  if oke then return res end\n"
 "  _G.__xke_qj_err=res\n"
@@ -1903,20 +1910,34 @@ static const char *kXKECHelperLua =
 "end\n"
 "function __xke_qj_pxstate()\n"
 "  local v=__xke_view(); if not v then return 'noview' end\n"
-"  local s=v.tSkillScriptList[7]; if type(s)~='table' then return 'nil' end\n"
+"  local s=nil; local idx=0\n"
+"  for i=1,#v.tSkillScriptList do local t=v.tSkillScriptList[i]\n"
+"    if type(t)=='table' then\n"
+"      local ok,e=pcall(function() return t.nCurrentSkillID end)\n"
+"      if ok and tostring(e)=='11009' then s=t; idx=i; break end\n"
+"    end\n"
+"  end\n"
+"  if not s then return 'nil' end\n"
 "  local a,id=pcall(function() return s.nCurrentSkillID end)\n"
 "  local b,tg=pcall(function() return s.bShowTriggerSkill end)\n"
 "  local c,sh=pcall(function() return s._bShowSkill end)\n"
 "  local d,bc=pcall(function() return s.bInCD end)\n"
 "  local e,cd=pcall(function() return s._CountDownCache end)\n"
-"  return tostring(a and id or '?')..',trig='..tostring(b and tg or '?')..',show='..tostring(c and sh or '?')..',inCD='..(d and tostring(bc) or '?')..',cd='..(e and tostring(cd) or '?')\n"
+"  return 'idx='..idx..','..tostring(a and id or '?')..',trig='..tostring(b and tg or '?')..',show='..tostring(c and sh or '?')..',inCD='..(d and tostring(bc) or '?')..',cd='..(e and tostring(cd) or '?')\n"
 "end\n"
 "function __xke_qj_slotdump()\n"
 "  local v=__xke_view(); if not v then return 'noview' end\n"
-"  local s=v.tSkillScriptList[7]; if type(s)~='table' then return 'nil' end\n"
-"  local o={}; local n=0\n"
+"  local found=nil; local idxs={}\n"
+"  for i=1,#v.tSkillScriptList do local s=v.tSkillScriptList[i]\n"
+"    if type(s)=='table' then\n"
+"      local ok,e=pcall(function() return s.nCurrentSkillID end)\n"
+"      if ok and tostring(e)=='11009' then idxs[#idxs+1]=i; if not found then found=s end end\n"
+"    end\n"
+"  end\n"
+"  if not found then return 'nil idxs='..table.concat(idxs,',') end\n"
+"  local o={'idxs='..table.concat(idxs,',')}; local n=0\n"
 "  local ok=pcall(function()\n"
-"    for k2,val in pairs(s) do\n"
+"    for k2,val in pairs(found) do\n"
 "      local t=type(val)\n"
 "      if t~='function' and t~='table' and t~='userdata' then\n"
 "        n=n+1\n"
@@ -1925,6 +1946,20 @@ static const char *kXKECHelperLua =
 "    end\n"
 "  end)\n"
 "  if not ok then return 'pairs_err' end\n"
+"  local cfg=found.tCurrentSkillConfig\n"
+"  o[#o+1]='cfgtype='..type(cfg)\n"
+"  if type(cfg)=='table' then\n"
+"    local m=0\n"
+"    pcall(function()\n"
+"      for k3,v3 in pairs(cfg) do\n"
+"        local t3=type(v3)\n"
+"        if t3~='function' and t3~='table' and t3~='userdata' then\n"
+"          m=m+1\n"
+"          if m<=40 then o[#o+1]='cfg.'..tostring(k3)..'='..tostring(v3) end\n"
+"        end\n"
+"      end\n"
+"    end)\n"
+"  end\n"
 "  return table.concat(o,' ')\n"
 "end\n"
 "function __xke_bar()\n"
@@ -2037,11 +2072,13 @@ static void XKECTickQiJin(void) {
         }
         if (gQJCurId == 11009) {
             // 凭虚按下后等 trig 变 false 或槽位消失才算放出
-            NSString *pd = XKELuaStr([NSString stringWithFormat:@"local v=UINavigateHelper.FindViewScriptByViewID(234); local s=v.tSkillScriptList[7]; if type(s)~='table' then return '1' end; local ok2,tg=pcall(function() return s.bShowTriggerSkill end); return (ok2 and tg==false) and '1' or '0'"]);
+            NSString *pd = XKELuaStr(@"local s=_G.__xke_cur; if type(s)~='table' then return '1' end; local ok,tg=pcall(function() return s.bShowTriggerSkill end); return (ok and tg==false) and '1' or '0'");
             if ([c isEqualToString:@"gone"] || [c isEqualToString:@"changed:nil"] || [c hasPrefix:@"changed:-1"] || (pd.length && [pd isEqualToString:@"1"])) {
                 XKELuaStr(@"return __xke_qj_px_done()");
                 XKELog(@"连招 祁进 触发 凭虚 %@", c);
-                XKECQiJinEnterBar(11009); XKECQiJinAdvance(); return;
+                XKECQiJinEnterBar(11009); XKECQiJinAdvance();
+                gQJNextAt = t + 0.500;   // 让凭虚施法收尾，再按 4，避免打断后把触发技能卡住
+                return;
             }
             if (t >= gQJRepressAt) { XKELuaStr(@"return __xke_qj_px()"); gQJRepressAt = t + 0.400; }
             if (t - gQJWaitStart > 2.500) { XKELuaStr(@"return __xke_qj_px_done()"); XKECQiJinAdvance(); }
@@ -2082,9 +2119,9 @@ static void XKECTickQiJin(void) {
         double waited = t - gQJReadyStart;
         NSString *px = @"backoff";
         if (t >= gQJRepressAt) px = XKELuaStr(@"return __xke_qj_px()");
-        if (px.length && [px isEqualToString:@"ok:px"]) {
+        if (px.length && [px hasPrefix:@"ok:px"]) {
             gQJCurId = 11009; gQJWaiting = YES; gQJWaitStart = t; gQJRepressAt = t + 0.400; gQJPre = 0; gQJWaitLogged = 0;
-            XKELog(@"连招 祁进 按下 凭虚");
+            XKELog(@"连招 祁进 按下 凭虚 %@", px);
         } else {
             if (![px isEqualToString:@"backoff"]) {
                 if (px.length == 0 || ![px isEqualToString:@"wait"]) {
