@@ -1853,8 +1853,11 @@ static const char *kXKECHelperLua =
 "  return 'none'\n"
 "end\n"
 "function __xke_qj_px()\n"
+"  _G.__xke_px_step='0:enter'\n"
 "  local oke,res=pcall(function()\n"
-"    local v=__xke_view(); if not v then return 'noview' end\n"
+"    _G.__xke_px_step='1:before_view'\n"
+"    local v=__xke_view(); if not v then _G.__xke_px_step='1:noview'; return 'noview' end\n"
+"    _G.__xke_px_step='2:view_ok'\n"
 "    local idx=nil\n"
 "    for i=1,#v.tSkillScriptList do local s=v.tSkillScriptList[i]\n"
 "      if type(s)=='table' then\n"
@@ -1865,17 +1868,24 @@ static const char *kXKECHelperLua =
 "        end\n"
 "      end\n"
 "    end\n"
+"    _G.__xke_px_step='3:scan_done idx='..tostring(idx)\n"
 "    if not idx then return 'wait' end\n"
 "    local s=v.tSkillScriptList[idx]\n"
+"    _G.__xke_px_step='4:pre_onpress idx='..idx\n"
 "    local a,r=pcall(function() s:OnPress(true) end)\n"
+"    _G.__xke_px_step='5:post_onpress a='..tostring(a)\n"
 "    if not a then _G.__xke_qj_err=r; return 'err' end\n"
 "    local t0=os.clock()\n"
 "    while os.clock()-t0 < 0.015 do end\n"
+"    _G.__xke_px_step='6:pre_release'\n"
 "    pcall(function() s:OnPress(false) end)\n"
+"    _G.__xke_px_step='7:released'\n"
 "    _G.__xke_cur=s; _G.__xke_curi=idx; _G.__xke_prelv=-1\n"
 "    if _G.__xke_px_op==nil then _G.__xke_px_op=s.OnPress end\n"
+"    _G.__xke_px_step='8:done'\n"
 "    return 'ok:px:'..idx\n"
 "  end)\n"
+"  _G.__xke_px_step='9:pcall_done oke='..tostring(oke)\n"
 "  if oke then return res end\n"
 "  _G.__xke_qj_err=res\n"
 "  return 'err'\n"
@@ -2237,7 +2247,8 @@ static void XKECTickQiJin(void) {
                         NSString *alt = @"-";
                         gQJAltStep++;
                         if (gQJAltStep <= 3) alt = XKELuaStr([NSString stringWithFormat:@"return __xke_qj_alt(%d)", gQJAltStep]);
-                        XKELog(@"连招 祁进 凭虚按失败 %@ | %@ | %@ | %@", px ?: @"nil", ei ?: @"-", oi ?: @"-", alt ?: @"-");
+                        NSString *stp = XKELuaStr(@"return tostring(_G.__xke_px_step)");
+                        XKELog(@"连招 祁进 凭虚按失败 %@ | %@ | %@ | %@ | step=%@", px ?: @"nil", ei ?: @"-", oi ?: @"-", alt ?: @"-", stp ?: @"-");
                     }
                 }
             }
