@@ -1956,6 +1956,7 @@ static NSArray *gQJSeq = nil;
 static int  gQJBarId = 0;
 static BOOL gQJBarPhase = NO;
 static double gQJBarStart = 0, gQJBarPrev = -1;
+static BOOL gQJBarHigh = NO;
 static int  gQJBarDropFrames = 0, gQJHoldMs = 0;
 
 static void XKECQiJinLoadSeq(void) {
@@ -1967,7 +1968,7 @@ static void XKECQiJinLoadSeq(void) {
 static void XKECQiJinEnterBar(int id) {
     if (id == 1100401) { // 1 技能读条：按 iOS __xke_bar() 判定，读到 0.10
         gQJBarPhase = YES; gQJBarStart = CFAbsoluteTimeGetCurrent();
-        gQJBarId = id; gQJBarPrev = -1; gQJBarDropFrames = 0; gQJHoldMs = 0;
+        gQJBarId = id; gQJBarHigh = NO; gQJBarPrev = -1; gQJBarDropFrames = 0; gQJHoldMs = 0;
     } else if (id == 11006) { // 3 技能三连击后 0.9s
         gQJBarPhase = YES; gQJBarStart = CFAbsoluteTimeGetCurrent();
         gQJBarId = id; gQJBarPrev = -1; gQJBarDropFrames = 0; gQJHoldMs = 900;
@@ -1999,12 +2000,12 @@ static void XKECTickQiJin(void) {
         if (gQJHoldMs > 0) {
             done = (t - gQJBarStart) * 1000.0 >= gQJHoldMs;
         } else {
-            if (bv > 0.10) gQJBarPrev = bv;
-            done = (gQJBarPrev > 0.10 && bv >= 0 && bv <= 0.10);
+            if (bv > 0.10) gQJBarHigh = YES;
+            done = (gQJBarHigh && bv >= 0 && bv <= 0.10);
         }
         if (done || (t - gQJBarStart) > 5.0) {
             XKELog(@"连招 祁进 读条完成 id=%d v=%.3f", gQJBarId, bv);
-            gQJBarPhase = NO; gQJBarPrev = -1; gQJBarDropFrames = 0; gQJHoldMs = 0;
+            gQJBarPhase = NO; gQJBarHigh = NO; gQJBarPrev = -1; gQJBarDropFrames = 0; gQJHoldMs = 0;
             gQJNextAt = t;
         }
         return;
@@ -2133,8 +2134,9 @@ static void XKECTickTest(void) {
     NSString *bs = XKELuaStr(@"return tostring(__xke_qj_bar())");
     double bv = bs.length ? [bs doubleValue] : -2;
     XKELog(@"测试 采样 dt=%.0fms bv=%.4f scan=%@", dt, bv, scan ?: @"-");
-    if (bv >= 0) gXKETestBarPrev = bv;
     double th = XKETestThresh(gXKETestKind);
+    // 与叶英同款：只在 bv>阈值 时锁存高位，降到 <=阈值 才触发，不能被低值覆盖
+    if (bv > th) gXKETestBarPrev = bv;
     if ((gXKETestBarPrev > th && bv >= 0 && bv <= th) || dt > 5000.0) {
         NSString *r = XKELuaStr(@"return __xke_quick(2976,15)");
         XKELog(@"测试 阈值%.2f 闪避 dt=%.0fms bv=%.4f scan=%@ 闪避=%@ (kind=%d)", th, dt, bv, scan ?: @"-", r ?: @"nil", gXKETestKind);
@@ -2417,7 +2419,7 @@ static void XKECStart(void) {
     if (kind >= 901 && kind <= 906) XKETestStart(kind);
     if (gXKECQiJin) {
         gQJStage = 0; gQJIdx = 0; gQJWaiting = NO; gQJCurId = 0;
-        gQJBarPhase = NO; gQJBarPrev = -1; gQJBarDropFrames = 0; gQJHoldMs = 0;
+        gQJBarPhase = NO; gQJBarHigh = NO; gQJBarPrev = -1; gQJBarDropFrames = 0; gQJHoldMs = 0;
         gQJNextAt = CFAbsoluteTimeGetCurrent();
         XKECQiJinLoadSeq();
     }
