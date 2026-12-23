@@ -1904,9 +1904,10 @@ static double gWPre = 0, gWNextAt = 0, gWTrigStart = 0, gWSkillT = 0, gWHoldStar
 static BOOL gXKECQiJin = NO;
 static BOOL gQJWaiting = NO;
 static int  gQJCurId = 0;
-static double gQJPre = 0, gQJNextAt = 0, gQJWaitStart = 0, gQJRepressAt = 0;
+static double gQJPre = 0, gQJNextAt = 0, gQJWaitStart = 0, gQJRepressAt = 0, gQJReadyStart = 0;
 static int  gQJStage = 0, gQJIdx = 0;      // 0=BASE 1=PAD3241 2=PXLOOP
 static NSArray *gQJSeq = nil;
+static int  gQJBarId = 0;
 static BOOL gQJBarPhase = NO;
 static double gQJBarStart = 0, gQJBarPrev = -1;
 static int  gQJBarDropFrames = 0, gQJHoldMs = 0;
@@ -1915,19 +1916,19 @@ static void XKECQiJinLoadSeq(void) {
     if (gQJStage == 1)      gQJSeq = @[@11006, @1965, @11010, @1100401];        // 3→2→4→1
     else if (gQJStage == 2) gQJSeq = @[@11009, @11006, @1965, @11010, @1100401]; // 凭虚→3→2→4→1
     else                    gQJSeq = @[@1965, @1100401, @11009, @11010, @11006]; // 2→1→凭虚→4→3
-    gQJIdx = 0;
+    gQJIdx = 0; gQJReadyStart = 0;
 }
 static void XKECQiJinEnterBar(int id) {
-    if (id == 1100401) { // 1 技能读条读到 0.10
+    if (id == 1100401) { // 1 技能读条：Android 实测 2579~2663ms，固定 2600ms
         gQJBarPhase = YES; gQJBarStart = CFAbsoluteTimeGetCurrent();
-        gQJBarPrev = -1; gQJBarDropFrames = 0; gQJHoldMs = 0;
+        gQJBarId = id; gQJBarPrev = -1; gQJBarDropFrames = 0; gQJHoldMs = 2600;
     } else if (id == 11006) { // 3 技能三连击后 0.9s
         gQJBarPhase = YES; gQJBarStart = CFAbsoluteTimeGetCurrent();
-        gQJBarPrev = -1; gQJBarDropFrames = 0; gQJHoldMs = 900;
+        gQJBarId = id; gQJBarPrev = -1; gQJBarDropFrames = 0; gQJHoldMs = 900;
     }
 }
 static void XKECQiJinAdvance(void) {
-    gQJWaiting = NO; gQJCurId = 0; gQJIdx++;
+    gQJWaiting = NO; gQJCurId = 0; gQJIdx++; gQJReadyStart = 0;
     if (gQJIdx >= (int)gQJSeq.count) {
         // 3241 段打完（1 之后）进入并始终留在凭虚环，不回 2→1 空等
         int next = (gQJStage == 0) ? 0 : 2;
@@ -1956,7 +1957,7 @@ static void XKECTickQiJin(void) {
             done = (gQJBarDropFrames >= 3 && bv >= 0 && bv <= 0.10);
         }
         if (done || (t - gQJBarStart) > 5.0) {
-            XKELog(@"连招 祁进 读条完成 id=%d v=%.3f", (int)[gQJSeq[gQJIdx] intValue], bv);
+            XKELog(@"连招 祁进 读条完成 id=%d v=%.3f", gQJBarId, bv);
             gQJBarPhase = NO; gQJBarPrev = -1; gQJBarDropFrames = 0; gQJHoldMs = 0;
             gQJNextAt = t;
         }
@@ -2021,7 +2022,14 @@ static void XKECTickQiJin(void) {
             gQJCurId = 11009; gQJWaiting = YES; gQJWaitStart = t; gQJRepressAt = t + 0.400; gQJPre = 0;
             XKELog(@"连招 祁进 按下 凭虚");
         } else {
-            gQJNextAt = t + 0.020;
+            if (gQJReadyStart <= 0) gQJReadyStart = t;
+            if (t - gQJReadyStart > 3.0) {
+                XKELog(@"连招 祁进 凭虚等待超时->跳过");
+                gQJReadyStart = 0;
+                XKECQiJinAdvance();
+            } else {
+                gQJNextAt = t + 0.020;
+            }
         }
         return;
     }
