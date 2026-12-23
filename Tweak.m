@@ -1971,6 +1971,26 @@ static const char *kXKECHelperLua =
 "  if ok3 and val~=nil then return val end\n"
 "  return -3\n"
 "end\n"
+"function __xke_qj_face2()\n"
+"  local o={}\n"
+"  local ok,info=pcall(function() return Lua2CS.AutoSelectEnemy(1965) end)\n"
+"  if not ok or not info then o[#o+1]='ase=err:'..tostring(info) end\n"
+"  if ok and info then\n"
+"    local tid=nil; pcall(function() tid=info.TargetID end)\n"
+"    local ang=nil; pcall(function() ang=info.angle end)\n"
+"    local dis=nil; pcall(function() dis=info.distance end)\n"
+"    o[#o+1]='ase=Tid='..tostring(tid)..' ang='..tostring(ang)..' dis='..tostring(dis)\n"
+"    local fb=nil; pcall(function() fb=Lua2CSData.GetMainCharacterFaceDirection() end)\n"
+"    o[#o+1]='fb='..tostring(fb)\n"
+"    if tid and tid~=0 then\n"
+"      local ok2,r2=pcall(function() Lua2CS.MainCharacterFaceTo(tid) end)\n"
+"      o[#o+1]='ft='..tostring(ok2)..':'..tostring(r2)\n"
+"    end\n"
+"    local fa=nil; pcall(function() fa=Lua2CSData.GetMainCharacterFaceDirection() end)\n"
+"    o[#o+1]='fa='..tostring(fa)\n"
+"  end\n"
+"  return table.concat(o,' ')\n"
+"end\n"
 "return 'defs-ok'";
 
 static NSArray *gXKECSeq = nil;
@@ -2163,7 +2183,10 @@ static void XKECTickQiJin(void) {
         XKECQiJinAdvance(); return;
     }
     if (![va hasPrefix:@"ready:"]) { gQJNextAt = t + 0.020; return; }
-    if (id == 1965) XKECQiJinFace("before2");
+    if (id == 1965) {
+        NSString *f2 = XKELuaStr(@"return __xke_qj_face2()");
+        XKELog(@"朝向探测[before2-ase] %@", f2 ?: @"nil");
+    }
     NSString *r = XKELuaStr([NSString stringWithFormat:@"return __xke_quick(%d,15)", id]);
     if (r.length && [r hasPrefix:@"ok:"]) {
         NSArray *p = [r componentsSeparatedByString:@":"];
