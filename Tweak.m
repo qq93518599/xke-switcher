@@ -1859,8 +1859,8 @@ static const char *kXKECHelperLua =
 "  if not ok or tostring(e)~='11009' then return 'wait' end\n"
 "  if s.bShowTriggerSkill==false then return 'wait' end\n"
 "  local a,r=pcall(function() s:OnPress(true) end)\n"
-"  if a then _G.__xke_qj_px=s end\n"
-"  return a and 'ok:px' or 'err'\n"
+"  if a then _G.__xke_qj_px=s; return 'ok:px' end\n"
+"  return 'err:'..tostring(r)\n"
 "end\n"
 "function __xke_qj_px_done()\n"
 "  local s=_G.__xke_qj_px; _G.__xke_qj_px=nil\n"
@@ -1873,26 +1873,9 @@ static const char *kXKECHelperLua =
 "  local a,id=pcall(function() return s.nCurrentSkillID end)\n"
 "  local b,tg=pcall(function() return s.bShowTriggerSkill end)\n"
 "  local c,sh=pcall(function() return s._bShowSkill end)\n"
-"  return tostring(a and id or '?')..',trig='..tostring(b and tg or '?')..',show='..tostring(c and sh or '?')\n"
-"end\n"
-"function __xke_qj_bar_reset()\n"
-"  _G.__xke_qj_barc=nil\n"
-"  return 'ok'\n"
-"end\n"
-"function __xke_qj_bar()\n"
-"  local c=_G.__xke_qj_barc\n"
-"  if c then\n"
-"    local ok,val=pcall(function() return c.value end)\n"
-"    if ok and val~=nil then return val end\n"
-"    _G.__xke_qj_barc=nil\n"
-"  end\n"
-"  local ok,v=pcall(function() return UINavigateHelper.FindViewByID(226) end)\n"
-"  if not ok or not v or not v.view then return -1 end\n"
-"  local ok2,arr=pcall(function() return v.view.transform:GetComponentsInChildren('UISlider',true) end)\n"
-"  if not ok2 or not arr or arr.Length==0 then return -2 end\n"
-"  local ok3,val=pcall(function() return arr[1].value end)\n"
-"  if ok3 and val~=nil then _G.__xke_qj_barc=arr[1]; return val end\n"
-"  return -3\n"
+"  local d,bc=pcall(function() return s.bInCD end)\n"
+"  local e,cd=pcall(function() return s._CountDownCache end)\n"
+"  return tostring(a and id or '?')..',trig='..tostring(b and tg or '?')..',show='..tostring(c and sh or '?')..',inCD='..tostring(d and bc or '?')..',cd='..tostring(e and cd or '?')\n"
 "end\n"
 "function __xke_bar()\n"
 "  local ok,v=pcall(function() return UINavigateHelper.FindViewByID(226) end)\n"
@@ -1937,6 +1920,7 @@ static double gQJBarStart = 0, gQJBarPrev = -1;
 static BOOL gQJBarHigh = NO;
 static int  gQJBarDropFrames = 0, gQJHoldMs = 0;
 static int  gQJWaitLogged = 0;
+static double gQJErrLogAt = 0;
 
 static void XKECQiJinLoadSeq(void) {
     if (gQJStage == 1)      gQJSeq = @[@11006, @1965, @11010, @1100401];        // 3→2→4→1
@@ -1948,7 +1932,6 @@ static void XKECQiJinEnterBar(int id) {
     if (id == 1100401) { // 1 技能读条到 0.085 打断接凭虚
         gQJBarPhase = YES; gQJBarStart = CFAbsoluteTimeGetCurrent();
         gQJBarId = id; gQJBarHigh = NO; gQJBarPrev = -1; gQJBarDropFrames = 0; gQJHoldMs = 0;
-        XKELuaStr(@"return __xke_qj_bar_reset()");
     } else if (id == 11006) { // 3 技能三连击后 0.9s
         gQJBarPhase = YES; gQJBarStart = CFAbsoluteTimeGetCurrent();
         gQJBarId = id; gQJBarPrev = -1; gQJBarDropFrames = 0; gQJHoldMs = 900;
@@ -1974,7 +1957,7 @@ static void XKECTickQiJin(void) {
     if (t < gQJNextAt) return;
     // 1) 读条/三连击等待：1 技能读到 0.085 打断读条直接接凭虚
     if (gQJBarPhase) {
-        NSString *bs = XKELuaStr(@"return tostring(__xke_qj_bar())");
+        NSString *bs = XKELuaStr(@"return tostring(__xke_bar())");
         double bv = bs.length ? [bs doubleValue] : -1;
         BOOL done = NO;
         if (gQJHoldMs > 0) {
@@ -2042,15 +2025,22 @@ static void XKECTickQiJin(void) {
             gQJStage = 1; XKECQiJinLoadSeq(); return;
         }
     }
-    // 4) 凭虚(11009) 槽7触发技能：等点亮再按
+    // 4) 凭虚(11009) 槽7触发技能：等点亮再按（按失败要退避，不能 30ms 连点刷 GCD）
     if (id == 11009) {
-        NSString *px = XKELuaStr(@"return __xke_qj_px()");
+        if (gQJReadyStart <= 0) gQJReadyStart = t;
+        double waited = t - gQJReadyStart;
+        NSString *px = (t >= gQJRepressAt) ? XKELuaStr(@"return __xke_qj_px()") : @"backoff";
         if (px.length && [px isEqualToString:@"ok:px"]) {
-            gQJCurId = 11009; gQJWaiting = YES; gQJWaitStart = t; gQJRepressAt = t + 0.400; gQJPre = 0;
+            gQJCurId = 11009; gQJWaiting = YES; gQJWaitStart = t; gQJRepressAt = t + 0.400; gQJPre = 0; gQJWaitLogged = 0;
             XKELog(@"连招 祁进 按下 凭虚");
         } else {
-            if (gQJReadyStart <= 0) gQJReadyStart = t;
-            double waited = t - gQJReadyStart;
+            if (px.length == 0 || ![px isEqualToString:@"wait"]) {
+                gQJRepressAt = t + 0.800;   // 按失败/异常退避，避免连点刷 GCD
+                if (t - gQJErrLogAt > 1.0) {
+                    gQJErrLogAt = t;
+                    XKELog(@"连招 祁进 凭虚按失败 %@", px.length > 200 ? [px substringToIndex:200] : (px ?: @"nil"));
+                }
+            }
             if (waited > 15.0) {
                 XKELog(@"连招 祁进 凭虚等待超时->跳过");
                 gQJReadyStart = 0;
@@ -2059,7 +2049,7 @@ static void XKECTickQiJin(void) {
                 if ((int)waited > gQJWaitLogged) {
                     gQJWaitLogged = (int)waited;
                     NSString *st = XKELuaStr(@"return __xke_qj_pxstate()");
-                    XKELog(@"连招 祁进 凭虚等待%ds slot7=%@", gQJWaitLogged, st ?: @"-");
+                    XKELog(@"连招 祁进 凭虚等待%ds slot7=%@ px=%@", gQJWaitLogged, st ?: @"-", px ?: @"-");
                 }
                 gQJNextAt = t + 0.030;
             }
