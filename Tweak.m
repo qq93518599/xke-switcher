@@ -2009,6 +2009,8 @@ static const char *kXKECHelperLua =
 "  return string.format('ok:%.3f,%.3f', h, v)\n"
 "end\n"
 "function __xke_qj_face()\n"
+"  local f0=nil\n"
+"  pcall(function() f0=Lua2CSData.GetMainCharacterFaceDirection() end)\n"
 "  local ang=nil\n"
 "  local a=nil\n"
 "  local oka=pcall(function() a=Lua2CS.AutoSelectEnemy(1965) end)\n"
@@ -2033,8 +2035,30 @@ static const char *kXKECHelperLua =
 "  end\n"
 "  if ang==nil then return 'noang' end\n"
 "  local ok,e=pcall(function() InputManager.FaceTo(ang+0.0, true) end)\n"
-"  if not ok then return 'err:'..tostring(e) end\n"
-"  return string.format('ok:%.1f', ang)\n"
+"  local f1=nil\n"
+"  pcall(function() f1=Lua2CSData.GetMainCharacterFaceDirection() end)\n"
+"  local uf=nil\n"
+"  pcall(function() uf=UIHelper and UIHelper.MainCharacterFaceTo end)\n"
+"  if not ok then return 'err:'..tostring(e)..string.format(' ang=%.1f f0=%.1f', ang, f0 or -999) end\n"
+"  return string.format('ok:%.1f f0=%.1f f1=%.1f uf=%s', ang, f0 or -999, f1 or -999, tostring(uf))\n"
+"end\n"
+"function __xke_qj_faceinfo()\n"
+"  local o={}\n"
+"  local f=nil; pcall(function() f=Lua2CSData.GetMainCharacterFaceDirection() end)\n"
+"  o[#o+1]='f='..string.format('%.1f', f or -999)\n"
+"  local p=nil; pcall(function() p=Lua2CSData.GetMainCharacterPosition() end)\n"
+"  local tx=nil; local tz=nil\n"
+"  local ok,ti=pcall(function() return SelectTargetHelper.GetEnemy(30) end)\n"
+"  if ok and ti and ti.SObject then\n"
+"    local ok2,tp=pcall(function() return ti.SObject.transform.position end)\n"
+"    if ok2 and tp then tx=tp.x; tz=tp.z end\n"
+"  end\n"
+"  if p and tx~=nil and tz~=nil then\n"
+"    local dx=tx-p.x; local dz=tz-p.z\n"
+"    local F=math.deg(math.atan(dx,dz))\n"
+"    o[#o+1]=string.format('F=%.1f dis=%.2f', F, math.sqrt(dx*dx+dz*dz))\n"
+"  else o[#o+1]='nopos' end\n"
+"  return table.concat(o,' ')\n"
 "end\n"
 "function __xke_qj_stopmove()\n"
 "  pcall(function() InputManager.StopMove() end)\n"
@@ -2229,6 +2253,10 @@ static void XKECTickQiJin(void) {
         XKECQiJinAdvance(); return;
     }
     if (![va hasPrefix:@"ready:"]) { gQJNextAt = t + 0.020; return; }
+    if (id == 1965 && gQJStage == 0) {
+        NSString *fi = XKELuaStr(@"return __xke_qj_faceinfo()");
+        XKELog(@"连招 祁进 按2前 %@", fi ?: @"nil");
+    }
     NSString *r = XKELuaStr([NSString stringWithFormat:@"return __xke_down(%d)", id]);
     if (r.length && [r hasPrefix:@"ok:"]) {
         // v215: 15ms 后松手放到主队列，不阻塞当前帧（按住时长与原来一致）
