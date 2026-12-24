@@ -2098,6 +2098,14 @@ static void XKECTickQiJin(void) {
         return;
     }
     int id = [gQJSeq[gQJIdx] intValue];
+    // 3) 走到 4(11010)：剩余 CD>5s 跳过（原逻辑保留）
+    if (id == 11010) {
+        NSString *va4 = XKECQiJinAvail(11010);
+        if ([va4 hasPrefix:@"cd:"] && [[va4 substringFromIndex:3] doubleValue] > 5.0) {
+            XKELog(@"连招 祁进 4剩余CD>5s->跳过4 (%@)", va4);
+            XKECQiJinAdvance(); return;
+        }
+    }
     // 4) 凭虚(11009) 槽7触发技能：等点亮再按（按失败要退避，不能 30ms 连点刷 GCD）
     if (id == 11009) {
         if (gQJReadyStart <= 0) gQJReadyStart = t;
