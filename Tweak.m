@@ -2021,7 +2021,7 @@ static NSArray *gXKECGaps = nil;
 static int gXKECIdx = 0, gXKECPhase = 0, gXKECCurId = 0;
 static double gXKECPre = 0, gXKECDownt = 0, gXKECTrigt = 0, gXKECNextAt = 0, gXKECBarStart = 0;
 static BOOL gXKECHasPending = NO, gXKECBarHigh = NO;
-static double gXKECBarThresh = 0.10;
+static double gXKECBarThresh = 0.20;
 static NSTimer *gXKECTimer = nil;
 // ---- v192 王遗风(kind=37) 模式：按 Android q20 实测的 wang_seq.py 逻辑移植 ----
 static BOOL gXKECWang = NO;
@@ -2058,7 +2058,7 @@ static void XKECQiJinLoadSeq(void) {
     gQJIdx = 0; gQJReadyStart = 0; gQJWaitLogged = 0;
 }
 static void XKECQiJinEnterBar(int id) {
-    if (id == 1100401) { // 1 技能读条到 0.02 打断接凭虚（安卓实测：0.085 会早 37-102ms，0.02 晚 37-51ms）
+    if (id == 1100401) { // 1 技能读条到 0.085 打断接凭虚
         gQJBarPhase = YES; gQJBarStart = CFAbsoluteTimeGetCurrent();
         gQJBarId = id; gQJBarHigh = NO; gQJBarPrev = -1; gQJBarDropFrames = 0; gQJHoldMs = 0;
     } else if (id == 11006) { // 3 技能三连击后 0.9s
@@ -2098,7 +2098,7 @@ static void XKECTickQiJin(void) {
         }
     }
     if (t < gQJNextAt) return;
-    // 1) 读条/三连击等待：1 技能读到 0.02 再按凭虚（不早于读条归零）
+    // 1) 读条/三连击等待：1 技能读到 0.085 打断读条直接接凭虚
     if (gQJBarPhase) {
         NSString *bs = XKELuaStr(@"return tostring(__xke_bar())");
         double bv = bs.length ? [bs doubleValue] : -1;
@@ -2106,12 +2106,12 @@ static void XKECTickQiJin(void) {
         if (gQJHoldMs > 0) {
             done = (t - gQJBarStart) * 1000.0 >= gQJHoldMs;
         } else {
-            if (bv > 0.02) gQJBarHigh = YES;
-            done = (gQJBarHigh && bv >= 0 && bv <= 0.02);
+            if (bv > 0.085) gQJBarHigh = YES;
+            done = (gQJBarHigh && bv >= 0 && bv <= 0.085);
         }
-        BOOL force = (!gQJHoldMs) && (t - gQJBarStart) > 2.95;
+        BOOL force = (!gQJHoldMs) && (t - gQJBarStart) > 2.7;
         if (done || force || (t - gQJBarStart) > 5.0) {
-            XKELog(@"连招 祁进 读条完成 id=%d v=%.3f%@", gQJBarId, bv, force ? @" (2.95s兜底)" : @"");
+            XKELog(@"连招 祁进 读条完成 id=%d v=%.3f%@", gQJBarId, bv, force ? @" (2.7s兜底)" : @"");
             gQJBarPhase = NO; gQJBarHigh = NO; gQJBarPrev = -1; gQJBarDropFrames = 0; gQJHoldMs = 0;
             gQJNextAt = t;
         }
@@ -2408,8 +2408,8 @@ static void XKECTick(void) {
             if (gXKECBarHigh && v >= 0 && v <= gXKECBarThresh) {
                 XKELog(@"连招 读条完成 %.3f -> 接 13519", v);
                 gXKECPhase = 1; gXKECNextAt = now;
-            } else if (now - gXKECBarStart > 2.4) {
-                XKELog(@"连招 读条2.4秒兜底(读数%.3f) -> 接 13519", v);
+            } else if (now - gXKECBarStart > 1.85) {
+                XKELog(@"连招 读条1.85秒兜底(读数%.3f) -> 接 13519", v);
                 gXKECPhase = 1; gXKECNextAt = now;
             } else if (now - gXKECBarStart > 3.5) {
                 XKELog(@"连招 读条超时 %.3f", v);
@@ -2521,10 +2521,10 @@ static void XKECStart(void) {
     NSMutableArray *gaps = [NSMutableArray array];
     for (NSUInteger i = 0; i < gXKECSeq.count; i++) [gaps addObject:@0];
     gXKECGaps = gaps;
-    // 读条阈值：可调参数 xke_combo_bar_thresh（默认 0.10；旧的 0.20/0.27 自动降到 0.10）
+    // 读条阈值：可调参数 xke_combo_bar_thresh（v196 默认 0.27；旧的 0.20 也自动升到 0.27）
     double bt = [[NSUserDefaults standardUserDefaults] doubleForKey:@"xke_combo_bar_thresh"];
-    if (bt <= 0.0 || bt > 1.0) bt = 0.10;
-    if (bt > 0.19 && bt < 0.29) bt = 0.10; // 旧默认 0.20/0.27 自动换成新默认 0.10
+    if (bt <= 0.0 || bt > 1.0) bt = 0.27;
+    if (bt > 0.195 && bt < 0.205) bt = 0.27;
     gXKECBarThresh = bt;
     NSString *r = nil;
     @try { r = XKELuaStr([NSString stringWithUTF8String:kXKECHelperLua]); } @catch (NSException *e) { r = [e reason]; }
