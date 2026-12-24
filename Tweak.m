@@ -2086,7 +2086,7 @@ static void XKECTickQiJin(void) {
     // 按住摇杆朝目标：每 60ms 重发一次（不打 StartMove），1.8s 安全阀防人物走开
     if (gQJJoy && t - gQJJoyAt >= 0.060) {
         gQJJoyAt = t;
-        if (t - gQJJoyStart > 1.8) {
+        if (t - gQJJoyStart > 1.5) {
             gQJJoy = NO;
             XKELuaStr(@"return __xke_qj_stopmove()");
             XKELog(@"连招 祁进 摇杆超时松开");
