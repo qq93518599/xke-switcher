@@ -857,22 +857,6 @@ static double gXKEDotLongAt = 0;
     if (xkeDrawerBox && XKEHitContains(pt, [xkeDrawerBox frame])) return;
     XKECloseDrawer();
 }
-- (void)cselSweepTap:(UIButton *)b {
-    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
-    NSString *cur = [ud stringForKey:@"xke_face_sweep"];
-    if (cur.length) [ud removeObjectForKey:@"xke_face_sweep"];
-    else [ud setObject:@"900,950,1000,1200,1500" forKey:@"xke_face_sweep"];
-    [ud synchronize];
-    XKEBuildComboSel();
-}
-- (void)cselTestTap:(UIButton *)b {
-    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
-    NSString *cur = [ud stringForKey:@"xke_test_seq"];
-    if (cur.length) [ud removeObjectForKey:@"xke_test_seq"];
-    else [ud setObject:@"11010,11006,1965" forKey:@"xke_test_seq"];
-    [ud synchronize];
-    XKEBuildComboSel();
-}
 - (void)cselTap:(UIButton *)b {
     if (b.tag == 100) {
         XKEComboFollowSet(!XKEComboFollowGet());
@@ -1987,100 +1971,6 @@ static const char *kXKECHelperLua =
 "  if ok3 and val~=nil then return val end\n"
 "  return -3\n"
 "end\n"
-"function __xke_qj_aim()\n"
-"  local h=nil; local v=nil\n"
-"  if type(_G.__xke_qj_hv)=='table' then h=_G.__xke_qj_hv[1]; v=_G.__xke_qj_hv[2] end\n"
-"  if h==nil or v==nil then\n"
-"    local p=nil\n"
-"    local okp=pcall(function() p=Lua2CSData.GetMainCharacterPosition() end)\n"
-"    if not okp or not p then return 'nopos' end\n"
-"    local tx=nil; local tz=nil\n"
-"    local ok3,a=pcall(function() return Lua2CS.AutoSelectEnemy(1965) end)\n"
-"    if ok3 and a then local ok4,ap=pcall(function() return a.Position end); if ok4 and ap then tx=ap.x; tz=ap.z end end\n"
-"    if tx==nil then\n"
-"      local ok,ti=pcall(function() return SelectTargetHelper.GetEnemy(30) end)\n"
-"      if ok and ti and ti.SObject then\n"
-"        local ok2,tp=pcall(function() return ti.SObject.transform.position end)\n"
-"        if ok2 and tp then tx=tp.x; tz=tp.z end\n"
-"      end\n"
-"    end\n"
-"    if tx~=nil and tz~=nil then\n"
-"      local dx=tx-p.x; local dz=tz-p.z\n"
-"      local n=math.sqrt(dx*dx+dz*dz)\n"
-"      if n<0.01 then return 'close' end\n"
-"      h=dx/n; v=dz/n\n"
-"    else\n"
-"      local okf,f=pcall(function() return Lua2CSData.GetMainCharacterFaceDirection() end)\n"
-"      if not okf or f==nil then return 'noenemy' end\n"
-"      local rad=math.rad(f+180)\n"
-"      h=math.sin(rad); v=math.cos(rad)\n"
-"    end\n"
-"    _G.__xke_qj_hv={h,v}\n"
-"    local okm,err=pcall(function() InputManager.Move(h+0.0, v+0.0) end)\n"
-"    if not okm then return 'err:'..tostring(err) end\n"
-"    return string.format('set:%.3f,%.3f', h, v)\n"
-"  end\n"
-"  local okm,err=pcall(function() InputManager.Move(h+0.0, v+0.0) end)\n"
-"  if not okm then return 'err:'..tostring(err) end\n"
-"  return string.format('ok:%.3f,%.3f', h, v)\n"
-"end\n"
-"function __xke_qj_face()\n"
-"  local f0=nil; pcall(function() f0=Lua2CSData.GetMainCharacterFaceDirection() end)\n"
-"  local ang=nil\n"
-"  local a=nil; local oka=pcall(function() a=Lua2CS.AutoSelectEnemy(1965) end)\n"
-"  if oka and a then local okx,x=pcall(function() return a.angle end); if okx and x~=nil then ang=x end end\n"
-"  if ang==nil then\n"
-"    local p=nil; local okp=pcall(function() p=Lua2CSData.GetMainCharacterPosition() end)\n"
-"    local tx=nil; local tz=nil\n"
-"    local ok,ti=pcall(function() return SelectTargetHelper.GetEnemy(30) end)\n"
-"    if ok and ti and ti.SObject then local ok2,tp=pcall(function() return ti.SObject.transform.position end); if ok2 and tp then tx=tp.x; tz=tp.z end end\n"
-"    if okp and p and tx~=nil and tz~=nil then ang=math.deg(math.atan(tx-p.x, tz-p.z))+180 end\n"
-"  end\n"
-"  if ang==nil then return 'noang' end\n"
-"  local tgt=ang+180.0\n"
-"  local ok,e=pcall(function() InputManager.FaceTo(tgt+0.0, true) end)\n"
-"  local f1=nil; pcall(function() f1=Lua2CSData.GetMainCharacterFaceDirection() end)\n"
-"  if not ok then return 'err:'..tostring(e)..string.format(' ang=%.1f turn=%.1f f0=%.1f', ang, tgt, f0 or -999) end\n"
-"  return string.format('ok:turn=%.1f ang=%.1f f0=%.1f f1=%.1f', tgt, ang, f0 or -999, f1 or -999)\n"
-"end\n"
-"function __xke_qj_faceinfo()\n"
-"  local o={}\n"
-"  local f=nil; pcall(function() f=Lua2CSData.GetMainCharacterFaceDirection() end)\n"
-"  if f==nil then f=-999 end\n"
-"  o[#o+1]=string.format('f=%.1f', f)\n"
-"  local ang=nil\n"
-"  local a=nil\n"
-"  local oka=pcall(function() a=Lua2CS.AutoSelectEnemy(1965) end)\n"
-"  if oka and a then\n"
-"    local okx,x=pcall(function() return a.angle end)\n"
-"    if okx and x~=nil then ang=x end\n"
-"  end\n"
-"  local tx=nil; local tz=nil\n"
-"  local p=nil; pcall(function() p=Lua2CSData.GetMainCharacterPosition() end)\n"
-"  if ang==nil and p and oka and a then\n"
-"    local okp,ap=pcall(function() return a.Position end)\n"
-"    if okp and ap then ang=math.deg(math.atan(ap.x-p.x, ap.z-p.z))+180 end\n"
-"  end\n"
-"  if ang==nil then\n"
-"    local ok,ti=pcall(function() return SelectTargetHelper.GetEnemy(30) end)\n"
-"    if ok and ti and ti.SObject then\n"
-"      local ok2,tp=pcall(function() return ti.SObject.transform.position end)\n"
-"      if ok2 and tp then tx=tp.x; tz=tp.z end\n"
-"    end\n"
-"    if p and tx~=nil and tz~=nil then ang=math.deg(math.atan(tx-p.x, tz-p.z))+180 end\n"
-"  end\n"
-"  if ang==nil then o[#o+1]='ang=nil' else\n"
-"    local d=math.abs(f-ang); if d>180 then d=360-d end\n"
-"    o[#o+1]=string.format('ang=%.1f d=%.0f', ang, d)\n"
-"  end\n"
-"  return table.concat(o,' ')\n"
-"end\n"
-"function __xke_qj_stopmove()\n"
-"  pcall(function() InputManager.StopMove() end)\n"
-"  pcall(function() InputManager.Move(0.0, 0.0) end)\n"
-"  _G.__xke_qj_hv=nil\n"
-"  return 'ok'\n"
-"end\n"
 "return 'defs-ok'";
 
 static NSArray *gXKECSeq = nil;
@@ -2115,46 +2005,27 @@ static BOOL gQJBarHigh = NO;
 static int  gQJBarDropFrames = 0, gQJHoldMs = 0;
 static int  gQJWaitLogged = 0;
 static double gQJErrLogAt = 0;
-static double gQJFaceAt = 0;     // v217: 43 路径 3 触发后 850ms 调一次 FaceTo（只转朝向，不走路）
-static double gQJFaceProbeAt = 0; // v220: 诊断采样
-static double gQJFaceProbeEnd = 0;
-static BOOL gQJTest = NO;          // v221: 测试循环（xke_test_seq）
-static NSArray *gQJTestSeq = nil;
-static double gQJTestGap = 1.2;
-static BOOL gQJSweep = NO;            // v223: 转向时机扫描
-static NSArray *gQJSweepMs = nil;
-static int gQJSweepIdx = 0;
-static double gQJSweepCallAt = 0, gQJSweepNextSample = 0, gQJSweepEnd = 0;
-static BOOL gQJSweepCalled = NO;
 
 static void XKECQiJinLoadSeq(void) {
-    if (gQJSweep) { gQJSeq = @[@11010, @11006]; gQJIdx = 0; gQJReadyStart = 0; gQJWaitLogged = 0; return; }
-    if (gQJTest && gQJTestSeq.count) { gQJSeq = gQJTestSeq; gQJIdx = 0; gQJReadyStart = 0; gQJWaitLogged = 0; return; }
-    if (gQJStage == 1)      gQJSeq = @[@11006, @1965, @11010, @1100401];        // 3→2→4→1
-    else if (gQJStage == 2) gQJSeq = @[@11009, @11006, @1965, @11010, @1100401]; // 凭虚→3→2→4→1
-    else                    gQJSeq = @[@1965, @1100401, @11009, @11010, @11006]; // 2→1→凭虚→4→3
+    // v226: 2→1 起手，然后一直 凭虚→3→2→4→1（不再有 4→3→2 路径）
+    if (gQJStage == 2) gQJSeq = @[@11009, @11006, @1965, @11010, @1100401]; // 凭虚→3→2→4→1
+    else               gQJSeq = @[@1965, @1100401];                          // 起手 2→1
     gQJIdx = 0; gQJReadyStart = 0; gQJWaitLogged = 0;
 }
 static void XKECQiJinEnterBar(int id) {
     if (id == 1100401) { // 1 技能读条到 0.085 打断接凭虚
         gQJBarPhase = YES; gQJBarStart = CFAbsoluteTimeGetCurrent();
         gQJBarId = id; gQJBarHigh = NO; gQJBarPrev = -1; gQJBarDropFrames = 0; gQJHoldMs = 0;
-    } else if (id == 11006) { // v224: 43 路径(BASE) 1.05s（0.95s 先 FaceTo，留 ~100ms 生效）；3241 路径原 0.9s
+    } else if (id == 11006) { // 3 技能三连击后 0.9s
         gQJBarPhase = YES; gQJBarStart = CFAbsoluteTimeGetCurrent();
-        gQJBarId = id; gQJBarPrev = -1; gQJBarDropFrames = 0; gQJHoldMs = (gQJStage == 0) ? 1100 : 900;
+        gQJBarId = id; gQJBarPrev = -1; gQJBarDropFrames = 0; gQJHoldMs = 900;
     }
 }
 static void XKECQiJinAdvance(void) {
     gQJWaiting = NO; gQJCurId = 0; gQJIdx++; gQJReadyStart = 0; gQJWaitLogged = 0;
     if (gQJIdx >= (int)gQJSeq.count) {
-        if (gQJTest) {
-            gQJIdx = 0;
-            gQJNextAt = CFAbsoluteTimeGetCurrent() + gQJTestGap;
-            return;
-        }
-        // 3241 段打完（1 之后）进入并始终留在凭虚环，不回 2→1 空等
-        int next = (gQJStage == 0) ? 0 : 2;
-        gQJStage = next;
+        // 起手 2→1 打完 → 进 凭虚→3→2→4→1；此后一直是它
+        gQJStage = 2;
         XKECQiJinLoadSeq();
     }
     gQJNextAt = CFAbsoluteTimeGetCurrent();
@@ -2166,39 +2037,6 @@ static NSString *XKECQiJinAvail(int id) {
 static void XKECTickQiJin(void) {
     if (!gXKEComboRunning || !gQJSeq.count) return;
     NSTimeInterval t = CFAbsoluteTimeGetCurrent();
-    if (gQJSweep && gQJSweepCallAt > 0) {
-        if (!gQJSweepCalled && t >= gQJSweepCallAt) {
-            gQJSweepCalled = YES;
-            NSString *fr = XKELuaStr(@"return __xke_qj_face()");
-            XKELog(@"转向扫描 调用 delay=%.0f %@", [[gQJSweepMs objectAtIndex:gQJSweepIdx] doubleValue], fr ?: @"nil");
-            gQJSweepNextSample = t;
-        }
-        if (gQJSweepCalled && t >= gQJSweepNextSample) {
-            gQJSweepNextSample = t + 0.050;
-            NSString *fi = XKELuaStr(@"return __xke_qj_faceinfo()");
-            XKELog(@"转向扫描 采样 delay=%.0f %@", [[gQJSweepMs objectAtIndex:gQJSweepIdx] doubleValue], fi ?: @"nil");
-        }
-        if (t >= gQJSweepEnd) {
-            XKELog(@"转向扫描 结束 delay=%.0f", [[gQJSweepMs objectAtIndex:gQJSweepIdx] doubleValue]);
-            gQJSweepCallAt = 0; gQJSweepCalled = NO;
-            gQJSweepIdx = (gQJSweepIdx + 1) % (int)gQJSweepMs.count;
-            gQJNextAt = t + 1.2;
-        }
-        return;
-    }
-    if (gQJFaceAt > 0 && t >= gQJFaceAt) {
-        gQJFaceAt = 0;
-        NSString *fr = XKELuaStr(@"return __xke_qj_face()");
-        XKELog(@"连招 祁进 转向 %@", fr ?: @"nil");
-        gQJFaceProbeAt = t + 0.050;   // 转向后 50ms 起采样（只到 0.30s，避免干扰按 2）
-        gQJFaceProbeEnd = t + 0.300;
-    }
-    if (gQJFaceProbeAt > 0 && t >= gQJFaceProbeAt) {
-        gQJFaceProbeAt = t + 0.050;
-        NSString *fi = XKELuaStr(@"return __xke_qj_faceinfo()");
-        XKELog(@"连招 祁进 转向后采样 %@", fi ?: @"nil");
-        if (t >= gQJFaceProbeEnd) { gQJFaceProbeAt = 0; gQJFaceProbeEnd = 0; }
-    }
     if (t < gQJNextAt) return;
     // 1) 读条/三连击等待：1 技能读到 0.085 打断读条直接接凭虚
     if (gQJBarPhase) {
@@ -2246,15 +2084,6 @@ static void XKECTickQiJin(void) {
         if (trig && ((![c hasPrefix:@"cd:"]) || ([[c substringFromIndex:3] doubleValue] - gQJPre) >= 1.0)) {
             XKELuaStr(@"return __xke_up()");
             XKELog(@"连招 祁进 触发 %d %@", gQJCurId, c);
-            if (gQJSweep && gQJCurId == 11006) {
-                double ms = [[gQJSweepMs objectAtIndex:gQJSweepIdx] doubleValue];
-                gQJSweepCallAt = t + ms / 1000.0;
-                gQJSweepEnd = gQJSweepCallAt + 2.0;
-                gQJSweepCalled = NO;
-                XKELog(@"转向扫描 开始 delay=%.0f", ms);
-                XKECQiJinAdvance(); return;
-            }
-            if (gQJCurId == 11006 && gQJStage == 0) { gQJFaceAt = t + 0.960; gQJFaceProbeAt = 0; }   // v224: 0.95s 锁已放开再 FaceTo(ang+180)
             XKECQiJinEnterBar(gQJCurId); XKECQiJinAdvance(); return;
         }
         if (t >= gQJRepressAt) {
@@ -2269,18 +2098,6 @@ static void XKECTickQiJin(void) {
         return;
     }
     int id = [gQJSeq[gQJIdx] intValue];
-    // 3) 走到 4(11010)：剩余 CD>5s 跳过；主链 4 在 CD 切 3241
-    if (id == 11010) {
-        NSString *va4 = XKECQiJinAvail(11010);
-        if ([va4 hasPrefix:@"cd:"] && [[va4 substringFromIndex:3] doubleValue] > 5.0) {
-            XKELog(@"连招 祁进 4剩余CD>5s->跳过4 (%@)", va4);
-            XKECQiJinAdvance(); return;
-        }
-        if (!gQJTest && gQJStage == 0 && ![va4 hasPrefix:@"ready:"]) {
-            XKELog(@"连招 祁进 4在CD->切3241 (%@)", va4);
-            gQJStage = 1; XKECQiJinLoadSeq(); return;
-        }
-    }
     // 4) 凭虚(11009) 槽7触发技能：等点亮再按（按失败要退避，不能 30ms 连点刷 GCD）
     if (id == 11009) {
         if (gQJReadyStart <= 0) gQJReadyStart = t;
@@ -2321,10 +2138,6 @@ static void XKECTickQiJin(void) {
         XKECQiJinAdvance(); return;
     }
     if (![va hasPrefix:@"ready:"]) { gQJNextAt = t + 0.020; return; }
-    if (id == 1965 && gQJStage == 0) {
-        NSString *fi = XKELuaStr(@"return __xke_qj_faceinfo()");
-        XKELog(@"连招 祁进 按2前 %@", fi ?: @"nil");
-    }
     NSString *r = XKELuaStr([NSString stringWithFormat:@"return __xke_down(%d)", id]);
     if (r.length && [r hasPrefix:@"ok:"]) {
         // v215: 15ms 后松手放到主队列，不阻塞当前帧（按住时长与原来一致）
@@ -2617,31 +2430,6 @@ static void XKECStart(void) {
     gXKECWang = (kind == 37);
     gXKECQiJin = (kind == 10);
     if (gXKECQiJin) {
-        gQJTest = NO; gQJTestSeq = nil; gQJSweep = NO; gQJSweepMs = nil; gQJSweepIdx = 0; gQJSweepCallAt = 0;
-        NSString *sw = [[NSUserDefaults standardUserDefaults] stringForKey:@"xke_face_sweep"];
-        if (sw.length) {
-            NSMutableArray *arr = [NSMutableArray array];
-            for (NSString *seg in [sw componentsSeparatedByString:@","]) {
-                double v = [seg doubleValue];
-                if (v > 0) [arr addObject:@(v)];
-            }
-            if (arr.count) { gQJSweepMs = arr; gQJSweep = YES; gQJTest = YES; }
-        }
-        NSString *ts = nil;
-        NSString *tf = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/xke_test_seq.txt"];
-        if ([[NSFileManager defaultManager] fileExistsAtPath:tf]) {
-            ts = [NSString stringWithContentsOfFile:tf encoding:NSUTF8StringEncoding error:nil];
-            ts = [ts stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-        }
-        if (!ts.length) ts = [[NSUserDefaults standardUserDefaults] stringForKey:@"xke_test_seq"];
-        if (ts.length) {
-            NSMutableArray *arr = [NSMutableArray array];
-            for (NSString *seg in [ts componentsSeparatedByString:@","]) {
-                int v = [seg intValue];
-                if (v > 0) [arr addObject:@(v)];
-            }
-            if (arr.count) { gQJTestSeq = arr; gQJTest = YES; }
-        }
         gQJStage = 0; gQJIdx = 0; gQJWaiting = NO; gQJCurId = 0;
         gQJBarPhase = NO; gQJBarHigh = NO; gQJBarPrev = -1; gQJBarDropFrames = 0; gQJHoldMs = 0;
         gQJNextAt = CFAbsoluteTimeGetCurrent();
@@ -2680,8 +2468,6 @@ static void XKECStart(void) {
         }
     }
     XKELog(@"★ 自定义连招开始（kind=%d 步数=%lu 读条<=%.2f）", kind, (unsigned long)gXKECSeq.count, gXKECBarThresh);
-    if (gQJTest) XKELog(@"连招 测试循环 序列=%@ 每步间隔=%.1fs", gQJTestSeq, gQJTestGap);
-    if (gQJSweep) XKELog(@"转向扫描 已开启 档位=%@", gQJSweepMs);
 }
 
 static void XKECStop(void) {
@@ -2917,7 +2703,7 @@ static void XKEBuildComboSel(void) {
 
     NSArray *kinds = XKEComboKinds();
     CGFloat pw = MIN(320, sf.size.width - 24), rowH = MIN(48, (sf.size.height - 120) / (kinds.count + 2));
-    CGFloat ph = 44 + (3 + kinds.count) * rowH + 10;
+    CGFloat ph = 44 + (1 + kinds.count) * rowH + 10;
     CGFloat x0 = (sf.size.width - pw) / 2, y0 = (sf.size.height - ph) / 2;
     UIView *box = [[UIView alloc] initWithFrame:CGRectMake(x0, y0, pw, ph)];
     box.backgroundColor = [UIColor colorWithRed:0.08 green:0.09 blue:0.13 alpha:0.98];
@@ -2982,38 +2768,6 @@ static void XKEBuildComboSel(void) {
         [rn addTarget:xkeHelper action:@selector(cselRename:) forControlEvents:UIControlEventTouchUpInside];
         [box addSubview:rn];
     }
-    // v222: 测试循环（4→3→2 单次释放，排查转向用）
-    NSString *tseq = [[NSUserDefaults standardUserDefaults] stringForKey:@"xke_test_seq"];
-    BOOL ton = (tseq.length > 0);
-    CGFloat tyy = 40 + (kinds.count + 1) * rowH;
-    UIButton *tb = [UIButton buttonWithType:UIButtonTypeSystem];
-    [tb setFrame:CGRectMake(10, tyy, pw-20, 44)];
-    [tb setBackgroundColor:[UIColor colorWithWhite:0.15 alpha:0.95]];
-    [[tb layer] setCornerRadius:6];
-    [[tb layer] setBorderColor:[UIColor colorWithRed:0.9 green:0.55 blue:0.2 alpha:1].CGColor];
-    [[tb layer] setBorderWidth:1];
-    [tb setTitle:[NSString stringWithFormat:@"%@ 测试循环 4→3→2（单次）", ton ? @"✓" : @"○"] forState:UIControlStateNormal];
-    [tb setTitleColor:(ton ? [UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1] : [UIColor whiteColor]) forState:UIControlStateNormal];
-    [tb.titleLabel setFont:[UIFont boldSystemFontOfSize:15]];
-    tb.tag = 200;
-    [tb addTarget:xkeHelper action:@selector(cselTestTap:) forControlEvents:UIControlEventTouchUpInside];
-    [box addSubview:tb];
-    // v223: 转向时机扫描
-    NSString *sws = [[NSUserDefaults standardUserDefaults] stringForKey:@"xke_face_sweep"];
-    BOOL son = (sws.length > 0);
-    CGFloat syy = 40 + (kinds.count + 2) * rowH;
-    UIButton *sb = [UIButton buttonWithType:UIButtonTypeSystem];
-    [sb setFrame:CGRectMake(10, syy, pw-20, 44)];
-    [sb setBackgroundColor:[UIColor colorWithWhite:0.15 alpha:0.95]];
-    [[sb layer] setCornerRadius:6];
-    [[sb layer] setBorderColor:[UIColor colorWithRed:0.9 green:0.55 blue:0.2 alpha:1].CGColor];
-    [[sb layer] setBorderWidth:1];
-    [sb setTitle:[NSString stringWithFormat:@"%@ 转向扫描 900/950/1000/1200/1500ms", son ? @"✓" : @"○"] forState:UIControlStateNormal];
-    [sb setTitleColor:(son ? [UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1] : [UIColor whiteColor]) forState:UIControlStateNormal];
-    [sb.titleLabel setFont:[UIFont boldSystemFontOfSize:13]];
-    sb.tag = 201;
-    [sb addTarget:xkeHelper action:@selector(cselSweepTap:) forControlEvents:UIControlEventTouchUpInside];
-    [box addSubview:sb];
 }
 
 static void XKEBuildComboRename(int kind) {
