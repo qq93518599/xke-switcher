@@ -2101,6 +2101,8 @@ static int  gQJBarDropFrames = 0, gQJHoldMs = 0;
 static int  gQJWaitLogged = 0;
 static double gQJErrLogAt = 0;
 static double gQJFaceAt = 0;     // v217: 43 路径 3 触发后 850ms 调一次 FaceTo（只转朝向，不走路）
+static double gQJFaceProbeAt = 0; // v220: 诊断采样
+static double gQJFaceProbeEnd = 0;
 
 static void XKECQiJinLoadSeq(void) {
     if (gQJStage == 1)      gQJSeq = @[@11006, @1965, @11010, @1100401];        // 3→2→4→1
@@ -2138,6 +2140,14 @@ static void XKECTickQiJin(void) {
         gQJFaceAt = 0;
         NSString *fr = XKELuaStr(@"return __xke_qj_face()");
         XKELog(@"连招 祁进 转向 %@", fr ?: @"nil");
+        gQJFaceProbeAt = t + 0.050;   // 转向后 50ms 起采样
+        gQJFaceProbeEnd = t + 2.0;
+    }
+    if (gQJFaceProbeAt > 0 && t >= gQJFaceProbeAt) {
+        gQJFaceProbeAt = t + 0.100;
+        NSString *fi = XKELuaStr(@"return __xke_qj_faceinfo()");
+        XKELog(@"连招 祁进 转向后采样 %@", fi ?: @"nil");
+        if (t >= gQJFaceProbeEnd) { gQJFaceProbeAt = 0; gQJFaceProbeEnd = 0; }
     }
     if (t < gQJNextAt) return;
     // 1) 读条/三连击等待：1 技能读到 0.085 打断读条直接接凭虚
@@ -2186,7 +2196,7 @@ static void XKECTickQiJin(void) {
         if (trig && ((![c hasPrefix:@"cd:"]) || ([[c substringFromIndex:3] doubleValue] - gQJPre) >= 1.0)) {
             XKELuaStr(@"return __xke_up()");
             XKELog(@"连招 祁进 触发 %d %@", gQJCurId, c);
-            if (gQJCurId == 11006 && gQJStage == 0) gQJFaceAt = t + 0.850;   // v217: 43 路径转向
+            if (gQJCurId == 11006 && gQJStage == 0) { gQJFaceAt = t + 0.850; gQJFaceProbeAt = 0; }   // v217: 43 路径转向
             XKECQiJinEnterBar(gQJCurId); XKECQiJinAdvance(); return;
         }
         if (t >= gQJRepressAt) {
