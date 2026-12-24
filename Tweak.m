@@ -2025,55 +2025,54 @@ static const char *kXKECHelperLua =
 "  return string.format('ok:%.3f,%.3f', h, v)\n"
 "end\n"
 "function __xke_qj_face()\n"
-"  local f0=nil\n"
-"  pcall(function() f0=Lua2CSData.GetMainCharacterFaceDirection() end)\n"
+"  local f0=nil; pcall(function() f0=Lua2CSData.GetMainCharacterFaceDirection() end)\n"
+"  local ang=nil\n"
+"  local a=nil; local oka=pcall(function() a=Lua2CS.AutoSelectEnemy(1965) end)\n"
+"  if oka and a then local okx,x=pcall(function() return a.angle end); if okx and x~=nil then ang=x end end\n"
+"  if ang==nil then\n"
+"    local p=nil; local okp=pcall(function() p=Lua2CSData.GetMainCharacterPosition() end)\n"
+"    local tx=nil; local tz=nil\n"
+"    local ok,ti=pcall(function() return SelectTargetHelper.GetEnemy(30) end)\n"
+"    if ok and ti and ti.SObject then local ok2,tp=pcall(function() return ti.SObject.transform.position end); if ok2 and tp then tx=tp.x; tz=tp.z end end\n"
+"    if okp and p and tx~=nil and tz~=nil then ang=math.deg(math.atan(tx-p.x, tz-p.z))+180 end\n"
+"  end\n"
+"  if ang==nil then return 'noang' end\n"
+"  local tgt=ang+180.0\n"
+"  local ok,e=pcall(function() InputManager.FaceTo(tgt+0.0, true) end)\n"
+"  local f1=nil; pcall(function() f1=Lua2CSData.GetMainCharacterFaceDirection() end)\n"
+"  if not ok then return 'err:'..tostring(e)..string.format(' ang=%.1f turn=%.1f f0=%.1f', ang, tgt, f0 or -999) end\n"
+"  return string.format('ok:turn=%.1f ang=%.1f f0=%.1f f1=%.1f', tgt, ang, f0 or -999, f1 or -999)\n"
+"end\n"
+"function __xke_qj_faceinfo()\n"
+"  local o={}\n"
+"  local f=nil; pcall(function() f=Lua2CSData.GetMainCharacterFaceDirection() end)\n"
+"  if f==nil then f=-999 end\n"
+"  o[#o+1]=string.format('f=%.1f', f)\n"
 "  local ang=nil\n"
 "  local a=nil\n"
 "  local oka=pcall(function() a=Lua2CS.AutoSelectEnemy(1965) end)\n"
 "  if oka and a then\n"
-"    local okang,x=pcall(function() return a.angle end)\n"
-"    if okang and x~=nil then ang=x end\n"
+"    local okx,x=pcall(function() return a.angle end)\n"
+"    if okx and x~=nil then ang=x end\n"
+"  end\n"
+"  local tx=nil; local tz=nil\n"
+"  local p=nil; pcall(function() p=Lua2CSData.GetMainCharacterPosition() end)\n"
+"  if ang==nil and p and oka and a then\n"
+"    local okp,ap=pcall(function() return a.Position end)\n"
+"    if okp and ap then ang=math.deg(math.atan(ap.x-p.x, ap.z-p.z))+180 end\n"
 "  end\n"
 "  if ang==nil then\n"
-"    local p=nil\n"
-"    local okp=pcall(function() p=Lua2CSData.GetMainCharacterPosition() end)\n"
-"    local tx=nil; local tz=nil\n"
 "    local ok,ti=pcall(function() return SelectTargetHelper.GetEnemy(30) end)\n"
 "    if ok and ti and ti.SObject then\n"
 "      local ok2,tp=pcall(function() return ti.SObject.transform.position end)\n"
 "      if ok2 and tp then tx=tp.x; tz=tp.z end\n"
 "    end\n"
-"    if okp and p and tx~=nil and tz~=nil then\n"
-"      local dx=tx-p.x; local dz=tz-p.z\n"
-"      local F=math.deg(math.atan(dx,dz))\n"
-"      ang=F+180\n"
-"    end\n"
+"    if p and tx~=nil and tz~=nil then ang=math.deg(math.atan(tx-p.x, tz-p.z))+180 end\n"
 "  end\n"
-"  if ang==nil then return 'noang' end\n"
-"  local ok,e=pcall(function() InputManager.FaceTo(ang+0.0, true) end)\n"
-"  local f1=nil\n"
-"  pcall(function() f1=Lua2CSData.GetMainCharacterFaceDirection() end)\n"
-"  local uf=nil\n"
-"  pcall(function() uf=UIHelper and UIHelper.MainCharacterFaceTo end)\n"
-"  if not ok then return 'err:'..tostring(e)..string.format(' ang=%.1f f0=%.1f', ang, f0 or -999) end\n"
-"  return string.format('ok:%.1f f0=%.1f f1=%.1f uf=%s', ang, f0 or -999, f1 or -999, tostring(uf))\n"
-"end\n"
-"function __xke_qj_faceinfo()\n"
-"  local o={}\n"
-"  local f=nil; pcall(function() f=Lua2CSData.GetMainCharacterFaceDirection() end)\n"
-"  o[#o+1]='f='..string.format('%.1f', f or -999)\n"
-"  local p=nil; pcall(function() p=Lua2CSData.GetMainCharacterPosition() end)\n"
-"  local tx=nil; local tz=nil\n"
-"  local ok,ti=pcall(function() return SelectTargetHelper.GetEnemy(30) end)\n"
-"  if ok and ti and ti.SObject then\n"
-"    local ok2,tp=pcall(function() return ti.SObject.transform.position end)\n"
-"    if ok2 and tp then tx=tp.x; tz=tp.z end\n"
+"  if ang==nil then o[#o+1]='ang=nil' else\n"
+"    local d=math.abs(f-ang); if d>180 then d=360-d end\n"
+"    o[#o+1]=string.format('ang=%.1f d=%.0f', ang, d)\n"
 "  end\n"
-"  if p and tx~=nil and tz~=nil then\n"
-"    local dx=tx-p.x; local dz=tz-p.z\n"
-"    local F=math.deg(math.atan(dx,dz))\n"
-"    o[#o+1]=string.format('F=%.1f dis=%.2f', F, math.sqrt(dx*dx+dz*dz))\n"
-"  else o[#o+1]='nopos' end\n"
 "  return table.concat(o,' ')\n"
 "end\n"
 "function __xke_qj_stopmove()\n"
@@ -2140,9 +2139,9 @@ static void XKECQiJinEnterBar(int id) {
     if (id == 1100401) { // 1 技能读条到 0.085 打断接凭虚
         gQJBarPhase = YES; gQJBarStart = CFAbsoluteTimeGetCurrent();
         gQJBarId = id; gQJBarHigh = NO; gQJBarPrev = -1; gQJBarDropFrames = 0; gQJHoldMs = 0;
-    } else if (id == 11006) { // 3 技能三连击后 0.9s
+    } else if (id == 11006) { // v224: 43 路径(BASE) 1.05s（0.95s 先 FaceTo，留 ~100ms 生效）；3241 路径原 0.9s
         gQJBarPhase = YES; gQJBarStart = CFAbsoluteTimeGetCurrent();
-        gQJBarId = id; gQJBarPrev = -1; gQJBarDropFrames = 0; gQJHoldMs = 900;
+        gQJBarId = id; gQJBarPrev = -1; gQJBarDropFrames = 0; gQJHoldMs = (gQJStage == 0) ? 1100 : 900;
     }
 }
 static void XKECQiJinAdvance(void) {
@@ -2191,11 +2190,11 @@ static void XKECTickQiJin(void) {
         gQJFaceAt = 0;
         NSString *fr = XKELuaStr(@"return __xke_qj_face()");
         XKELog(@"连招 祁进 转向 %@", fr ?: @"nil");
-        gQJFaceProbeAt = t + 0.050;   // 转向后 50ms 起采样
-        gQJFaceProbeEnd = t + 2.0;
+        gQJFaceProbeAt = t + 0.050;   // 转向后 50ms 起采样（只到 0.30s，避免干扰按 2）
+        gQJFaceProbeEnd = t + 0.300;
     }
     if (gQJFaceProbeAt > 0 && t >= gQJFaceProbeAt) {
-        gQJFaceProbeAt = t + 0.100;
+        gQJFaceProbeAt = t + 0.050;
         NSString *fi = XKELuaStr(@"return __xke_qj_faceinfo()");
         XKELog(@"连招 祁进 转向后采样 %@", fi ?: @"nil");
         if (t >= gQJFaceProbeEnd) { gQJFaceProbeAt = 0; gQJFaceProbeEnd = 0; }
@@ -2247,7 +2246,7 @@ static void XKECTickQiJin(void) {
         if (trig && ((![c hasPrefix:@"cd:"]) || ([[c substringFromIndex:3] doubleValue] - gQJPre) >= 1.0)) {
             XKELuaStr(@"return __xke_up()");
             XKELog(@"连招 祁进 触发 %d %@", gQJCurId, c);
-            if (gQJSweep) {
+            if (gQJSweep && gQJCurId == 11006) {
                 double ms = [[gQJSweepMs objectAtIndex:gQJSweepIdx] doubleValue];
                 gQJSweepCallAt = t + ms / 1000.0;
                 gQJSweepEnd = gQJSweepCallAt + 2.0;
@@ -2255,7 +2254,7 @@ static void XKECTickQiJin(void) {
                 XKELog(@"转向扫描 开始 delay=%.0f", ms);
                 XKECQiJinAdvance(); return;
             }
-            if (gQJCurId == 11006 && gQJStage == 0) { gQJFaceAt = t + 0.850; gQJFaceProbeAt = 0; }   // v217: 43 路径转向
+            if (gQJCurId == 11006 && gQJStage == 0) { gQJFaceAt = t + 0.960; gQJFaceProbeAt = 0; }   // v224: 0.95s 锁已放开再 FaceTo(ang+180)
             XKECQiJinEnterBar(gQJCurId); XKECQiJinAdvance(); return;
         }
         if (t >= gQJRepressAt) {
