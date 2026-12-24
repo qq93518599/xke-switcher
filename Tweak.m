@@ -2007,9 +2007,9 @@ static int  gQJWaitLogged = 0;
 static double gQJErrLogAt = 0;
 
 static void XKECQiJinLoadSeq(void) {
-    // v226: 2→1 起手，然后一直 凭虚→3→2→4→1（不再有 4→3→2 路径）
+    // v226: 3→2→1 起手，然后一直 凭虚→3→2→4→1（不再有 4→3→2 路径）
     if (gQJStage == 2) gQJSeq = @[@11009, @11006, @1965, @11010, @1100401]; // 凭虚→3→2→4→1
-    else               gQJSeq = @[@1965, @1100401];                          // 起手 2→1
+    else               gQJSeq = @[@11006, @1965, @1100401];                  // 起手 3→2→1
     gQJIdx = 0; gQJReadyStart = 0; gQJWaitLogged = 0;
 }
 static void XKECQiJinEnterBar(int id) {
