@@ -857,6 +857,14 @@ static double gXKEDotLongAt = 0;
     if (xkeDrawerBox && XKEHitContains(pt, [xkeDrawerBox frame])) return;
     XKECloseDrawer();
 }
+- (void)cselTestTap:(UIButton *)b {
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    NSString *cur = [ud stringForKey:@"xke_test_seq"];
+    if (cur.length) [ud removeObjectForKey:@"xke_test_seq"];
+    else [ud setObject:@"11010,11006,1965" forKey:@"xke_test_seq"];
+    [ud synchronize];
+    XKEBuildComboSel();
+}
 - (void)cselTap:(UIButton *)b {
     if (b.tag == 100) {
         XKEComboFollowSet(!XKEComboFollowGet());
@@ -2858,7 +2866,7 @@ static void XKEBuildComboSel(void) {
 
     NSArray *kinds = XKEComboKinds();
     CGFloat pw = MIN(320, sf.size.width - 24), rowH = MIN(48, (sf.size.height - 120) / (kinds.count + 2));
-    CGFloat ph = 44 + (1 + kinds.count) * rowH + 10;
+    CGFloat ph = 44 + (2 + kinds.count) * rowH + 10;
     CGFloat x0 = (sf.size.width - pw) / 2, y0 = (sf.size.height - ph) / 2;
     UIView *box = [[UIView alloc] initWithFrame:CGRectMake(x0, y0, pw, ph)];
     box.backgroundColor = [UIColor colorWithRed:0.08 green:0.09 blue:0.13 alpha:0.98];
@@ -2923,6 +2931,22 @@ static void XKEBuildComboSel(void) {
         [rn addTarget:xkeHelper action:@selector(cselRename:) forControlEvents:UIControlEventTouchUpInside];
         [box addSubview:rn];
     }
+    // v222: 测试循环（4→3→2 单次释放，排查转向用）
+    NSString *tseq = [[NSUserDefaults standardUserDefaults] stringForKey:@"xke_test_seq"];
+    BOOL ton = (tseq.length > 0);
+    CGFloat tyy = 40 + (kinds.count + 1) * rowH;
+    UIButton *tb = [UIButton buttonWithType:UIButtonTypeSystem];
+    [tb setFrame:CGRectMake(10, tyy, pw-20, 44)];
+    [tb setBackgroundColor:[UIColor colorWithWhite:0.15 alpha:0.95]];
+    [[tb layer] setCornerRadius:6];
+    [[tb layer] setBorderColor:[UIColor colorWithRed:0.9 green:0.55 blue:0.2 alpha:1].CGColor];
+    [[tb layer] setBorderWidth:1];
+    [tb setTitle:[NSString stringWithFormat:@"%@ 测试循环 4→3→2（单次）", ton ? @"✓" : @"○"] forState:UIControlStateNormal];
+    [tb setTitleColor:(ton ? [UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1] : [UIColor whiteColor]) forState:UIControlStateNormal];
+    [tb.titleLabel setFont:[UIFont boldSystemFontOfSize:15]];
+    tb.tag = 200;
+    [tb addTarget:xkeHelper action:@selector(cselTestTap:) forControlEvents:UIControlEventTouchUpInside];
+    [box addSubview:tb];
 }
 
 static void XKEBuildComboRename(int kind) {
