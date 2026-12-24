@@ -2083,7 +2083,7 @@ static NSString *XKECQiJinAvail(int id) {
 static void XKECTickQiJin(void) {
     if (!gXKEComboRunning || !gQJSeq.count) return;
     NSTimeInterval t = CFAbsoluteTimeGetCurrent();
-    // 按住摇杆朝目标：每 60ms 重发一次（不打 StartMove），1.8s 安全阀防人物走开
+    // 按住摇杆朝目标：每 60ms 重发一次（不打 StartMove），2.2s 安全阀防人物走开
     if (gQJJoy && t - gQJJoyAt >= 0.060) {
         gQJJoyAt = t;
         if (t - gQJJoyStart > 2.2) {
