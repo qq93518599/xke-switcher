@@ -1979,14 +1979,14 @@ static const char *kXKECHelperLua =
 "    local okp=pcall(function() p=Lua2CSData.GetMainCharacterPosition() end)\n"
 "    if not okp or not p then return 'nopos' end\n"
 "    local tx=nil; local tz=nil\n"
-"    local ok,ti=pcall(function() return SelectTargetHelper.GetEnemy(30) end)\n"
-"    if ok and ti and ti.SObject then\n"
-"      local ok2,tp=pcall(function() return ti.SObject.transform.position end)\n"
-"      if ok2 and tp then tx=tp.x; tz=tp.z end\n"
-"    end\n"
+"    local ok3,a=pcall(function() return Lua2CS.AutoSelectEnemy(1965) end)\n"
+"    if ok3 and a then local ok4,ap=pcall(function() return a.Position end); if ok4 and ap then tx=ap.x; tz=ap.z end end\n"
 "    if tx==nil then\n"
-"      local ok3,a=pcall(function() return Lua2CS.AutoSelectEnemy(1965) end)\n"
-"      if ok3 and a then local ok4,ap=pcall(function() return a.Position end); if ok4 and ap then tx=ap.x; tz=ap.z end end\n"
+"      local ok,ti=pcall(function() return SelectTargetHelper.GetEnemy(30) end)\n"
+"      if ok and ti and ti.SObject then\n"
+"        local ok2,tp=pcall(function() return ti.SObject.transform.position end)\n"
+"        if ok2 and tp then tx=tp.x; tz=tp.z end\n"
+"      end\n"
 "    end\n"
 "    if tx~=nil and tz~=nil then\n"
 "      local dx=tx-p.x; local dz=tz-p.z\n"
@@ -2007,6 +2007,17 @@ static const char *kXKECHelperLua =
 "  local okm,err=pcall(function() InputManager.Move(h+0.0, v+0.0) end)\n"
 "  if not okm then return 'err:'..tostring(err) end\n"
 "  return string.format('ok:%.3f,%.3f', h, v)\n"
+"end\n"
+"function __xke_qj_face()\n"
+"  local a=nil\n"
+"  local oka=pcall(function() a=Lua2CS.AutoSelectEnemy(1965) end)\n"
+"  if not oka or not a then return 'noang' end\n"
+"  local ang=nil\n"
+"  local okang=pcall(function() ang=a.angle end)\n"
+"  if not okang or ang==nil then return 'noang' end\n"
+"  local ok,e=pcall(function() InputManager.FaceTo(ang+0.0, true) end)\n"
+"  if not ok then return 'err:'..tostring(e) end\n"
+"  return string.format('ok:%.1f', ang)\n"
 "end\n"
 "function __xke_qj_stopmove()\n"
 "  pcall(function() InputManager.StopMove() end)\n"
@@ -2048,8 +2059,7 @@ static BOOL gQJBarHigh = NO;
 static int  gQJBarDropFrames = 0, gQJHoldMs = 0;
 static int  gQJWaitLogged = 0;
 static double gQJErrLogAt = 0;
-static BOOL gQJJoy = NO;       // 按住摇杆朝目标（安卓实测：按 2 时朝向偏差 160°→20°）
-static double gQJJoyAt = 0, gQJJoyStart = 0;
+static double gQJFaceAt = 0;     // v217: 43 路径 3 触发后 850ms 调一次 FaceTo（只转朝向，不走路）
 
 static void XKECQiJinLoadSeq(void) {
     if (gQJStage == 1)      gQJSeq = @[@11006, @1965, @11010, @1100401];        // 3→2→4→1
@@ -2083,19 +2093,10 @@ static NSString *XKECQiJinAvail(int id) {
 static void XKECTickQiJin(void) {
     if (!gXKEComboRunning || !gQJSeq.count) return;
     NSTimeInterval t = CFAbsoluteTimeGetCurrent();
-    // 按住摇杆朝目标：每 60ms 重发一次（不打 StartMove），2.2s 安全阀防人物走开
-    if (gQJJoy && t - gQJJoyAt >= 0.060) {
-        gQJJoyAt = t;
-        if (t - gQJJoyStart > 2.2) {
-            gQJJoy = NO;
-            XKELuaStr(@"return __xke_qj_stopmove()");
-            XKELog(@"连招 祁进 摇杆超时松开");
-        } else {
-            NSString *ja = XKELuaStr(@"return __xke_qj_aim()");
-            if (ja.length && ([ja hasPrefix:@"err"] || [ja isEqualToString:@"noenemy"] || [ja isEqualToString:@"nopos"])) {
-                if (t - gQJErrLogAt > 1.0) { gQJErrLogAt = t; XKELog(@"连招 祁进 摇杆 %@", ja); }
-            }
-        }
+    if (gQJFaceAt > 0 && t >= gQJFaceAt) {
+        gQJFaceAt = 0;
+        NSString *fr = XKELuaStr(@"return __xke_qj_face()");
+        XKELog(@"连招 祁进 转向 %@", fr ?: @"nil");
     }
     if (t < gQJNextAt) return;
     // 1) 读条/三连击等待：1 技能读到 0.085 打断读条直接接凭虚
@@ -2144,13 +2145,7 @@ static void XKECTickQiJin(void) {
         if (trig && ((![c hasPrefix:@"cd:"]) || ([[c substringFromIndex:3] doubleValue] - gQJPre) >= 1.0)) {
             XKELuaStr(@"return __xke_up()");
             XKELog(@"连招 祁进 触发 %d %@", gQJCurId, c);
-            // 仅 BASE 段的 43 路径需要（用户反馈 324 路径方向本来就正常）
-            BOOL startJoy = (gQJCurId == 11010 && gQJStage == 0);
-            if (startJoy && !gQJJoy) {
-                gQJJoy = YES; gQJJoyAt = t; gQJJoyStart = t;
-                NSString *ja = XKELuaStr(@"return __xke_qj_aim()");
-                XKELog(@"连招 祁进 摇杆开始 %d %@", gQJCurId, ja ?: @"nil");
-            }
+            if (gQJCurId == 11006 && gQJStage == 0) gQJFaceAt = t + 0.850;   // v217: 43 路径转向
             XKECQiJinEnterBar(gQJCurId); XKECQiJinAdvance(); return;
         }
         if (t >= gQJRepressAt) {
@@ -2217,11 +2212,6 @@ static void XKECTickQiJin(void) {
         XKECQiJinAdvance(); return;
     }
     if (![va hasPrefix:@"ready:"]) { gQJNextAt = t + 0.020; return; }
-    if (id == 1965 && gQJJoy) {
-        gQJJoy = NO;
-        XKELuaStr(@"return __xke_qj_stopmove()");
-        XKELog(@"连招 祁进 摇杆松开");
-    }
     NSString *r = XKELuaStr([NSString stringWithFormat:@"return __xke_down(%d)", id]);
     if (r.length && [r hasPrefix:@"ok:"]) {
         // v215: 15ms 后松手放到主队列，不阻塞当前帧（按住时长与原来一致）
@@ -2562,7 +2552,6 @@ static void XKECStop(void) {
     BOOL wh = gWHolding, wpa = gWPA, qjw = gQJWaiting;
     int qjid = gQJCurId;
     gWHolding = NO; gWPA = NO; gQJWaiting = NO;
-    if (gQJJoy) { gQJJoy = NO; XKELuaStr(@"return __xke_qj_stopmove()"); }
     dispatch_async(dispatch_get_main_queue(), ^{
         if (wh) { XKELuaStr(@"return __xke_release()"); }
         if (wpa) { XKELuaStr(@"return __xke_pa_up()"); }
