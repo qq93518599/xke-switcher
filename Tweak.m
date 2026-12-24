@@ -1971,44 +1971,48 @@ static const char *kXKECHelperLua =
 "  if ok3 and val~=nil then return val end\n"
 "  return -3\n"
 "end\n"
-"function __xke_qj_face2()\n"
-"  local o={}\n"
-"  local function face() local f=nil; pcall(function() f=Lua2CSData.GetMainCharacterFaceDirection() end); return tostring(f) end\n"
-"  o[#o+1]='f0='..face()\n"
-"  o[#o+1]='globs='..type(SkillOnekeyMacroHelper)..','..type(SelectTargetHelper)..','..type(InputManager)..','..type(Lua_InputManager)\n"
-"  local tid=nil\n"
-"  local okb,b=pcall(function() return Lua2CS.GetOnSameLineBossID() end)\n"
-"  o[#o+1]='boss='..tostring(okb)..':'..tostring(b)\n"
-"  if okb and b and b~=0 then tid=b end\n"
-"  local okt,sos=pcall(function() return SkillOnekeyMacroHelper.GetTargets() end)\n"
-"  if not okt then o[#o+1]='gt=err:'..tostring(sos)\n"
-"  else\n"
-"    local n=0; local first=nil\n"
-"    pcall(function()\n"
-"      if type(sos)=='table' then for _,v in pairs(sos) do local id=nil; pcall(function() id=v.ObjectID end); if not id and type(v)=='table' then pcall(function() id=v.ObjectID end) end; if id then n=n+1; if not first then first=id end end end\n"
-"    end)\n"
-"    o[#o+1]='gt=n='..n..' first='..tostring(first)\n"
-"    if first and not tid then tid=first end\n"
+"function __xke_qj_aim()\n"
+"  local h=nil; local v=nil\n"
+"  if type(_G.__xke_qj_hv)=='table' then h=_G.__xke_qj_hv[1]; v=_G.__xke_qj_hv[2] end\n"
+"  if h==nil or v==nil then\n"
+"    local p=nil\n"
+"    local okp=pcall(function() p=Lua2CSData.GetMainCharacterPosition() end)\n"
+"    if not okp or not p then return 'nopos' end\n"
+"    local tx=nil; local tz=nil\n"
+"    local ok,ti=pcall(function() return SelectTargetHelper.GetEnemy(30) end)\n"
+"    if ok and ti and ti.SObject then\n"
+"      local ok2,tp=pcall(function() return ti.SObject.transform.position end)\n"
+"      if ok2 and tp then tx=tp.x; tz=tp.z end\n"
+"    end\n"
+"    if tx==nil then\n"
+"      local ok3,a=pcall(function() return Lua2CS.AutoSelectEnemy(1965) end)\n"
+"      if ok3 and a then local ok4,ap=pcall(function() return a.Position end); if ok4 and ap then tx=ap.x; tz=ap.z end end\n"
+"    end\n"
+"    if tx~=nil and tz~=nil then\n"
+"      local dx=tx-p.x; local dz=tz-p.z\n"
+"      local n=math.sqrt(dx*dx+dz*dz)\n"
+"      if n<0.01 then return 'close' end\n"
+"      h=dx/n; v=dz/n\n"
+"    else\n"
+"      local okf,f=pcall(function() return Lua2CSData.GetMainCharacterFaceDirection() end)\n"
+"      if not okf or f==nil then return 'noenemy' end\n"
+"      local rad=math.rad(f+180)\n"
+"      h=math.sin(rad); v=math.cos(rad)\n"
+"    end\n"
+"    _G.__xke_qj_hv={h,v}\n"
+"    local okm,err=pcall(function() InputManager.Move(h+0.0, v+0.0) end)\n"
+"    if not okm then return 'err:'..tostring(err) end\n"
+"    return string.format('set:%.3f,%.3f', h, v)\n"
 "  end\n"
-"  local oke,ti=pcall(function() return SelectTargetHelper.GetEnemy(30) end)\n"
-"  if not oke then o[#o+1]='en=err:'..tostring(ti)\n"
-"  else\n"
-"    local id=nil; pcall(function() id=ti.SObject.ObjectID end)\n"
-"    o[#o+1]='en='..tostring(id)..' score='..tostring(ti and ti.Score)\n"
-"    if id and id~=0 and not tid then tid=id end\n"
-"  end\n"
-"  local okm,mt=pcall(function() return Lua2CS.GetOnekeyMacroTarget(1965) end)\n"
-"  if not okm then o[#o+1]='omt=err:'..tostring(mt)\n"
-"  else\n"
-"    local keys={}; pcall(function() if type(mt)=='table' then for k,v in pairs(mt) do if #keys<8 then keys[#keys+1]=tostring(k)..'='..tostring(v) end end end end)\n"
-"    o[#o+1]='omt='..tostring(mt)..' {'..table.concat(keys,',')..'}'\n"
-"  end\n"
-"  o[#o+1]='tid='..tostring(tid)\n"
-"  if tid and tid~=0 then\n"
-"    local ok2,r2=pcall(function() Lua2CS.MainCharacterFaceTo(tid) end)\n"
-"    o[#o+1]='ft='..tostring(ok2)..':'..tostring(r2)..' f1='..face()\n"
-"  end\n"
-"  return table.concat(o,' ')\n"
+"  local okm,err=pcall(function() InputManager.Move(h+0.0, v+0.0) end)\n"
+"  if not okm then return 'err:'..tostring(err) end\n"
+"  return string.format('ok:%.3f,%.3f', h, v)\n"
+"end\n"
+"function __xke_qj_stopmove()\n"
+"  pcall(function() InputManager.StopMove() end)\n"
+"  pcall(function() InputManager.Move(0.0, 0.0) end)\n"
+"  _G.__xke_qj_hv=nil\n"
+"  return 'ok'\n"
 "end\n"
 "return 'defs-ok'";
 
@@ -2044,6 +2048,8 @@ static BOOL gQJBarHigh = NO;
 static int  gQJBarDropFrames = 0, gQJHoldMs = 0;
 static int  gQJWaitLogged = 0;
 static double gQJErrLogAt = 0;
+static BOOL gQJJoy = NO;       // 按住摇杆朝目标（安卓实测：按 2 时朝向偏差 160°→20°）
+static double gQJJoyAt = 0, gQJJoyStart = 0;
 
 static void XKECQiJinLoadSeq(void) {
     if (gQJStage == 1)      gQJSeq = @[@11006, @1965, @11010, @1100401];        // 3→2→4→1
@@ -2070,16 +2076,6 @@ static void XKECQiJinAdvance(void) {
     }
     gQJNextAt = CFAbsoluteTimeGetCurrent();
 }
-// 朝向探测（只读）：返回朝向/选中目标/接口可用性
-static void XKECQiJinFace(const char *tag) {
-    NSString *r = XKELuaStr(@"local o={} "
-        "pcall(function() o[#o+1]='face='..tostring(Lua2CSData and Lua2CSData.GetMainCharacterFaceDirection and Lua2CSData.GetMainCharacterFaceDirection()) end) "
-        "pcall(function() o[#o+1]='sel='..tostring(Lua2CS and Lua2CS.GetSelectUserID and Lua2CS.GetSelectUserID()) end) "
-        "pcall(function() o[#o+1]='last='..tostring(Lua2CS and Lua2CS.GetLastSelectUserID and Lua2CS.GetLastSelectUserID()) end) "
-        "pcall(function() o[#o+1]='l2csdata='..type(Lua2CSData)..' faceto='..type(Lua2CS and Lua2CS.MainCharacterFaceTo)..' afs='..type(Lua2CS and Lua2CS.AutoSelectEnemy)..' bst='..type(Lua2CS and Lua2CS.EnableSkillBestTarget)..' inp='..type(InputManager and InputManager.FaceTo) end) "
-        "return table.concat(o,' ')");
-    XKELog(@"朝向探测[%s] %@", tag, r ?: @"nil");
-}
 static NSString *XKECQiJinAvail(int id) {
     NSString *r = XKELuaStr([NSString stringWithFormat:@"return __xke_qj_avail(%d)", id]);
     return (r.length) ? r : @"";
@@ -2087,6 +2083,20 @@ static NSString *XKECQiJinAvail(int id) {
 static void XKECTickQiJin(void) {
     if (!gXKEComboRunning || !gQJSeq.count) return;
     NSTimeInterval t = CFAbsoluteTimeGetCurrent();
+    // 按住摇杆朝目标：每 60ms 重发一次（不打 StartMove），1.8s 安全阀防人物走开
+    if (gQJJoy && t - gQJJoyAt >= 0.060) {
+        gQJJoyAt = t;
+        if (t - gQJJoyStart > 1.8) {
+            gQJJoy = NO;
+            XKELuaStr(@"return __xke_qj_stopmove()");
+            XKELog(@"连招 祁进 摇杆超时松开");
+        } else {
+            NSString *ja = XKELuaStr(@"return __xke_qj_aim()");
+            if (ja.length && ([ja hasPrefix:@"err"] || [ja isEqualToString:@"noenemy"] || [ja isEqualToString:@"nopos"])) {
+                if (t - gQJErrLogAt > 1.0) { gQJErrLogAt = t; XKELog(@"连招 祁进 摇杆 %@", ja); }
+            }
+        }
+    }
     if (t < gQJNextAt) return;
     // 1) 读条/三连击等待：1 技能读到 0.085 打断读条直接接凭虚
     if (gQJBarPhase) {
@@ -2134,7 +2144,13 @@ static void XKECTickQiJin(void) {
         if (trig && ((![c hasPrefix:@"cd:"]) || ([[c substringFromIndex:3] doubleValue] - gQJPre) >= 1.0)) {
             XKELuaStr(@"return __xke_up()");
             XKELog(@"连招 祁进 触发 %d %@", gQJCurId, c);
-            if (gQJCurId == 11010) XKECQiJinFace("after4");
+            // 43 段：4 冲刺后角色背对目标 → 4 触发即开始拉摇杆；其余段（3→2 无 4）：3 触发开始
+            BOOL startJoy = (gQJCurId == 11010 && gQJStage == 0) || (gQJCurId == 11006 && gQJStage != 0);
+            if (startJoy && !gQJJoy) {
+                gQJJoy = YES; gQJJoyAt = t; gQJJoyStart = t;
+                NSString *ja = XKELuaStr(@"return __xke_qj_aim()");
+                XKELog(@"连招 祁进 摇杆开始 %d %@", gQJCurId, ja ?: @"nil");
+            }
             XKECQiJinEnterBar(gQJCurId); XKECQiJinAdvance(); return;
         }
         if (t >= gQJRepressAt) {
@@ -2160,7 +2176,6 @@ static void XKECTickQiJin(void) {
             XKELog(@"连招 祁进 4在CD->切3241 (%@)", va4);
             gQJStage = 1; XKECQiJinLoadSeq(); return;
         }
-        XKECQiJinFace("before4");
     }
     // 4) 凭虚(11009) 槽7触发技能：等点亮再按（按失败要退避，不能 30ms 连点刷 GCD）
     if (id == 11009) {
@@ -2202,9 +2217,10 @@ static void XKECTickQiJin(void) {
         XKECQiJinAdvance(); return;
     }
     if (![va hasPrefix:@"ready:"]) { gQJNextAt = t + 0.020; return; }
-    if (id == 1965) {
-        NSString *f2 = XKELuaStr(@"return __xke_qj_face2()");
-        XKELog(@"朝向探测[before2-ase] %@", f2 ?: @"nil");
+    if (id == 1965 && gQJJoy) {
+        gQJJoy = NO;
+        XKELuaStr(@"return __xke_qj_stopmove()");
+        XKELog(@"连招 祁进 摇杆松开");
     }
     NSString *r = XKELuaStr([NSString stringWithFormat:@"return __xke_quick(%d,15)", id]);
     if (r.length && [r hasPrefix:@"ok:"]) {
@@ -2541,6 +2557,7 @@ static void XKECStop(void) {
     BOOL wh = gWHolding, wpa = gWPA, qjw = gQJWaiting;
     int qjid = gQJCurId;
     gWHolding = NO; gWPA = NO; gQJWaiting = NO;
+    if (gQJJoy) { gQJJoy = NO; XKELuaStr(@"return __xke_qj_stopmove()"); }
     dispatch_async(dispatch_get_main_queue(), ^{
         if (wh) { XKELuaStr(@"return __xke_release()"); }
         if (wpa) { XKELuaStr(@"return __xke_pa_up()"); }
