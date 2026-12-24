@@ -2144,8 +2144,8 @@ static void XKECTickQiJin(void) {
         if (trig && ((![c hasPrefix:@"cd:"]) || ([[c substringFromIndex:3] doubleValue] - gQJPre) >= 1.0)) {
             XKELuaStr(@"return __xke_up()");
             XKELog(@"连招 祁进 触发 %d %@", gQJCurId, c);
-            // 43 段：4 冲刺后角色背对目标 → 4 触发即开始拉摇杆；其余段（3→2 无 4）：3 触发开始
-            BOOL startJoy = (gQJCurId == 11010 && gQJStage == 0) || (gQJCurId == 11006 && gQJStage != 0);
+            // 仅 BASE 段的 43 路径需要（用户反馈 324 路径方向本来就正常）
+            BOOL startJoy = (gQJCurId == 11010 && gQJStage == 0);
             if (startJoy && !gQJJoy) {
                 gQJJoy = YES; gQJJoyAt = t; gQJJoyStart = t;
                 NSString *ja = XKELuaStr(@"return __xke_qj_aim()");
