@@ -1972,41 +1972,34 @@ static const char *kXKECHelperLua =
 "  return -3\n"
 "end\n"
 "function __xke_qj_aim()\n"
+"  local p=nil\n"
+"  local okp=pcall(function() p=Lua2CSData.GetMainCharacterPosition() end)\n"
+"  if not okp or not p then return 'nopos' end\n"
+"  local tx=nil; local tz=nil\n"
+"  local ok,ti=pcall(function() return SelectTargetHelper.GetEnemy(30) end)\n"
+"  if ok and ti and ti.SObject then\n"
+"    local ok2,tp=pcall(function() return ti.SObject.transform.position end)\n"
+"    if ok2 and tp then tx=tp.x; tz=tp.z end\n"
+"  end\n"
+"  if tx==nil then\n"
+"    local ok3,a=pcall(function() return Lua2CS.AutoSelectEnemy(1965) end)\n"
+"    if ok3 and a then local ok4,ap=pcall(function() return a.Position end); if ok4 and ap then tx=ap.x; tz=ap.z end end\n"
+"  end\n"
 "  local h=nil; local v=nil\n"
-"  if type(_G.__xke_qj_hv)=='table' then h=_G.__xke_qj_hv[1]; v=_G.__xke_qj_hv[2] end\n"
-"  if h==nil or v==nil then\n"
-"    local p=nil\n"
-"    local okp=pcall(function() p=Lua2CSData.GetMainCharacterPosition() end)\n"
-"    if not okp or not p then return 'nopos' end\n"
-"    local tx=nil; local tz=nil\n"
-"    local ok,ti=pcall(function() return SelectTargetHelper.GetEnemy(30) end)\n"
-"    if ok and ti and ti.SObject then\n"
-"      local ok2,tp=pcall(function() return ti.SObject.transform.position end)\n"
-"      if ok2 and tp then tx=tp.x; tz=tp.z end\n"
-"    end\n"
-"    if tx==nil then\n"
-"      local ok3,a=pcall(function() return Lua2CS.AutoSelectEnemy(1965) end)\n"
-"      if ok3 and a then local ok4,ap=pcall(function() return a.Position end); if ok4 and ap then tx=ap.x; tz=ap.z end end\n"
-"    end\n"
-"    if tx~=nil and tz~=nil then\n"
-"      local dx=tx-p.x; local dz=tz-p.z\n"
-"      local n=math.sqrt(dx*dx+dz*dz)\n"
-"      if n<0.01 then return 'close' end\n"
-"      h=dx/n; v=dz/n\n"
-"    else\n"
-"      local okf,f=pcall(function() return Lua2CSData.GetMainCharacterFaceDirection() end)\n"
-"      if not okf or f==nil then return 'noenemy' end\n"
-"      local rad=math.rad(f+180)\n"
-"      h=math.sin(rad); v=math.cos(rad)\n"
-"    end\n"
-"    _G.__xke_qj_hv={h,v}\n"
-"    local okm,err=pcall(function() InputManager.Move(h+0.0, v+0.0) end)\n"
-"    if not okm then return 'err:'..tostring(err) end\n"
-"    return string.format('set:%.3f,%.3f', h, v)\n"
+"  if tx~=nil and tz~=nil then\n"
+"    local dx=tx-p.x; local dz=tz-p.z\n"
+"    local n=math.sqrt(dx*dx+dz*dz)\n"
+"    if n<0.01 then return 'close' end\n"
+"    h=dx/n; v=dz/n\n"
+"  else\n"
+"    local okf,f=pcall(function() return Lua2CSData.GetMainCharacterFaceDirection() end)\n"
+"    if not okf or f==nil then return 'noenemy' end\n"
+"    local rad=math.rad(f+180)\n"
+"    h=math.sin(rad); v=math.cos(rad)\n"
 "  end\n"
 "  local okm,err=pcall(function() InputManager.Move(h+0.0, v+0.0) end)\n"
 "  if not okm then return 'err:'..tostring(err) end\n"
-"  return string.format('ok:%.3f,%.3f', h, v)\n"
+"  return string.format('set:%.3f,%.3f', h, v)\n"
 "end\n"
 "function __xke_qj_stopmove()\n"
 "  pcall(function() InputManager.StopMove() end)\n"
@@ -2222,8 +2215,11 @@ static void XKECTickQiJin(void) {
         XKELuaStr(@"return __xke_qj_stopmove()");
         XKELog(@"连招 祁进 摇杆松开");
     }
-    NSString *r = XKELuaStr([NSString stringWithFormat:@"return __xke_quick(%d,15)", id]);
+    NSString *r = XKELuaStr([NSString stringWithFormat:@"return __xke_down(%d)", id]);
     if (r.length && [r hasPrefix:@"ok:"]) {
+        // v215: 15ms 后松手放到主队列，不阻塞当前帧（按住时长与原来一致）
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.015 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{ XKELuaStr(@"return __xke_up()"); });
         NSArray *p = [r componentsSeparatedByString:@":"];
         gQJPre = p.count >= 3 ? [p[2] doubleValue] : 0;
         gQJCurId = id; gQJWaiting = YES; gQJWaitStart = t; gQJRepressAt = t + 0.400;
@@ -2320,8 +2316,10 @@ static void XKECTickWang(void) {
         return;
     }
     // 3) 按技能
-    NSString *r = XKELuaStr([NSString stringWithFormat:@"return __xke_quick(%d,15)", id]);
+    NSString *r = XKELuaStr([NSString stringWithFormat:@"return __xke_down(%d)", id]);
     if (r.length && [r hasPrefix:@"ok:"]) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.015 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{ XKELuaStr(@"return __xke_up()"); });
         NSArray *p = [r componentsSeparatedByString:@":"];
         gWPre = p.count >= 3 ? [p[2] doubleValue] : 0;
         gWCurId = id; gWTrigStart = t; gWPendStart = t;
