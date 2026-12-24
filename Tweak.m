@@ -2103,8 +2103,12 @@ static double gQJErrLogAt = 0;
 static double gQJFaceAt = 0;     // v217: 43 路径 3 触发后 850ms 调一次 FaceTo（只转朝向，不走路）
 static double gQJFaceProbeAt = 0; // v220: 诊断采样
 static double gQJFaceProbeEnd = 0;
+static BOOL gQJTest = NO;          // v221: 测试循环（xke_test_seq）
+static NSArray *gQJTestSeq = nil;
+static double gQJTestGap = 1.2;
 
 static void XKECQiJinLoadSeq(void) {
+    if (gQJTest && gQJTestSeq.count) { gQJSeq = gQJTestSeq; gQJIdx = 0; gQJReadyStart = 0; gQJWaitLogged = 0; return; }
     if (gQJStage == 1)      gQJSeq = @[@11006, @1965, @11010, @1100401];        // 3→2→4→1
     else if (gQJStage == 2) gQJSeq = @[@11009, @11006, @1965, @11010, @1100401]; // 凭虚→3→2→4→1
     else                    gQJSeq = @[@1965, @1100401, @11009, @11010, @11006]; // 2→1→凭虚→4→3
@@ -2122,6 +2126,11 @@ static void XKECQiJinEnterBar(int id) {
 static void XKECQiJinAdvance(void) {
     gQJWaiting = NO; gQJCurId = 0; gQJIdx++; gQJReadyStart = 0; gQJWaitLogged = 0;
     if (gQJIdx >= (int)gQJSeq.count) {
+        if (gQJTest) {
+            gQJIdx = 0;
+            gQJNextAt = CFAbsoluteTimeGetCurrent() + gQJTestGap;
+            return;
+        }
         // 3241 段打完（1 之后）进入并始终留在凭虚环，不回 2→1 空等
         int next = (gQJStage == 0) ? 0 : 2;
         gQJStage = next;
@@ -2218,7 +2227,7 @@ static void XKECTickQiJin(void) {
             XKELog(@"连招 祁进 4剩余CD>5s->跳过4 (%@)", va4);
             XKECQiJinAdvance(); return;
         }
-        if (gQJStage == 0 && ![va4 hasPrefix:@"ready:"]) {
+        if (!gQJTest && gQJStage == 0 && ![va4 hasPrefix:@"ready:"]) {
             XKELog(@"连招 祁进 4在CD->切3241 (%@)", va4);
             gQJStage = 1; XKECQiJinLoadSeq(); return;
         }
@@ -2559,6 +2568,22 @@ static void XKECStart(void) {
     gXKECWang = (kind == 37);
     gXKECQiJin = (kind == 10);
     if (gXKECQiJin) {
+        gQJTest = NO; gQJTestSeq = nil;
+        NSString *ts = nil;
+        NSString *tf = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/xke_test_seq.txt"];
+        if ([[NSFileManager defaultManager] fileExistsAtPath:tf]) {
+            ts = [NSString stringWithContentsOfFile:tf encoding:NSUTF8StringEncoding error:nil];
+            ts = [ts stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        }
+        if (!ts.length) ts = [[NSUserDefaults standardUserDefaults] stringForKey:@"xke_test_seq"];
+        if (ts.length) {
+            NSMutableArray *arr = [NSMutableArray array];
+            for (NSString *seg in [ts componentsSeparatedByString:@","]) {
+                int v = [seg intValue];
+                if (v > 0) [arr addObject:@(v)];
+            }
+            if (arr.count) { gQJTestSeq = arr; gQJTest = YES; }
+        }
         gQJStage = 0; gQJIdx = 0; gQJWaiting = NO; gQJCurId = 0;
         gQJBarPhase = NO; gQJBarHigh = NO; gQJBarPrev = -1; gQJBarDropFrames = 0; gQJHoldMs = 0;
         gQJNextAt = CFAbsoluteTimeGetCurrent();
@@ -2597,6 +2622,7 @@ static void XKECStart(void) {
         }
     }
     XKELog(@"★ 自定义连招开始（kind=%d 步数=%lu 读条<=%.2f）", kind, (unsigned long)gXKECSeq.count, gXKECBarThresh);
+    if (gQJTest) XKELog(@"连招 测试循环 序列=%@ 每步间隔=%.1fs", gQJTestSeq, gQJTestGap);
 }
 
 static void XKECStop(void) {
