@@ -857,6 +857,14 @@ static double gXKEDotLongAt = 0;
     if (xkeDrawerBox && XKEHitContains(pt, [xkeDrawerBox frame])) return;
     XKECloseDrawer();
 }
+- (void)cselSweepTap:(UIButton *)b {
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    NSString *cur = [ud stringForKey:@"xke_face_sweep"];
+    if (cur.length) [ud removeObjectForKey:@"xke_face_sweep"];
+    else [ud setObject:@"900,950,1000,1200,1500" forKey:@"xke_face_sweep"];
+    [ud synchronize];
+    XKEBuildComboSel();
+}
 - (void)cselTestTap:(UIButton *)b {
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
     NSString *cur = [ud stringForKey:@"xke_test_seq"];
@@ -2114,8 +2122,14 @@ static double gQJFaceProbeEnd = 0;
 static BOOL gQJTest = NO;          // v221: 测试循环（xke_test_seq）
 static NSArray *gQJTestSeq = nil;
 static double gQJTestGap = 1.2;
+static BOOL gQJSweep = NO;            // v223: 转向时机扫描
+static NSArray *gQJSweepMs = nil;
+static int gQJSweepIdx = 0;
+static double gQJSweepCallAt = 0, gQJSweepNextSample = 0, gQJSweepEnd = 0;
+static BOOL gQJSweepCalled = NO;
 
 static void XKECQiJinLoadSeq(void) {
+    if (gQJSweep) { gQJSeq = @[@11010, @11006]; gQJIdx = 0; gQJReadyStart = 0; gQJWaitLogged = 0; return; }
     if (gQJTest && gQJTestSeq.count) { gQJSeq = gQJTestSeq; gQJIdx = 0; gQJReadyStart = 0; gQJWaitLogged = 0; return; }
     if (gQJStage == 1)      gQJSeq = @[@11006, @1965, @11010, @1100401];        // 3→2→4→1
     else if (gQJStage == 2) gQJSeq = @[@11009, @11006, @1965, @11010, @1100401]; // 凭虚→3→2→4→1
@@ -2153,6 +2167,26 @@ static NSString *XKECQiJinAvail(int id) {
 static void XKECTickQiJin(void) {
     if (!gXKEComboRunning || !gQJSeq.count) return;
     NSTimeInterval t = CFAbsoluteTimeGetCurrent();
+    if (gQJSweep && gQJSweepCallAt > 0) {
+        if (!gQJSweepCalled && t >= gQJSweepCallAt) {
+            gQJSweepCalled = YES;
+            NSString *fr = XKELuaStr(@"return __xke_qj_face()");
+            XKELog(@"转向扫描 调用 delay=%.0f %@", [[gQJSweepMs objectAtIndex:gQJSweepIdx] doubleValue], fr ?: @"nil");
+            gQJSweepNextSample = t;
+        }
+        if (gQJSweepCalled && t >= gQJSweepNextSample) {
+            gQJSweepNextSample = t + 0.050;
+            NSString *fi = XKELuaStr(@"return __xke_qj_faceinfo()");
+            XKELog(@"转向扫描 采样 delay=%.0f %@", [[gQJSweepMs objectAtIndex:gQJSweepIdx] doubleValue], fi ?: @"nil");
+        }
+        if (t >= gQJSweepEnd) {
+            XKELog(@"转向扫描 结束 delay=%.0f", [[gQJSweepMs objectAtIndex:gQJSweepIdx] doubleValue]);
+            gQJSweepCallAt = 0; gQJSweepCalled = NO;
+            gQJSweepIdx = (gQJSweepIdx + 1) % (int)gQJSweepMs.count;
+            gQJNextAt = t + 1.2;
+        }
+        return;
+    }
     if (gQJFaceAt > 0 && t >= gQJFaceAt) {
         gQJFaceAt = 0;
         NSString *fr = XKELuaStr(@"return __xke_qj_face()");
@@ -2213,6 +2247,14 @@ static void XKECTickQiJin(void) {
         if (trig && ((![c hasPrefix:@"cd:"]) || ([[c substringFromIndex:3] doubleValue] - gQJPre) >= 1.0)) {
             XKELuaStr(@"return __xke_up()");
             XKELog(@"连招 祁进 触发 %d %@", gQJCurId, c);
+            if (gQJSweep) {
+                double ms = [[gQJSweepMs objectAtIndex:gQJSweepIdx] doubleValue];
+                gQJSweepCallAt = t + ms / 1000.0;
+                gQJSweepEnd = gQJSweepCallAt + 2.0;
+                gQJSweepCalled = NO;
+                XKELog(@"转向扫描 开始 delay=%.0f", ms);
+                XKECQiJinAdvance(); return;
+            }
             if (gQJCurId == 11006 && gQJStage == 0) { gQJFaceAt = t + 0.850; gQJFaceProbeAt = 0; }   // v217: 43 路径转向
             XKECQiJinEnterBar(gQJCurId); XKECQiJinAdvance(); return;
         }
@@ -2576,7 +2618,16 @@ static void XKECStart(void) {
     gXKECWang = (kind == 37);
     gXKECQiJin = (kind == 10);
     if (gXKECQiJin) {
-        gQJTest = NO; gQJTestSeq = nil;
+        gQJTest = NO; gQJTestSeq = nil; gQJSweep = NO; gQJSweepMs = nil; gQJSweepIdx = 0; gQJSweepCallAt = 0;
+        NSString *sw = [[NSUserDefaults standardUserDefaults] stringForKey:@"xke_face_sweep"];
+        if (sw.length) {
+            NSMutableArray *arr = [NSMutableArray array];
+            for (NSString *seg in [sw componentsSeparatedByString:@","]) {
+                double v = [seg doubleValue];
+                if (v > 0) [arr addObject:@(v)];
+            }
+            if (arr.count) { gQJSweepMs = arr; gQJSweep = YES; gQJTest = YES; }
+        }
         NSString *ts = nil;
         NSString *tf = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/xke_test_seq.txt"];
         if ([[NSFileManager defaultManager] fileExistsAtPath:tf]) {
@@ -2631,6 +2682,7 @@ static void XKECStart(void) {
     }
     XKELog(@"★ 自定义连招开始（kind=%d 步数=%lu 读条<=%.2f）", kind, (unsigned long)gXKECSeq.count, gXKECBarThresh);
     if (gQJTest) XKELog(@"连招 测试循环 序列=%@ 每步间隔=%.1fs", gQJTestSeq, gQJTestGap);
+    if (gQJSweep) XKELog(@"转向扫描 已开启 档位=%@", gQJSweepMs);
 }
 
 static void XKECStop(void) {
@@ -2866,7 +2918,7 @@ static void XKEBuildComboSel(void) {
 
     NSArray *kinds = XKEComboKinds();
     CGFloat pw = MIN(320, sf.size.width - 24), rowH = MIN(48, (sf.size.height - 120) / (kinds.count + 2));
-    CGFloat ph = 44 + (2 + kinds.count) * rowH + 10;
+    CGFloat ph = 44 + (3 + kinds.count) * rowH + 10;
     CGFloat x0 = (sf.size.width - pw) / 2, y0 = (sf.size.height - ph) / 2;
     UIView *box = [[UIView alloc] initWithFrame:CGRectMake(x0, y0, pw, ph)];
     box.backgroundColor = [UIColor colorWithRed:0.08 green:0.09 blue:0.13 alpha:0.98];
@@ -2947,6 +2999,22 @@ static void XKEBuildComboSel(void) {
     tb.tag = 200;
     [tb addTarget:xkeHelper action:@selector(cselTestTap:) forControlEvents:UIControlEventTouchUpInside];
     [box addSubview:tb];
+    // v223: 转向时机扫描
+    NSString *sws = [[NSUserDefaults standardUserDefaults] stringForKey:@"xke_face_sweep"];
+    BOOL son = (sws.length > 0);
+    CGFloat syy = 40 + (kinds.count + 2) * rowH;
+    UIButton *sb = [UIButton buttonWithType:UIButtonTypeSystem];
+    [sb setFrame:CGRectMake(10, syy, pw-20, 44)];
+    [sb setBackgroundColor:[UIColor colorWithWhite:0.15 alpha:0.95]];
+    [[sb layer] setCornerRadius:6];
+    [[sb layer] setBorderColor:[UIColor colorWithRed:0.9 green:0.55 blue:0.2 alpha:1].CGColor];
+    [[sb layer] setBorderWidth:1];
+    [sb setTitle:[NSString stringWithFormat:@"%@ 转向扫描 900/950/1000/1200/1500ms", son ? @"✓" : @"○"] forState:UIControlStateNormal];
+    [sb setTitleColor:(son ? [UIColor colorWithRed:0.5 green:0.95 blue:0.6 alpha:1] : [UIColor whiteColor]) forState:UIControlStateNormal];
+    [sb.titleLabel setFont:[UIFont boldSystemFontOfSize:13]];
+    sb.tag = 201;
+    [sb addTarget:xkeHelper action:@selector(cselSweepTap:) forControlEvents:UIControlEventTouchUpInside];
+    [box addSubview:sb];
 }
 
 static void XKEBuildComboRename(int kind) {
