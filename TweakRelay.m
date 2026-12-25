@@ -190,6 +190,103 @@ static void xrl_load_config(void) {
             gSelfScheme ?: @"(nil)", gPeerSchemes, gTimeout, all, gLoginSchemes);
 }
 
+#pragma mark - ===== 钥匙串隔离（防止多实例互相覆盖登录态） =====
+
+#import "fishhook.h"
+
+static NSString *xrl_shared_group(void);
+
+static OSStatus (*orig_SecItemAdd)(CFDictionaryRef, CFTypeRef *);
+static OSStatus (*orig_SecItemCopyMatching)(CFDictionaryRef, CFTypeRef *);
+static OSStatus (*orig_SecItemUpdate)(CFDictionaryRef, CFDictionaryRef);
+static OSStatus (*orig_SecItemDelete)(CFDictionaryRef);
+
+static NSString *xrl_kc_suffix(void) {
+    static NSString *s = nil;
+    if (s) return s;
+    NSString *bid = [[NSBundle mainBundle] bundleIdentifier] ?: @"unknown";
+    s = [NSString stringWithFormat:@"@%@", bid];
+    return s;
+}
+
+static BOOL xrl_kc_is_shared(NSDictionary *q) {
+    id svc = q[(__bridge id)kSecAttrService];
+    return [svc isKindOfClass:[NSString class]] &&
+           [(NSString *)svc isEqualToString:@"com.xjxr.relay.pending"];
+}
+
+static CFDictionaryRef xrl_kc_rewrite_query(CFDictionaryRef q) {
+    // 返回 +1 的字典（调用方需 CFRelease）；无需改写时返回原 query（+0，不释放）
+    if (!q) return q;
+    NSDictionary *d = (__bridge NSDictionary *)q;
+    if (![d isKindOfClass:[NSDictionary class]]) return q;
+    id cls = d[(__bridge id)kSecClass];
+    if (![cls isKindOfClass:[NSString class]] ||
+        ![(NSString *)cls isEqualToString:(__bridge NSString *)kSecClassGenericPassword]) return q;
+    if (xrl_kc_is_shared(d)) return q;
+
+    id svc = d[(__bridge id)kSecAttrService];
+    id acc = d[(__bridge id)kSecAttrAccount];
+    if (![svc isKindOfClass:[NSString class]] && ![acc isKindOfClass:[NSString class]]) return q;
+
+    NSMutableDictionary *m = [d mutableCopy];
+    if ([svc isKindOfClass:[NSString class]]) {
+        m[(__bridge id)kSecAttrService] = [(NSString *)svc stringByAppendingString:xrl_kc_suffix()];
+    }
+    if ([acc isKindOfClass:[NSString class]]) {
+        m[(__bridge id)kSecAttrAccount] = [(NSString *)acc stringByAppendingString:xrl_kc_suffix()];
+    }
+    return (__bridge_retained CFDictionaryRef)m;
+}
+
+static void xrl_kc_release_if_needed(CFDictionaryRef orig, CFDictionaryRef rewritten) {
+    if (rewritten && rewritten != orig) CFRelease(rewritten);
+}
+
+static OSStatus xrl_hook_SecItemAdd(CFDictionaryRef attributes, CFTypeRef *result) {
+    CFDictionaryRef q = xrl_kc_rewrite_query(attributes);
+    OSStatus rc = orig_SecItemAdd ? orig_SecItemAdd(q, result) : errSecParam;
+    xrl_kc_release_if_needed(attributes, q);
+    return rc;
+}
+
+static OSStatus xrl_hook_SecItemCopyMatching(CFDictionaryRef query, CFTypeRef *result) {
+    CFDictionaryRef q = xrl_kc_rewrite_query(query);
+    OSStatus rc = orig_SecItemCopyMatching ? orig_SecItemCopyMatching(q, result) : errSecParam;
+    xrl_kc_release_if_needed(query, q);
+    return rc;
+}
+
+static OSStatus xrl_hook_SecItemUpdate(CFDictionaryRef query, CFDictionaryRef attributesToUpdate) {
+    CFDictionaryRef q = xrl_kc_rewrite_query(query);
+    OSStatus rc = orig_SecItemUpdate ? orig_SecItemUpdate(q, attributesToUpdate) : errSecParam;
+    xrl_kc_release_if_needed(query, q);
+    return rc;
+}
+
+static OSStatus xrl_hook_SecItemDelete(CFDictionaryRef query) {
+    CFDictionaryRef q = xrl_kc_rewrite_query(query);
+    OSStatus rc = orig_SecItemDelete ? orig_SecItemDelete(q) : errSecParam;
+    xrl_kc_release_if_needed(query, q);
+    return rc;
+}
+
+static void xrl_install_keychain_hooks(void) {
+    static BOOL done = NO;
+    if (done) return;
+    done = YES;
+
+    struct rebinding r[] = {
+        {"SecItemAdd", (void *)xrl_hook_SecItemAdd, (void **)&orig_SecItemAdd},
+        {"SecItemCopyMatching", (void *)xrl_hook_SecItemCopyMatching, (void **)&orig_SecItemCopyMatching},
+        {"SecItemUpdate", (void *)xrl_hook_SecItemUpdate, (void **)&orig_SecItemUpdate},
+        {"SecItemDelete", (void *)xrl_hook_SecItemDelete, (void **)&orig_SecItemDelete},
+    };
+    int rc = rebind_symbols(r, sizeof(r) / sizeof(r[0]));
+    xrl_log(@"[kc] rebind_symbols rc=%d group=%s suffix=%@",
+            rc, xrl_shared_group().UTF8String ?: "?", xrl_kc_suffix());
+}
+
 #pragma mark - ===== 共享发起者标记（用三个实例共用的钥匙串组） =====
 
 static NSString *xrl_shared_group(void) {
@@ -744,6 +841,7 @@ static void xrl_ready(void) {
                     @"多开会互相抢登录态", cid, bid);
     }
     xrl_load_config();
+    xrl_install_keychain_hooks();
 
     Class appCls = objc_getClass("UIApplication");
     if (!appCls) {
