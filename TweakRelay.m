@@ -39,7 +39,9 @@
 #pragma mark - ===== 日志 =====
 
 static NSString *xrl_log_path(void) {
-    return [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/qrelay.log"];
+    NSString *bid = [[NSBundle mainBundle] bundleIdentifier] ?: @"unknown";
+    return [NSHomeDirectory() stringByAppendingPathComponent:
+            [NSString stringWithFormat:@"Documents/qrelay-%@.log", bid]];
 }
 
 static void xrl_write(NSString *s) {
@@ -71,6 +73,14 @@ static void xrl_log(NSString *fmt, ...) {
 }
 
 #pragma mark - ===== 配置 =====
+
+static NSString *xrl_container_id(void) {
+    NSString *p = [NSHomeDirectory()
+        stringByAppendingPathComponent:@".com.apple.mobile_container_manager.metadata.plist"];
+    NSDictionary *d = [NSDictionary dictionaryWithContentsOfFile:p];
+    id v = d[@"MCMMetadataIdentifier"];
+    return [v isKindOfClass:[NSString class]] ? v : nil;
+}
 
 static NSString *gSelfScheme = nil;
 static NSArray *gPeerSchemes = nil;   // 对端全部自定义 Scheme（多开时可能有多个）
@@ -175,7 +185,9 @@ static void xrl_load_config(void) {
 #pragma mark - ===== pending 状态（跨冷启动持久化） =====
 
 static NSString *xrl_pending_path(void) {
-    return [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/qrelay.pending"];
+    NSString *bid = [[NSBundle mainBundle] bundleIdentifier] ?: @"unknown";
+    return [NSHomeDirectory() stringByAppendingPathComponent:
+            [NSString stringWithFormat:@"Documents/qrelay-%@.pending", bid]];
 }
 
 static void xrl_set_pending(void) {
@@ -643,6 +655,13 @@ static void xrl_ready(void) {
     if (!gXRLDone) gXRLDone = [NSMutableSet set];
 
     xrl_log(@"================ QRelay start ================");
+    NSString *cid = xrl_container_id();
+    NSString *bid = [[NSBundle mainBundle] bundleIdentifier];
+    xrl_log(@"[conf] bundle=%@ containerId=%@", bid ?: @"(nil)", cid ?: @"(nil)");
+    if (cid.length && bid.length && ![cid isEqualToString:bid]) {
+        xrl_log(@"[conf] !!! 数据容器(%@) 与 bundleId(%@) 不一致：本实例与其它实例共用沙盒，"
+                    @"多开会互相抢登录态", cid, bid);
+    }
     xrl_load_config();
 
     Class appCls = objc_getClass("UIApplication");
