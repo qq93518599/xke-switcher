@@ -432,10 +432,11 @@ static void xql_ready(void) {
 
     double delays[] = {0.3, 1.0, 2.0, 3.0, 5.0, 8.0, 12.0, 20.0, 30.0};
     for (size_t i = 0; i < sizeof(delays) / sizeof(delays[0]); i++) {
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delays[i] * NSEC_PER_SEC)),
+        double d = delays[i];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(d * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{
             xql_rescan();
-            if (delays[i] == 1.0 || delays[i] == 5.0 || delays[i] == 12.0) {
+            if (d == 1.0 || d == 5.0 || d == 12.0) {
                 xql_scan_classes();
             }
         });
