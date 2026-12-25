@@ -73,8 +73,8 @@ static void xrl_log(NSString *fmt, ...) {
 #pragma mark - ===== 配置 =====
 
 static NSString *gSelfScheme = nil;
-static NSString *gPeerScheme = nil;
-static NSArray *gLoginSchemes = nil;   // 小写
+static NSArray *gPeerSchemes = nil;   // 对端全部自定义 Scheme（多开时可能有多个）
+static NSArray *gLoginSchemes = nil;  // 小写
 static double gTimeout = 180.0;
 
 static void xrl_load_config(void) {
@@ -96,15 +96,26 @@ static void xrl_load_config(void) {
     }
 
     gSelfScheme = [kv[@"self_scheme"] lowercaseString];
-    gPeerScheme = [kv[@"peer_scheme"] lowercaseString];
+
+    // peers / peer_scheme 都支持，逗号分隔写多个；不写 conf 时默认九宫格 xjxr1..xjxr3
+    NSString *peers = kv[@"peers"];
+    if (!peers.length) peers = kv[@"peer_scheme"];
+    if (!peers.length) peers = @"xjxr1,xjxr2,xjxr3";
+    NSMutableArray *ps = [NSMutableArray array];
+    if (peers.length) {
+        NSCharacterSet *ws = [NSCharacterSet whitespaceCharacterSet];
+        for (NSString *s in [peers componentsSeparatedByString:@","]) {
+            NSString *low = [[s stringByTrimmingCharactersInSet:ws] lowercaseString];
+            if (low.length && ![low isEqualToString:gSelfScheme] && ![ps containsObject:low]) [ps addObject:low];
+        }
+    }
+    gPeerSchemes = ps;
 
     NSString *ts = kv[@"timeout"];
     if (ts.length) {
         double d = ts.doubleValue;
         if (d >= 5) gTimeout = d;
     }
-
-    // 收集本 App 声明的全部 Scheme
     NSMutableArray *all = [NSMutableArray array];
     NSArray *types = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleURLTypes"];
     if ([types isKindOfClass:[NSArray class]]) {
@@ -120,8 +131,20 @@ static void xrl_load_config(void) {
         }
     }
 
+    // 没写 conf 时自动识别：本 App 里唯一的自定义 Scheme（排除腾讯/QQ/微信/启动用的）
     if (!gSelfScheme.length) {
-        xrl_log(@"[conf] !!! self_scheme 未配置，中转不可用");
+        for (NSString *s in all) {
+            if ([s hasPrefix:@"tencent"] || [s hasPrefix:@"qq"] || [s hasPrefix:@"wx"]) continue;
+            if ([s containsString:@"launch"]) continue;
+            if ([s containsString:@"weixin"] || [s containsString:@"wechat"]) continue;
+            if ([s isEqualToString:@"tim"] || [s isEqualToString:@"mqq"]) continue;
+            gSelfScheme = s;
+            break;
+        }
+    }
+
+    if (!gSelfScheme.length) {
+        xrl_log(@"[conf] !!! self_scheme 未配置且未能自动识别，中转不可用");
     } else if (![all containsObject:gSelfScheme]) {
         xrl_log(@"[conf] !!! self_scheme=%@ 没有出现在本 App 的 CFBundleURLTypes 中，"
                     @"收不到中转回调", gSelfScheme);
@@ -144,9 +167,9 @@ static void xrl_load_config(void) {
     }
     gLoginSchemes = ls;
 
-    xrl_log(@"[conf] bundle=%@ self=%@ peer=%@ timeout=%.0f declared=%@ loginSchemes=%@",
+    xrl_log(@"[conf] bundle=%@ self=%@ peers=%@ timeout=%.0f declared=%@ loginSchemes=%@",
             [[NSBundle mainBundle] bundleIdentifier] ?: @"(nil)",
-            gSelfScheme ?: @"(nil)", gPeerScheme ?: @"(nil)", gTimeout, all, gLoginSchemes);
+            gSelfScheme ?: @"(nil)", gPeerSchemes, gTimeout, all, gLoginSchemes);
 }
 
 #pragma mark - ===== pending 状态（跨冷启动持久化） =====
@@ -223,9 +246,9 @@ static BOOL xrl_login_scheme(NSString *scheme) {
     return NO;
 }
 
-static NSString *xrl_forward_url(NSString *original) {
-    if (!gPeerScheme.length) return nil;
-    return [NSString stringWithFormat:@"%@://relay?u=%@", gPeerScheme, xrl_b64url_encode(original)];
+static NSString *xrl_forward_url(NSString *original, NSString *peer) {
+    if (!peer.length) return nil;
+    return [NSString stringWithFormat:@"%@://relay?u=%@", peer, xrl_b64url_encode(original)];
 }
 
 // 返回 YES 表示已吞掉（转发），NO 表示交给原实现
@@ -242,6 +265,10 @@ static BOOL xrl_route(NSString *urlString, NSString **passString) {
         NSString *inner = xrl_parse_inner(u);
         if (inner.length) {
             xrl_log(@"[RELAY-IN] inner=%@", [inner substringToIndex:MIN(inner.length, (NSUInteger)160)]);
+            if (!xrl_pending_active()) {
+                xrl_log(@"[RELAY-IN] 本实例没有发起登录 -> 丢弃");
+                return YES;
+            }
             xrl_clear_pending();   // 本实例的等待已结束
             if (passString) *passString = inner;
         } else {
@@ -263,16 +290,20 @@ static BOOL xrl_route(NSString *urlString, NSString **passString) {
         return NO;
     }
 
-    // 4) 不是我在等 -> 转发给对端
-    NSString *fwd = xrl_forward_url(urlString);
-    if (fwd.length) {
-        xrl_log(@"[IN] 登录回调 pending=NO -> 转发到 %@ (scheme=%@)", gPeerScheme, scheme);
+    // 4) 不是我在等 -> 转发给所有对端（B/C/...），谁发了登录谁有 pending 会处理
+    if (gPeerSchemes.count) {
+        xrl_log(@"[IN] 登录回调 pending=NO -> 转发到 %@ (scheme=%@)", gPeerSchemes, scheme);
         dispatch_async(dispatch_get_main_queue(), ^{
-            NSURL *fu = [NSURL URLWithString:fwd];
-            [[UIApplication sharedApplication] openURL:fu options:@{}
-                                     completionHandler:^(BOOL success) {
-                xrl_log(@"[RELAY] 转发完成 success=%d", success);
-            }];
+            for (NSString *peer in gPeerSchemes) {
+                NSString *fwd = xrl_forward_url(urlString, peer);
+                if (!fwd.length) continue;
+                NSURL *fu = [NSURL URLWithString:fwd];
+                if (!fu) continue;
+                [[UIApplication sharedApplication] openURL:fu options:@{}
+                                         completionHandler:^(BOOL success) {
+                    xrl_log(@"[RELAY] 转发到 %@ success=%d", peer, success);
+                }];
+            }
         });
         return YES;
     }
@@ -374,7 +405,7 @@ static void xrl_outbound(id url) {
     NSURL *u = [NSURL URLWithString:s];
     NSString *scheme = u.scheme.lowercaseString;
     if (scheme.length && gSelfScheme.length && [scheme isEqualToString:gSelfScheme]) return;
-    if (scheme.length && gPeerScheme.length && [scheme isEqualToString:gPeerScheme]) return;
+    if (scheme.length && [gPeerSchemes containsObject:scheme]) return;
     BOOL webOrQQ = [scheme isEqualToString:@"https"] || [scheme isEqualToString:@"http"] ||
                    [scheme hasPrefix:@"mqq"] || [scheme hasPrefix:@"tencent"];
     if (webOrQQ && [low containsString:@"ssologin"]) {
