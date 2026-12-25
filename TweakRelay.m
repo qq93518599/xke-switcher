@@ -31,6 +31,7 @@
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
+#import <Security/Security.h>
 #import <stdarg.h>
 #import <string.h>
 #import <stdlib.h>
@@ -38,27 +39,31 @@
 
 #pragma mark - ===== 日志 =====
 
-static NSString *xrl_log_path(void) {
+static NSArray *xrl_log_paths(void) {
     NSString *bid = [[NSBundle mainBundle] bundleIdentifier] ?: @"unknown";
-    return [NSHomeDirectory() stringByAppendingPathComponent:
-            [NSString stringWithFormat:@"Documents/qrelay-%@.log", bid]];
+    return @[
+        [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/qrelay.log"],
+        [NSHomeDirectory() stringByAppendingPathComponent:
+            [NSString stringWithFormat:@"Documents/qrelay-%@.log", bid]]
+    ];
 }
 
 static void xrl_write(NSString *s) {
-    NSString *p = xrl_log_path();
     NSFileManager *fm = [NSFileManager defaultManager];
-    if (![fm fileExistsAtPath:p]) {
-        [fm createFileAtPath:p contents:nil attributes:nil];
+    for (NSString *p in xrl_log_paths()) {
+        if (![fm fileExistsAtPath:p]) {
+            [fm createFileAtPath:p contents:nil attributes:nil];
+        }
+        NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:p];
+        if (!fh) continue;
+        @try {
+            [fh seekToEndOfFile];
+            [fh writeData:[s dataUsingEncoding:NSUTF8StringEncoding]];
+        } @catch (NSException *e) {
+            (void)e;
+        }
+        [fh closeFile];
     }
-    NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:p];
-    if (!fh) return;
-    @try {
-        [fh seekToEndOfFile];
-        [fh writeData:[s dataUsingEncoding:NSUTF8StringEncoding]];
-    } @catch (NSException *e) {
-        (void)e;
-    }
-    [fh closeFile];
 }
 
 static void xrl_log(NSString *fmt, ...) {
@@ -182,6 +187,65 @@ static void xrl_load_config(void) {
             gSelfScheme ?: @"(nil)", gPeerSchemes, gTimeout, all, gLoginSchemes);
 }
 
+#pragma mark - ===== 共享发起者标记（用三个实例共用的钥匙串组） =====
+
+static NSString *xrl_shared_group(void) {
+    static NSString *g = nil;
+    if (g) return g;
+    SecTaskRef task = SecTaskCreateFromSelf(kCFAllocatorDefault);
+    if (!task) return nil;
+    CFTypeRef v = SecTaskCopyValueForEntitlement(task, CFSTR("keychain-access-groups"), NULL);
+    if (v && CFGetTypeID(v) == CFArrayGetTypeID()) {
+        NSArray *arr = (__bridge_transfer NSArray *)v;
+        for (id s in arr) {
+            if ([s isKindOfClass:[NSString class]]) {
+                g = s;
+                break;
+            }
+        }
+    } else if (v) {
+        CFRelease(v);
+    }
+    CFRelease(task);
+    return g;
+}
+
+static NSMutableDictionary *xrl_shared_query(void) {
+    NSMutableDictionary *q = [@{
+        (__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
+        (__bridge id)kSecAttrService: @"com.xjxr.relay.pending",
+        (__bridge id)kSecAttrAccount: @"pending"
+    } mutableCopy];
+    NSString *g = xrl_shared_group();
+    if (g.length) q[(__bridge id)kSecAttrAccessGroup] = g;
+    return q;
+}
+
+static void xrl_shared_set(NSString *value) {
+    if (!value.length) return;
+    NSMutableDictionary *q = xrl_shared_query();
+    SecItemDelete((__bridge CFDictionaryRef)q);
+    q[(__bridge id)kSecValueData] = [value dataUsingEncoding:NSUTF8StringEncoding];
+    q[(__bridge id)kSecAttrAccessible] = (__bridge id)kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly;
+    SecItemAdd((__bridge CFDictionaryRef)q, NULL);
+}
+
+static NSString *xrl_shared_get(void) {
+    NSMutableDictionary *q = xrl_shared_query();
+    q[(__bridge id)kSecReturnData] = @YES;
+    q[(__bridge id)kSecMatchLimit] = (__bridge id)kSecMatchLimitOne;
+    CFTypeRef r = NULL;
+    if (SecItemCopyMatching((__bridge CFDictionaryRef)q, &r) != errSecSuccess) return nil;
+    NSData *d = (__bridge_transfer NSData *)r;
+    if (!d.length) return nil;
+    return [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding];
+}
+
+static void xrl_shared_clear(void) {
+    NSMutableDictionary *q = xrl_shared_query();
+    SecItemDelete((__bridge CFDictionaryRef)q);
+}
+
 #pragma mark - ===== pending 状态（跨冷启动持久化） =====
 
 static NSString *xrl_pending_path(void) {
@@ -193,6 +257,9 @@ static NSString *xrl_pending_path(void) {
 static void xrl_set_pending(void) {
     NSString *t = [NSString stringWithFormat:@"%.0f", [[NSDate date] timeIntervalSince1970]];
     [t writeToFile:xrl_pending_path() atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+    if (gSelfScheme.length) {
+        xrl_shared_set([NSString stringWithFormat:@"%@|%@", gSelfScheme, t]);
+    }
 }
 
 static BOOL xrl_pending_active(void) {
@@ -207,6 +274,7 @@ static BOOL xrl_pending_active(void) {
 
 static void xrl_clear_pending(void) {
     [[NSFileManager defaultManager] removeItemAtPath:xrl_pending_path() error:NULL];
+    xrl_shared_clear();
 }
 
 #pragma mark - ===== base64url =====
@@ -302,9 +370,34 @@ static BOOL xrl_route(NSString *urlString, NSString **passString) {
         return NO;
     }
 
-    // 4) 不是我在等 -> 转发给所有对端（B/C/...），谁发了登录谁有 pending 会处理
+    // 4) 不是我在等 -> 看共享钥匙串里是谁发起的，只转给那一个
+    NSString *owner = nil;
+    NSString *shared = xrl_shared_get();
+    if (shared.length) {
+        NSRange bar = [shared rangeOfString:@"|"];
+        NSString *s = bar.location != NSNotFound ? [shared substringToIndex:bar.location] : shared;
+        double ts = bar.location != NSNotFound ? [[shared substringFromIndex:bar.location + 1] doubleValue] : 0;
+        double now = [[NSDate date] timeIntervalSince1970];
+        if (s.length && now - ts >= 0 && now - ts <= gTimeout) {
+            owner = [s lowercaseString];
+        }
+    }
+    if (owner.length && gPeerSchemes.count && [gPeerSchemes containsObject:owner]) {
+        NSString *fwd = xrl_forward_url(urlString, owner);
+        xrl_log(@"[IN] 登录回调 pending=NO -> 只转发给发起者 %@ (scheme=%@)", owner, scheme);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            NSURL *fu = [NSURL URLWithString:fwd];
+            [[UIApplication sharedApplication] openURL:fu options:@{}
+                                     completionHandler:^(BOOL success) {
+                xrl_log(@"[RELAY] 转发到 %@ success=%d", owner, success);
+            }];
+        });
+        return YES;
+    }
+
+    // 没有共享标记时退回广播（旧行为）
     if (gPeerSchemes.count) {
-        xrl_log(@"[IN] 登录回调 pending=NO -> 转发到 %@ (scheme=%@)", gPeerSchemes, scheme);
+        xrl_log(@"[IN] 登录回调 pending=NO，无共享发起者 -> 广播到 %@ (scheme=%@)", gPeerSchemes, scheme);
         dispatch_async(dispatch_get_main_queue(), ^{
             for (NSString *peer in gPeerSchemes) {
                 NSString *fwd = xrl_forward_url(urlString, peer);
