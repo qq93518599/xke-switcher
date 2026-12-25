@@ -91,6 +91,7 @@ static NSString *gSelfScheme = nil;
 static NSArray *gPeerSchemes = nil;   // 对端全部自定义 Scheme（多开时可能有多个）
 static NSArray *gLoginSchemes = nil;  // 小写
 static double gTimeout = 180.0;
+static NSString *gSharedGroup = nil;   // 三个实例共用的钥匙串组，用于共享“谁在等登录”
 
 static void xrl_load_config(void) {
     NSString *path = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/qrelay.conf"];
@@ -189,8 +190,6 @@ static void xrl_load_config(void) {
 }
 
 #pragma mark - ===== 共享发起者标记（用三个实例共用的钥匙串组） =====
-
-static NSString *gSharedGroup = nil;   // 三个实例共用的钥匙串组，用于共享“谁在等登录”
 
 static NSString *xrl_shared_group(void) {
     if (gSharedGroup.length) return gSharedGroup;
