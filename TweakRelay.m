@@ -111,6 +111,7 @@ static void xrl_load_config(void) {
     }
 
     gSelfScheme = [kv[@"self_scheme"] lowercaseString];
+    gSharedGroup = kv[@"shared_group"].length ? kv[@"shared_group"] : nil;
 
     // peers / peer_scheme 都支持，逗号分隔写多个；不写 conf 时默认九宫格 xjxr1..xjxr3
     NSString *peers = kv[@"peers"];
@@ -189,25 +190,12 @@ static void xrl_load_config(void) {
 
 #pragma mark - ===== 共享发起者标记（用三个实例共用的钥匙串组） =====
 
+static NSString *gSharedGroup = nil;   // 三个实例共用的钥匙串组，用于共享“谁在等登录”
+
 static NSString *xrl_shared_group(void) {
-    static NSString *g = nil;
-    if (g) return g;
-    SecTaskRef task = SecTaskCreateFromSelf(kCFAllocatorDefault);
-    if (!task) return nil;
-    CFTypeRef v = SecTaskCopyValueForEntitlement(task, CFSTR("keychain-access-groups"), NULL);
-    if (v && CFGetTypeID(v) == CFArrayGetTypeID()) {
-        NSArray *arr = (__bridge_transfer NSArray *)v;
-        for (id s in arr) {
-            if ([s isKindOfClass:[NSString class]]) {
-                g = s;
-                break;
-            }
-        }
-    } else if (v) {
-        CFRelease(v);
-    }
-    CFRelease(task);
-    return g;
+    if (gSharedGroup.length) return gSharedGroup;
+    // 与 Info.plist / 注入器里三个实例共有的组，默认用观察到的那一个
+    return @"9TV4ZYSS4J.com.tencent.wsj.keystoregroup";
 }
 
 static NSMutableDictionary *xrl_shared_query(void) {
