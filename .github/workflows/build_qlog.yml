@@ -1,0 +1,16 @@
+name: Build QLog Login Probe
+on:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build libQLog.dylib
+        run: bash build_qlog.sh
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: libQLog
+          path: libQLog.dylib
+          if-no-files-found: error
