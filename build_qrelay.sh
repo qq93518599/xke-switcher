@@ -9,7 +9,7 @@ clang -dynamiclib -fobjc-arc -fobjc-runtime=ios-13.0 -arch arm64 \
   -isysroot "$SDK" -miphoneos-version-min=13.0 \
   -framework Foundation -framework UIKit -framework Security \
   -install_name @rpath/libQRelay.dylib \
-  -o libQRelay.dylib TweakRelay.m
+  -o libQRelay.dylib TweakRelay.m fishhook.c
 
 if command -v ldid >/dev/null 2>&1; then
   ldid -S libQRelay.dylib
