@@ -112,7 +112,8 @@ static void xrl_load_config(void) {
     }
 
     gSelfScheme = [kv[@"self_scheme"] lowercaseString];
-    gSharedGroup = kv[@"shared_group"].length ? kv[@"shared_group"] : nil;
+    NSString *sg = kv[@"shared_group"];
+    gSharedGroup = [sg isKindOfClass:[NSString class]] && sg.length ? sg : nil;
 
     // peers / peer_scheme 都支持，逗号分隔写多个；不写 conf 时默认九宫格 xjxr1..xjxr3
     NSString *peers = kv[@"peers"];
