@@ -13,6 +13,7 @@
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
 #import <mach-o/dyld.h>
+#import <objc/runtime.h>
 #import <dlfcn.h>
 #import <stdarg.h>
 #import <string.h>
@@ -346,6 +347,57 @@ static void plog_snapshot(void) {
 
 static BOOL gPlogArmed = NO;
 
+#pragma mark - ===== 网络请求记录（只读） =====
+
+static NSURLSessionDataTask *(*gOrigDataTask)(id, SEL, NSURLRequest *, void (^)(NSData *, NSURLResponse *, NSError *));
+
+static void plog_dump_request(NSURLRequest *req) {
+    @try {
+        NSString *u = req.URL.absoluteString;
+        if (!u.length) return;
+        NSString *low = u.lowercaseString;
+        if (!([low containsString:@"login"] || [low containsString:@"server"] ||
+              [low containsString:@"auth"] || [low containsString:@"partition"] ||
+              [low containsString:@"broker"] || [low containsString:@"msdk"])) return;
+        NSData *body = req.HTTPBody;
+        NSString *bs = @"";
+        if (body.length) {
+            NSUInteger n = body.length > 800 ? 800 : body.length;
+            NSData *cut = [body subdataWithRange:NSMakeRange(0, n)];
+            bs = [[NSString alloc] initWithData:cut encoding:NSUTF8StringEncoding] ?: @"(binary)";
+        }
+        NSMutableString *hdr = [NSMutableString string];
+        [req.allHTTPHeaderFields enumerateKeysAndObjectsUsingBlock:^(id k, id v, BOOL *stop) {
+            (void)stop;
+            [hdr appendFormat:@" %@=%@", k, v];
+        }];
+        plog(@"NET %@ %@ body=%@ hdr=%@", req.HTTPMethod ?: @"?", u, bs, hdr);
+    } @catch (NSException *e) { (void)e; }
+}
+
+static NSURLSessionDataTask *plog_dataTask(id self_, SEL cmd, NSURLRequest *req,
+                                           void (^completion)(NSData *, NSURLResponse *, NSError *)) {
+    plog_dump_request(req);
+    if (gOrigDataTask) return gOrigDataTask(self_, cmd, req, completion);
+    return nil;
+}
+
+static void PlogInstallNetHook(void) {
+    static BOOL done = NO;
+    if (done) return;
+    done = YES;
+    @try {
+        SEL sel = NSSelectorFromString(@"dataTaskWithRequest:completionHandler:");
+        Method m = class_getInstanceMethod([NSURLSession class], sel);
+        if (!m) { plog(@"net hook: selector missing"); return; }
+        gOrigDataTask = (void *)method_getImplementation(m);
+        class_replaceMethod([NSURLSession class], sel, (IMP)plog_dataTask, method_getTypeEncoding(m));
+        plog(@"net hook installed");
+    } @catch (NSException *e) {
+        plog(@"net hook err: %@", [e reason]);
+    }
+}
+
 static void plog_loop(void) {
     static int n = 0;
     if (n++ == 0) {
@@ -376,13 +428,13 @@ static void plog_loop(void) {
         }
         gPlogArmed = YES;
         plog(@"runtime ready, armed");
+        PlogInstallNetHook();
     }
 
     if (n % 2 == 0) {   // 每 1 秒一次，持续 2 分钟
         plog_snapshot();
     }
-    if (n < 240) {
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
+    if (n < 240) {        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{ plog_loop(); });
     }
 }
