@@ -13,13 +13,11 @@
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
 #import <mach-o/dyld.h>
-#import <mach/mach.h>
 #import <objc/runtime.h>
 #import <dlfcn.h>
 #import <Security/SecureTransport.h>
 #import <sys/socket.h>
 #import <sys/utsname.h>
-#import <libkern/OSCacheControl.h>
 #import <netinet/in.h>
 #import <arpa/inet.h>
 #import <stdarg.h>
@@ -33,8 +31,6 @@ static NSMutableSet *gSeen = nil;
 static void plog_write(NSString *s) {
 #if defined(PLOG_SAFE_LOG)
     NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plogsafe.log"];
-#elif defined(PLOG_PATCH_LOGIN)
-    NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plogpatch.log"];
 #elif defined(PLOG_FLIP_OS)
     NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plogflip.log"];
 #else
@@ -350,8 +346,8 @@ static void plog_server_list(void *inst) {
 
 #ifdef PLOG_FLIP_OS
 // 只改 m_osType(0xAC)，不动 m_platfromLoginType(0xA8)。
-// 效果：get_Pf() 走 Android 分支（pf 原样返回，不再 Replace 成 ios），
-//       loginServerDomain2IpURL() 按 Android 拼 URL。
+// 效果：登录 URL 里的 platType 从 0(iOS) 变 1(Android)；
+//       get_Pf() 在非手游助手环境下本来就是原样返回 m_loginRet.pf，这里不改它。
 static void plog_maybe_flip_ostype(void *inst) {
     if (!PlogValidPtr(inst)) return;
     int cur = *(int32_t *)((uint8_t *)inst + PL_OFF_OS_TYPE);
@@ -359,51 +355,6 @@ static void plog_maybe_flip_ostype(void *inst) {
     *(int32_t *)((uint8_t *)inst + PL_OFF_OS_TYPE) = 1;
     plog(@"### FLIP osType: %d -> 1 (Android)  [m_platfromLoginType=%d 未动]",
          cur, *(int32_t *)((uint8_t *)inst + PL_OFF_PLATFORM_TYPE));
-}
-#endif
-
-#pragma mark - ===== 实验：入口直接改 platformType（仅 PLOG_PATCH_LOGIN=1 时编译进来） =====
-
-#ifdef PLOG_PATCH_LOGIN
-// PlatformLogin.Login(int platformType, string user, string pwd) 第一条赋值指令是
-//   0x2C19CE8: mov x21, x1        (机器码 AA0103F5)
-// 把它改成
-//   movz w21, #102                (机器码 D2800CD5)  ← AndroidQQ
-// 这样游戏自己就会调 setPlatformLoginType(102)→2(QQ)、setOsType(102)→1(Android)，
-// 不需要和 Login.MoveNext 抢时机，也不动任何字段。
-// 选 102 而不是 104：两者归一化后都是 m_platfromLoginType=2(QQ)，
-// 唯一差别就是 osType 变成 1(Android)，正好是我们要的。
-#define PLOG_LOGIN_PATCH_RVA   0x2C19CE8
-#define PLOG_LOGIN_PATCH_ORIG  0xAA0103F5u
-#define PLOG_LOGIN_PATCH_NEW   0xD2800CD5u     // movz w21, #102
-
-static void plog_patch_login_platform(void) {
-    static BOOL tried = NO;
-    if (tried) return;
-    tried = YES;
-
-    uintptr_t base = PlogBase();
-    if (!base) { plog(@"### PATCH: no base"); return; }
-    uintptr_t addr = base + PLOG_LOGIN_PATCH_RVA;
-    uint32_t *p = (uint32_t *)addr;
-    if (*p != PLOG_LOGIN_PATCH_ORIG) {
-        plog(@"### PATCH aborted: 0x%lx = %08X != %08X（二进制不符，未改）",
-             (unsigned long)addr, *p, PLOG_LOGIN_PATCH_ORIG);
-        return;
-    }
-    kern_return_t kr = KERN_SUCCESS;
-    vm_address_t page = addr & ~(vm_address_t)0x3FFF;
-    vm_size_t psize = 0x4000;
-    kr = vm_protect(mach_task_self(), page, psize, FALSE,
-                    VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY);
-    if (kr != KERN_SUCCESS) {
-        plog(@"### PATCH failed: vm_protect wr kr=%d", kr);
-        return;
-    }
-    *p = PLOG_LOGIN_PATCH_NEW;
-    sys_icache_invalidate((void *)addr, 4);
-    vm_protect(mach_task_self(), page, psize, FALSE, VM_PROT_READ | VM_PROT_EXECUTE);
-    plog(@"### PATCH ok: Login(platformType) -> 102(AndroidQQ), was 104? see snapshot");
 }
 #endif
 
@@ -727,9 +678,6 @@ static void plog_swizzle_cluster(Class base, SEL sel, IMP imp) {
 }
 
 static void PlogInstallNetHook(void) {
-    static BOOL done = NO;
-    if (done) return;
-    done = YES;
     @try {
         Class s = [NSURLSession class];
         plog_swizzle_cluster(s, NSSelectorFromString(@"dataTaskWithRequest:completionHandler:"),
@@ -747,10 +695,20 @@ static void PlogInstallNetHook(void) {
         Class c = [NSURLConnection class];
         if (c) plog_swizzle_cluster(c, NSSelectorFromString(@"connectionWithRequest:delegate:"),
                                     (IMP)plog_conn);
-        plog(@"net hook installed, %d impls hooked", gHookSlotCount);
+        static int lastLogged = -1;
+        if (lastLogged != gHookSlotCount) {
+            lastLogged = gHookSlotCount;
+            plog(@"net hook installed, %d impls hooked", gHookSlotCount);
+        }
     } @catch (NSException *e) {
         plog(@"net hook err: %@", [e reason]);
     }
+}
+
+// NSURLSession 的类簇子类（__NSURLSessionLocal 等）是懒加载的：constructor 时
+// 可能还没注册，等真正发请求前才出现。所以之后定期再扫一遍，只在新钩到类时打日志。
+static void plog_net_rescan(void) {
+    PlogInstallNetHook();   // 已钩过的会因 orig==imp 被跳过，幂等
 }
 
 #pragma mark - ===== 变化检测 =====
@@ -936,6 +894,7 @@ static void plog_loop(void) {
     }
 
     if (n % 2 == 0) {   // 每 1 秒一次，持续 2 分钟
+        @try { plog_net_rescan(); } @catch (NSException *e) { (void)e; }
         plog_snapshot_when_changed();
     }
 #ifdef PLOG_FLIP_OS
@@ -958,9 +917,21 @@ __attribute__((constructor)) static void plog_init(void) {
     @try { PlogInstallSSLHook(); } @catch (NSException *e) { (void)e; }
 #endif
     @try { PlogWatchActive(); } @catch (NSException *e) { (void)e; }
-#ifdef PLOG_PATCH_LOGIN
-    // 尽早改 Login(platformType) 入口（带机器码校验，不符就不改）
-    @try { plog_patch_login_platform(); } @catch (NSException *e) { (void)e; }
+#ifdef PLOG_FLIP_OS
+    // 0.5 秒一轮太慢：Login.MoveNext 里 setOsType(platform) 之后紧接着就要拼
+    // 登录 URL、读 m_osType，窗口可能只有几十毫秒。这里另起一个 100ms 的定时器
+    // 专门盯 osType，armed 之后才动字段（避免运行时就绪前碰 Instance）。
+    dispatch_queue_t q = dispatch_get_main_queue();
+    dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, q);
+    if (timer) {
+        dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, 0),
+                                  (uint64_t)(0.1 * NSEC_PER_SEC), (uint64_t)(0.02 * NSEC_PER_SEC));
+        dispatch_source_set_event_handler(timer, ^{
+            if (!gPlogArmed) return;
+            @try { plog_maybe_flip_ostype(PLInstance()); } @catch (NSException *e) { (void)e; }
+        });
+        dispatch_resume(timer);
+    }
 #endif
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(5 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
