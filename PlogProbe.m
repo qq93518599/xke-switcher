@@ -24,6 +24,11 @@
 #import <string.h>
 #import "fishhook.h"
 
+// PLOG_FLIP2 = 登录中压 Android、登录成功后恢复 iOS（新实验）
+#if defined(PLOG_FLIP2) && !defined(PLOG_FLIP_OS)
+#define PLOG_FLIP_OS 1
+#endif
+
 #pragma mark - ===== 日志 =====
 
 static NSMutableSet *gSeen = nil;
@@ -31,6 +36,8 @@ static NSMutableSet *gSeen = nil;
 static void plog_write(NSString *s) {
 #if defined(PLOG_SAFE_LOG)
     NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plogsafe.log"];
+#elif defined(PLOG_FLIP2)
+    NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plogflip2.log"];
 #elif defined(PLOG_FLIP_OS)
     NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plogflip.log"];
 #else
@@ -348,13 +355,33 @@ static void plog_server_list(void *inst) {
 // 只改 m_osType(0xAC)，不动 m_platfromLoginType(0xA8)。
 // 效果：登录 URL 里的 platType 从 0(iOS) 变 1(Android)；
 //       get_Pf() 在非手游助手环境下本来就是原样返回 m_loginRet.pf，这里不改它。
+//
+// 19:56 更新（Flip2）：只在 isLogin==0（登录进行中）时压 1；
+// 一旦 isLogin==1（登录成功、已进游戏），立刻恢复 0 并停手。
+// 原因：上一版进游戏后仍每 100ms 压 1，客户端一直自称安卓，
+// 服务端/心跳校验发现平台不符 → 几秒后判「登录过期」踢下线。
+static int gFlipRestored = 0;
+static int gFlipCount = 0;
 static void plog_maybe_flip_ostype(void *inst) {
     if (!PlogValidPtr(inst)) return;
     int cur = *(int32_t *)((uint8_t *)inst + PL_OFF_OS_TYPE);
+    BOOL isLogin = *(uint8_t *)((uint8_t *)inst + PL_OFF_IS_LOGIN) != 0;
+
+    if (isLogin) {
+        // 已登录：恢复真实平台（iOS=0），只记一次，之后不再碰
+        if (cur != 0) {
+            *(int32_t *)((uint8_t *)inst + PL_OFF_OS_TYPE) = 0;
+            gFlipRestored++;
+            plog(@"### FLIP-RESTORE osType: %d -> 0 (iOS)  [已登录，停止翻转]", cur);
+        }
+        return;
+    }
+
     if (cur == 1) return;
     *(int32_t *)((uint8_t *)inst + PL_OFF_OS_TYPE) = 1;
-    plog(@"### FLIP osType: %d -> 1 (Android)  [m_platfromLoginType=%d 未动]",
-         cur, *(int32_t *)((uint8_t *)inst + PL_OFF_PLATFORM_TYPE));
+    gFlipCount++;
+    plog(@"### FLIP osType: %d -> 1 (Android)  [登录中, 第 %d 次, m_platfromLoginType=%d]",
+         cur, gFlipCount, *(int32_t *)((uint8_t *)inst + PL_OFF_PLATFORM_TYPE));
 }
 #endif
 
