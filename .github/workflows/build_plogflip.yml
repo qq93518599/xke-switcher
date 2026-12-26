@@ -1,0 +1,16 @@
+name: Build PlogFlip osType Experiment
+on:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build libPlogFlip.dylib
+        run: bash build_plogflip.sh
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: libPlogFlip
+          path: libPlogFlip.dylib
+          if-no-files-found: error
