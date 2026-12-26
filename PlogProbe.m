@@ -376,9 +376,11 @@ static void plog_snapshot(void) {
     {
         struct { uintptr_t off; const char *nm; } slots[] = {
             { 0x7E22500, "pfOld" }, { 0x7E22508, "pfNew" },
-            { 0x7E22560, "slot560" }, { 0x7E22568, "slot568" },
+            { 0x7E22560, "urlA" }, { 0x7E22568, "urlB" },
+            { 0x7E22570, "urlC" }, { 0x7E22580, "midasA" },
+            { 0x7E22590, "midasB" },
         };
-        static NSString *lastVal[4] = { nil, nil, nil, nil };
+        static NSString *lastVal[7] = { nil, nil, nil, nil, nil, nil, nil };
         for (size_t i = 0; i < sizeof(slots)/sizeof(slots[0]); i++) {
             void *slot = (void *)(PlogBase() + slots[i].off);
             void *obj = *(void **)slot;
