@@ -13,6 +13,7 @@
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
 #import <mach-o/dyld.h>
+#import <mach/mach.h>
 #import <objc/runtime.h>
 #import <dlfcn.h>
 #import <Security/SecureTransport.h>
@@ -28,7 +29,9 @@
 static NSMutableSet *gSeen = nil;
 
 static void plog_write(NSString *s) {
-#ifdef PLOG_FLIP_OS
+#if defined(PLOG_PATCH_LOGIN)
+    NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plogpatch.log"];
+#elif defined(PLOG_FLIP_OS)
     NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plogflip.log"];
 #else
     NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plog.log"];
@@ -352,6 +355,51 @@ static void plog_maybe_flip_ostype(void *inst) {
     *(int32_t *)((uint8_t *)inst + PL_OFF_OS_TYPE) = 1;
     plog(@"### FLIP osType: %d -> 1 (Android)  [m_platfromLoginType=%d 未动]",
          cur, *(int32_t *)((uint8_t *)inst + PL_OFF_PLATFORM_TYPE));
+}
+#endif
+
+#pragma mark - ===== 实验：入口直接改 platformType（仅 PLOG_PATCH_LOGIN=1 时编译进来） =====
+
+#ifdef PLOG_PATCH_LOGIN
+// PlatformLogin.Login(int platformType, string user, string pwd) 第一条赋值指令是
+//   0x2C19CE8: mov x21, x1        (机器码 AA0103F5)
+// 把它改成
+//   movz w21, #102                (机器码 D2800CD5)  ← AndroidQQ
+// 这样游戏自己就会调 setPlatformLoginType(102)→2(QQ)、setOsType(102)→1(Android)，
+// 不需要和 Login.MoveNext 抢时机，也不动任何字段。
+// 选 102 而不是 104：两者归一化后都是 m_platfromLoginType=2(QQ)，
+// 唯一差别就是 osType 变成 1(Android)，正好是我们要的。
+#define PLOG_LOGIN_PATCH_RVA   0x2C19CE8
+#define PLOG_LOGIN_PATCH_ORIG  0xAA0103F5u
+#define PLOG_LOGIN_PATCH_NEW   0xD2800CD5u     // movz w21, #102
+
+static void plog_patch_login_platform(void) {
+    static BOOL tried = NO;
+    if (tried) return;
+    tried = YES;
+
+    uintptr_t base = PlogBase();
+    if (!base) { plog(@"### PATCH: no base"); return; }
+    uintptr_t addr = base + PLOG_LOGIN_PATCH_RVA;
+    uint32_t *p = (uint32_t *)addr;
+    if (*p != PLOG_LOGIN_PATCH_ORIG) {
+        plog(@"### PATCH aborted: 0x%lx = %08X != %08X（二进制不符，未改）",
+             (unsigned long)addr, *p, PLOG_LOGIN_PATCH_ORIG);
+        return;
+    }
+    kern_return_t kr = KERN_SUCCESS;
+    vm_address_t page = addr & ~(vm_address_t)0x3FFF;
+    vm_size_t psize = 0x4000;
+    kr = vm_protect(mach_task_self(), page, psize, FALSE,
+                    VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY);
+    if (kr != KERN_SUCCESS) {
+        plog(@"### PATCH failed: vm_protect wr kr=%d", kr);
+        return;
+    }
+    *p = PLOG_LOGIN_PATCH_NEW;
+    __builtin___clear_cache((char *)addr, (char *)addr + 4);
+    vm_protect(mach_task_self(), page, psize, FALSE, VM_PROT_READ | VM_PROT_EXECUTE);
+    plog(@"### PATCH ok: Login(platformType) -> 102(AndroidQQ), was 104? see snapshot");
 }
 #endif
 
@@ -852,7 +900,7 @@ static void plog_loop(void) {
     // 要在它之后、LoginServerCor 读 pf/URL 之前重新压回 1。
     @try { plog_maybe_flip_ostype(PLInstance()); } @catch (NSException *e) { (void)e; }
 #endif
-    if (n < 240) {
+    if (n < 7200) {   // 最多跑 1 小时（每 0.5 秒一轮），避免你回来时探针已经停了
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{ plog_loop(); });
     }
@@ -865,6 +913,10 @@ __attribute__((constructor)) static void plog_init(void) {
     @try { PlogInstallSocketHook(); } @catch (NSException *e) { (void)e; }
     @try { PlogInstallSSLHook(); } @catch (NSException *e) { (void)e; }
     @try { PlogWatchActive(); } @catch (NSException *e) { (void)e; }
+#ifdef PLOG_PATCH_LOGIN
+    // 尽早改 Login(platformType) 入口（带机器码校验，不符就不改）
+    @try { plog_patch_login_platform(); } @catch (NSException *e) { (void)e; }
+#endif
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(5 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         @try {
