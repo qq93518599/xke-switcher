@@ -56,14 +56,43 @@ static uintptr_t PlogBase(void) {
     return (uintptr_t)_dyld_get_image_header(0);
 }
 
-// 校验目标地址确实是预期的 IL2CPP 函数入口（防止版本不一致时误调崩溃）
+// 精确校验：每个 RVA 只接受它在 3.3.0.974785 里的真实序言字节（8 字节）。
+// 用一张表，避免"任意 stp 序言都放行"的误判。
+typedef struct { uintptr_t rva; const char *hex; } PlogExpect;
+
+static const PlogExpect gPlogExpect[] = {
+    { 0x2C14940, "F657BDA9F44F01A9" },  // PlatformLogin.get_Instance()
+    { 0x2C158C0, "F44FBEA9FD7B01A9" },  // get_PlatformType()
+    { 0x2C15920, "F44FBEA9FD7B01A9" },  // get_OsType()
+    { 0x2C153F8, "F44FBEA9FD7B01A9" },  // get_RegChannel()
+    { 0x2C15458, "F44FBEA9FD7B01A9" },  // get_LoginChannel()
+    { 0x2C15248, "F44FBEA9FD7B01A9" },  // get_PUID()
+    { 0x2C152A8, "F44FBEA9FD7B01A9" },  // get_IsLogin()
+    { 0x2C148C0, "F44FBEA9FD7B01A9" },  // get_IsEntertain()
+    { 0x2C15500, "F44FBEA9FD7B01A9" },  // get_ServerList()
+    { 0x2C15560, "F44FBEA9FD7B01A9" },  // get_UserServerList()
+    { 0x2C156E0, "F44FBEA9FD7B01A9" },  // get_LastServer()
+    { 0x2C15AB0, "F44FBEA9FD7B01A9" },  // get_LoginServerAddr()
+    { 0x2C163B8, "F44FBEA9FD7B01A9" },  // GetConfig()
+    { 0x423DC48, "F44FBEA9FD7B01A9" },  // Lua2CSData.GetPlatformLoginType()
+    { 0x423DBD8, "F44FBEA9FD7B01A9" },  // Lua2CSData.RunEnviroment()
+    { 0x423DF20, "F44FBEA9FD7B01A9" },  // Lua2CSData.GetRegisterChannelId()
+    { 0x41C0020, "F44FBEA9FD7B01A9" },  // Lua2CS.GetPlatform()
+};
+
 static BOOL PlogVerifyPrologue(uintptr_t rva) {
-    const uint8_t expect[8] = { 0xf4, 0x4f, 0xbe, 0xa9, 0xfd, 0x7b, 0x01, 0xa9 };
-    const uint8_t *p = (const uint8_t *)(PlogBase() + rva);
-    for (int i = 0; i < 8; i++) {
-        if (p[i] != expect[i]) return NO;
+    for (size_t i = 0; i < sizeof(gPlogExpect)/sizeof(gPlogExpect[0]); i++) {
+        if (gPlogExpect[i].rva != rva) continue;
+        const uint8_t *p = (const uint8_t *)(PlogBase() + rva);
+        char hex[17];
+        for (int j = 0; j < 8; j++) snprintf(hex + j*2, 3, "%02X", p[j]);
+        hex[16] = 0;
+        if (strcmp(hex, gPlogExpect[i].hex) == 0) return YES;
+        plog(@"!!! prologue mismatch @0x%lx: got %s want %s",
+             (unsigned long)rva, hex, gPlogExpect[i].hex);
+        return NO;
     }
-    return YES;
+    return NO;
 }
 
 // 就绪判据：本游戏 IL2CPP 是静态链接、符号不导出，dlsym 查不到。
@@ -101,7 +130,7 @@ static NSString *PlogReadIl2CppStr(void *p) {
 
 #pragma mark - ===== RVA =====
 
-static const uintptr_t RVA_PL_INSTANCE         = 0x2C14AE0;  // PlatformLogin.get_Instance()
+static const uintptr_t RVA_PL_INSTANCE         = 0x2C14940;  // PlatformLogin.get_Instance()
 static const uintptr_t RVA_PL_PLATFORM_TYPE    = 0x2C158C0;  // get_PlatformType()
 static const uintptr_t RVA_PL_OS_TYPE          = 0x2C15920;  // get_OsType()
 static const uintptr_t RVA_PL_REG_CHANNEL      = 0x2C153F8;  // get_RegChannel()
