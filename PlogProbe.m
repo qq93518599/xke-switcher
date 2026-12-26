@@ -980,7 +980,14 @@ static void plog_loop(void) {
         static double tStart = 0;
         if (tStart == 0) tStart = CFAbsoluteTimeGetCurrent();
         double elapsed = CFAbsoluteTimeGetCurrent() - tStart;
-        if (!gPlogAppActive || elapsed < 8.0) {
+#ifdef PLOG_FLIP3
+        // Flip3：自动登录约在启动后 13 秒完成，而原来要 5+8=13 秒才 armed，
+        // 完全抢不到翻转窗口。这里提前到「活跃 + 2 秒」就 armed。
+        double needSec = 2.0;
+#else
+        double needSec = 8.0;
+#endif
+        if (!gPlogAppActive || elapsed < needSec) {
             if (n % 20 == 0) {
                 plog(@"waiting runtime... n=%d active=%d elapsed=%.1f", n, gPlogAppActive ? 1 : 0, elapsed);
             }
@@ -1037,8 +1044,13 @@ __attribute__((constructor)) static void plog_init(void) {
     dispatch_queue_t q = dispatch_get_main_queue();
     dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, q);
     if (timer) {
+#ifdef PLOG_FLIP3
+        uint64_t iv = (uint64_t)(0.05 * NSEC_PER_SEC);   // 50ms：窗口只有几十毫秒
+#else
+        uint64_t iv = (uint64_t)(0.1 * NSEC_PER_SEC);
+#endif
         dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, 0),
-                                  (uint64_t)(0.1 * NSEC_PER_SEC), (uint64_t)(0.02 * NSEC_PER_SEC));
+                                  iv, (uint64_t)(0.02 * NSEC_PER_SEC));
         dispatch_source_set_event_handler(timer, ^{
             if (!gPlogArmed) return;
             @try { plog_maybe_flip_ostype(PLInstance()); } @catch (NSException *e) { (void)e; }
@@ -1046,7 +1058,12 @@ __attribute__((constructor)) static void plog_init(void) {
         dispatch_resume(timer);
     }
 #endif
+#ifdef PLOG_FLIP3
+    // 更早开始轮询（原来 5 秒）
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)),
+#else
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(5 * NSEC_PER_SEC)),
+#endif
                    dispatch_get_main_queue(), ^{
         @try {
             plog_loop();
