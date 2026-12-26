@@ -66,11 +66,21 @@ static BOOL PlogVerifyPrologue(uintptr_t rva) {
     return YES;
 }
 
-// 指向 IL2CPP 运行时的符号是否已可用（初始化完成的粗略判据）
-static BOOL PlogRuntimeReady(void) {
-    return dlsym(RTLD_DEFAULT, "il2cpp_domain_get") != NULL ||
-           dlsym(RTLD_DEFAULT, "il2cpp_init") != NULL ||
-           dlsym(RTLD_DEFAULT, "UnityMain") != NULL;
+// 就绪判据：本游戏 IL2CPP 是静态链接、符号不导出，dlsym 查不到。
+// 改为：App 进入活跃态 + 启动已满 8 秒（Unity 早已完成初始化）+ 入口指令校验。
+static BOOL gPlogAppActive = NO;
+
+static void PlogWatchActive(void) {
+    [[NSNotificationCenter defaultCenter]
+        addObserverForName:UIApplicationDidBecomeActiveNotification
+                    object:nil queue:[NSOperationQueue mainQueue]
+                usingBlock:^(NSNotification *note) {
+                    (void)note;
+                    if (!gPlogAppActive) {
+                        gPlogAppActive = YES;
+                        plog(@"app active");
+                    }
+                }];
 }
 
 static BOOL PlogValidPtr(void *p) {
@@ -261,11 +271,14 @@ static void plog_loop(void) {
     }
 
     if (!gPlogArmed) {
-        if (!PlogRuntimeReady()) {
-            if (n % 10 == 0) {
-                plog(@"waiting runtime... n=%d", n);
+        static double tStart = 0;
+        if (tStart == 0) tStart = CFAbsoluteTimeGetCurrent();
+        double elapsed = CFAbsoluteTimeGetCurrent() - tStart;
+        if (!gPlogAppActive || elapsed < 8.0) {
+            if (n % 20 == 0) {
+                plog(@"waiting runtime... n=%d active=%d elapsed=%.1f", n, gPlogAppActive ? 1 : 0, elapsed);
             }
-            if (n < 120) {
+            if (n < 360) {
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
                                dispatch_get_main_queue(), ^{ plog_loop(); });
             }
@@ -295,6 +308,7 @@ static void plog_loop(void) {
 
 __attribute__((constructor)) static void plog_init(void) {
     // 不要在启动瞬间调用 IL2CPP；先只写一行日志，然后延迟再开始探测
+    @try { PlogWatchActive(); } @catch (NSException *e) { (void)e; }
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(5 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         @try {
