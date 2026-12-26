@@ -1,0 +1,256 @@
+//
+//  PlogProbe.m — 跨平台登录只读探针（不修改任何逻辑）
+//
+//  用途：在 iOS 端读取 PlatformLogin 的平台相关状态，确认 iOS 包里
+//        安卓登录分支是否还在、当前值是什么、区服地址是什么。
+//
+//  方法：按固定 RVA 调用 IL2CPP 方法（与 Tweak.m 同一套调用约定），
+//        只读字段/调 getter，不做任何修改。
+//
+//  日志：Documents/plog.log
+//
+
+#import <Foundation/Foundation.h>
+#import <UIKit/UIKit.h>
+#import <mach-o/dyld.h>
+#import <stdarg.h>
+#import <string.h>
+
+#pragma mark - ===== 日志 =====
+
+static NSMutableSet *gSeen = nil;
+
+static void plog_write(NSString *s) {
+    NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plog.log"];
+    FILE *f = fopen([p fileSystemRepresentation], "a");
+    if (f) { fprintf(f, "%s\n", [s UTF8String]); fclose(f); }
+}
+
+static void plog(NSString *fmt, ...) {
+    va_list ap; va_start(ap, fmt);
+    NSString *msg = [[NSString alloc] initWithFormat:fmt arguments:ap];
+    va_end(ap);
+    static double t0 = 0;
+    double now = CFAbsoluteTimeGetCurrent();
+    if (t0 == 0) t0 = now;
+    NSString *line = [NSString stringWithFormat:@"[%7.2f] %@", now - t0, msg];
+    plog_write(line);
+    NSLog(@"[Plog] %@", msg);
+}
+
+// 只记录变化，避免刷屏
+static void plog_once(NSString *key, NSString *fmt, ...) {
+    va_list ap; va_start(ap, fmt);
+    NSString *msg = [[NSString alloc] initWithFormat:fmt arguments:ap];
+    va_end(ap);
+    if (!gSeen) gSeen = [NSMutableSet set];
+    if ([gSeen containsObject:key]) return;
+    [gSeen addObject:key];
+    plog(@"%@", msg);
+}
+
+#pragma mark - ===== 基础 =====
+
+static uintptr_t PlogBase(void) {
+    return (uintptr_t)_dyld_get_image_header(0);
+}
+
+static BOOL PlogValidPtr(void *p) {
+    uintptr_t a = (uintptr_t)p;
+    return p && a >= 0x100000000ULL && (a & 0x7) == 0;
+}
+
+static NSString *PlogReadIl2CppStr(void *p) {
+    if (!PlogValidPtr(p)) return nil;
+    @try {
+        int32_t len = *(int32_t *)((uint8_t *)p + 0x10);
+        if (len <= 0 || len > 8192) return nil;
+        return [NSString stringWithCharacters:(const unichar *)((uint8_t *)p + 0x14)
+                                      length:(NSUInteger)len];
+    } @catch (NSException *e) { return nil; }
+}
+
+#pragma mark - ===== RVA =====
+
+static const uintptr_t RVA_PL_INSTANCE         = 0x2C14AE0;  // PlatformLogin.get_Instance()
+static const uintptr_t RVA_PL_PLATFORM_TYPE    = 0x2C158C0;  // get_PlatformType()
+static const uintptr_t RVA_PL_OS_TYPE          = 0x2C15920;  // get_OsType()
+static const uintptr_t RVA_PL_REG_CHANNEL      = 0x2C153F8;  // get_RegChannel()
+static const uintptr_t RVA_PL_LOGIN_CHANNEL    = 0x2C15458;  // get_LoginChannel()
+static const uintptr_t RVA_PL_PUID             = 0x2C15248;  // get_PUID()
+static const uintptr_t RVA_PL_IS_LOGIN         = 0x2C152A8;  // get_IsLogin()
+static const uintptr_t RVA_PL_IS_ENTERTAIN      = 0x2C148C0; // get_IsEntertain()
+static const uintptr_t RVA_PL_IS_WHITELIST      = 0x2C15520; // get_IsInsider() / IsCustomerServiceGM 附近，待验证
+static const uintptr_t RVA_PL_SERVERLIST_JSON   = 0x2C154F0; // get_ServerListJsonText()
+static const uintptr_t RVA_PL_SERVERLIST        = 0x2C15500; // get_ServerList()
+static const uintptr_t RVA_PL_USER_SERVERLIST   = 0x2C15560; // get_UserServerList()
+static const uintptr_t RVA_PL_LAST_SERVER       = 0x2C156E0; // get_LastServer()
+static const uintptr_t RVA_PL_LOGIN_SERVER_ADDR = 0x2C15AB0; // get_LoginServerAddr()
+static const uintptr_t RVA_PL_CONFIG            = 0x2C163B8; // GetConfig()
+static const uintptr_t RVA_PL_APPID             = 0x2C14AE0; // 占位：get_APP_ID 另算
+
+static const uintptr_t RVA_L2CSDATA_RUNENV      = 0x423DBD8; // Lua2CSData.RunEnviroment()
+static const uintptr_t RVA_L2CSDATA_PLTYPE      = 0x423DC48; // Lua2CSData.GetPlatformLoginType()
+static const uintptr_t RVA_L2CSDATA_CHANNELID   = 0x423DF20; // Lua2CSData.GetRegisterChannelId()
+static const uintptr_t RVA_L2CS_GETPLATFORM     = 0x41C0020; // Lua2CS.GetPlatform()
+static const uintptr_t RVA_L2CS_TRY_AUTOLOGIN   = 0x41CF6DC; // Lua2CS.TryAutoLoginPlatform()
+
+#pragma mark - ===== 调用 =====
+
+static void *PLInstance(void) {
+    void *(*fn)(const void *) = (void *(*)(const void *))(PlogBase() + RVA_PL_INSTANCE);
+    void *inst = fn(NULL);
+    return PlogValidPtr(inst) ? inst : NULL;
+}
+
+static int PLInt(void *inst, uintptr_t rva) {
+    if (!PlogValidPtr(inst)) return -1;
+    int (*fn)(void *, const void *) = (int (*)(void *, const void *))(PlogBase() + rva);
+    return fn(inst, NULL);
+}
+
+static BOOL PLBool(void *inst, uintptr_t rva) {
+    if (!PlogValidPtr(inst)) return NO;
+    BOOL (*fn)(void *, const void *) = (BOOL (*)(void *, const void *))(PlogBase() + rva);
+    return fn(inst, NULL);
+}
+
+static void *PLObj(void *inst, uintptr_t rva) {
+    if (!PlogValidPtr(inst)) return NULL;
+    void *(*fn)(void *, const void *) = (void *(*)(void *, const void *))(PlogBase() + rva);
+    void *o = fn(inst, NULL);
+    return PlogValidPtr(o) ? o : NULL;
+}
+
+static int PLStaticInt(uintptr_t rva) {
+    int (*fn)(const void *) = (int (*)(const void *))(PlogBase() + rva);
+    return fn(NULL);
+}
+
+static void *PLStaticObj(uintptr_t rva) {
+    void *(*fn)(const void *) = (void *(*)(const void *))(PlogBase() + rva);
+    void *o = fn(NULL);
+    return PlogValidPtr(o) ? o : NULL;
+}
+
+static const char *PLEnumName(int v) {
+    switch (v) {
+        case 0: return "INVALID";
+        case 1: return "WX";
+        case 2: return "QQ";
+        case 5: return "Guest";
+        case 7: return "Apple";
+        case 99: return "Test";
+        case 101: return "AndroidWX";
+        case 102: return "AndroidQQ";
+        case 103: return "iOSWX";
+        case 104: return "iOSQQ";
+        default: return "?";
+    }
+}
+
+static const char *PLOsName(int v) {
+    switch (v) { case 0: return "iOS"; case 1: return "Android"; case 99: return "Test"; default: return "?"; }
+}
+
+#pragma mark - ===== 读服务器列表 =====
+
+static void plog_server_list(void *inst) {
+    if (!PlogValidPtr(inst)) return;
+
+    void *json = PLObj(inst, RVA_PL_SERVERLIST_JSON);
+    NSString *s = PlogReadIl2CppStr(json);
+    if (s.length) {
+        NSString *key = [NSString stringWithFormat:@"json:%lu", (unsigned long)s.length];
+        plog_once(key, @"ServerListJson(len=%lu): %@", (unsigned long)s.length,
+                  s.length > 500 ? [[s substringToIndex:500] stringByAppendingString:@"..."] : s);
+    }
+
+    void *list = PLObj(inst, RVA_PL_SERVERLIST);
+    if (!PlogValidPtr(list)) {
+        plog_once(@"list-nil", @"ServerList: nil");
+        return;
+    }
+    // Il2Cpp List<T>: obj(0x10) items(0x10) size(0x18 int32)
+    void *items = *(void **)((uint8_t *)list + 0x10);
+    int32_t size = *(int32_t *)((uint8_t *)list + 0x18);
+    if (!PlogValidPtr(items) || size < 0 || size > 5000) {
+        plog_once(@"list-bad", @"ServerList: items=%p size=%d", items, size);
+        return;
+    }
+    int32_t maxLen = *(int32_t *)((uint8_t *)items + 0x18);
+    NSString *key = [NSString stringWithFormat:@"list:%d", size];
+    if ([gSeen containsObject:key]) return;
+    [gSeen addObject:key];
+    plog(@"ServerList: size=%d arrayLen=%d", size, maxLen);
+    int show = size < 12 ? size : 12;
+    for (int i = 0; i < show; i++) {
+        void *item = *(void **)((uint8_t *)items + 0x20 + i * sizeof(void *));
+        if (!PlogValidPtr(item)) continue;
+        int sid = *(int32_t *)((uint8_t *)item + 0x10);
+        int idx = *(int32_t *)((uint8_t *)item + 0x14);
+        NSString *name = PlogReadIl2CppStr(*(void **)((uint8_t *)item + 0x18));
+        NSString *addr = PlogReadIl2CppStr(*(void **)((uint8_t *)item + 0x28));
+        plog(@"  #%d id=%d idx=%d name=%@ addr=%@", i, sid, idx, name ?: @"-", addr ?: @"-");
+    }
+    if (size > show) plog(@"  ... (%d more)", size - show);
+}
+
+#pragma mark - ===== 快照 =====
+
+static void plog_snapshot(void) {
+    void *inst = PLInstance();
+    if (!PlogValidPtr(inst)) {
+        plog_once(@"inst-nil", @"PlatformLogin.Instance = nil（还没初始化）");
+        return;
+    }
+    plog_once(@"inst-ok", @"PlatformLogin.Instance = %p", inst);
+
+    int ptype = PLInt(inst, RVA_PL_PLATFORM_TYPE);
+    int ostype = PLInt(inst, RVA_PL_OS_TYPE);
+    int regch = PLInt(inst, RVA_PL_REG_CHANNEL);
+    int logch = PLInt(inst, RVA_PL_LOGIN_CHANNEL);
+    BOOL isLogin = PLBool(inst, RVA_PL_IS_LOGIN);
+    BOOL isEntertain = PLBool(inst, RVA_PL_IS_ENTERTAIN);
+    NSString *puid = PlogReadIl2CppStr(PLObj(inst, RVA_PL_PUID));
+    NSString *loginAddr = PlogReadIl2CppStr(PLObj(inst, RVA_PL_LOGIN_SERVER_ADDR));
+
+    int env = PLStaticInt(RVA_L2CSDATA_RUNENV);
+    int l2plat = PLStaticInt(RVA_L2CSDATA_PLTYPE);
+    int getplat = PLStaticInt(RVA_L2CS_GETPLATFORM);
+    NSString *chid = PlogReadIl2CppStr(PLStaticObj(RVA_L2CSDATA_CHANNELID));
+
+    plog(@"snapshot: platformType=%d(%s) osType=%d(%s) regChannel=%d loginChannel=%d "
+          @"isLogin=%d isEntertain=%d puid=%@ loginServerAddr=%@ "
+          @"runEnv=%d Lua2CS.GetPlatformLoginType=%d Lua2CS.GetPlatform=%d GetRegisterChannelId=%@",
+         ptype, PLEnumName(ptype), ostype, PLOsName(ostype), regch, logch,
+         isLogin ? 1 : 0, isEntertain ? 1 : 0, puid ?: @"-", loginAddr ?: @"-",
+         env, l2plat, getplat, chid ?: @"-");
+
+    // 只读服务器列表（等它加载完）
+    plog_server_list(inst);
+}
+
+static void plog_loop(void) {
+    static int n = 0;
+    if (n++ % 2 == 0) {   // 每 1 秒一次，持续 2 分钟
+        plog_snapshot();
+    }
+    if (n < 240) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{ plog_loop(); });
+    }
+}
+
+__attribute__((constructor)) static void plog_init(void) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        @try {
+            plog(@"================ PlogProbe start ================");
+            plog(@"bundle=%@ home=%@", [[NSBundle mainBundle] bundleIdentifier], NSHomeDirectory());
+            plog(@"base=0x%lx", (unsigned long)PlogBase());
+            plog_loop();
+        } @catch (NSException *e) {
+            plog(@"[!] init exception: %@", [e reason]);
+        }
+    });
+}
