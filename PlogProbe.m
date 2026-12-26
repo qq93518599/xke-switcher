@@ -430,7 +430,7 @@ static NSURLSessionUploadTask *(*gOrigUploadData)(id, SEL, NSURLRequest *, NSDat
 static NSURLSessionUploadTask *(*gOrigUploadFileCB)(id, SEL, NSURLRequest *, NSURL *, void (^)(NSData *, NSURLResponse *, NSError *));
 static NSURLSessionDownloadTask *(*gOrigDownloadCB)(id, SEL, NSURLRequest *, void (^)(NSURL *, NSURLResponse *, NSError *));
 
-static IMP plog_find_orig(Class cls);
+static IMP plog_find_orig(Class cls, SEL sel);
 
 // 脱敏：只保留 accesstoken / paytoken 的长度，避免明文凭据落盘
 static NSString *plog_mask(NSString *s) {
@@ -490,21 +490,21 @@ static void plog_dump_request(NSURLRequest *req) {
 static NSURLSessionDataTask *plog_dataTaskCB(id self_, SEL cmd, NSURLRequest *req,
                                              void (^completion)(NSData *, NSURLResponse *, NSError *)) {
     plog_dump_request(req);
-    IMP o = plog_find_orig(object_getClass(self_));
+    IMP o = plog_find_orig(object_getClass(self_), cmd);
     if (o) return ((NSURLSessionDataTask *(*)(id, SEL, NSURLRequest *, void (^)(NSData *, NSURLResponse *, NSError *)))o)(self_, cmd, req, completion);
     return nil;
 }
 
 static NSURLSessionDataTask *plog_dataTask(id self_, SEL cmd, NSURLRequest *req) {
     plog_dump_request(req);
-    IMP o = plog_find_orig(object_getClass(self_));
+    IMP o = plog_find_orig(object_getClass(self_), cmd);
     if (o) return ((NSURLSessionDataTask *(*)(id, SEL, NSURLRequest *))o)(self_, cmd, req);
     return nil;
 }
 
 static id plog_conn(id self_, SEL cmd, NSURLRequest *req, id delegate) {
     plog_dump_request(req);
-    IMP o = plog_find_orig(object_getClass(self_));
+    IMP o = plog_find_orig(object_getClass(self_), cmd);
     if (o) return ((id (*)(id, SEL, NSURLRequest *, id))o)(self_, cmd, req, delegate);
     return nil;
 }
@@ -512,14 +512,14 @@ static id plog_conn(id self_, SEL cmd, NSURLRequest *req, id delegate) {
 static NSURLSessionUploadTask *plog_uploadDataCB(id self_, SEL cmd, NSURLRequest *req, NSData *data,
                                                  void (^completion)(NSData *, NSURLResponse *, NSError *)) {
     plog_dump_request_body(req, data);
-    IMP o = plog_find_orig(object_getClass(self_));
+    IMP o = plog_find_orig(object_getClass(self_), cmd);
     if (o) return ((NSURLSessionUploadTask *(*)(id, SEL, NSURLRequest *, NSData *, void (^)(NSData *, NSURLResponse *, NSError *)))o)(self_, cmd, req, data, completion);
     return nil;
 }
 
 static NSURLSessionUploadTask *plog_uploadData(id self_, SEL cmd, NSURLRequest *req, NSData *data) {
     plog_dump_request_body(req, data);
-    IMP o = plog_find_orig(object_getClass(self_));
+    IMP o = plog_find_orig(object_getClass(self_), cmd);
     if (o) return ((NSURLSessionUploadTask *(*)(id, SEL, NSURLRequest *, NSData *))o)(self_, cmd, req, data);
     return nil;
 }
@@ -527,7 +527,7 @@ static NSURLSessionUploadTask *plog_uploadData(id self_, SEL cmd, NSURLRequest *
 static NSURLSessionUploadTask *plog_uploadFileCB(id self_, SEL cmd, NSURLRequest *req, NSURL *file,
                                                  void (^completion)(NSData *, NSURLResponse *, NSError *)) {
     plog_dump_request(req);
-    IMP o = plog_find_orig(object_getClass(self_));
+    IMP o = plog_find_orig(object_getClass(self_), cmd);
     if (o) return ((NSURLSessionUploadTask *(*)(id, SEL, NSURLRequest *, NSURL *, void (^)(NSData *, NSURLResponse *, NSError *)))o)(self_, cmd, req, file, completion);
     return nil;
 }
@@ -535,7 +535,7 @@ static NSURLSessionUploadTask *plog_uploadFileCB(id self_, SEL cmd, NSURLRequest
 static NSURLSessionDownloadTask *plog_downloadCB(id self_, SEL cmd, NSURLRequest *req,
                                                  void (^completion)(NSURL *, NSURLResponse *, NSError *)) {
     plog_dump_request(req);
-    IMP o = plog_find_orig(object_getClass(self_));
+    IMP o = plog_find_orig(object_getClass(self_), cmd);
     if (o) return ((NSURLSessionDownloadTask *(*)(id, SEL, NSURLRequest *, void (^)(NSURL *, NSURLResponse *, NSError *)))o)(self_, cmd, req, completion);
     return nil;
 }
@@ -548,7 +548,7 @@ typedef struct { Class cls; IMP orig; } PlogHookSlot;
 static PlogHookSlot gHookSlots[64];
 static int gHookSlotCount = 0;
 
-static IMP plog_find_orig(Class cls) {
+static IMP plog_find_orig(Class cls, SEL sel) {
     Class k = cls;
     while (k) {
         for (int i = 0; i < gHookSlotCount; i++) {
@@ -556,7 +556,9 @@ static IMP plog_find_orig(Class cls) {
         }
         k = class_getSuperclass(k);
     }
-    return NULL;
+    // 兜底：实在找不到就用实际类上该方法当前实现（避免返回 nil 把请求吞掉）
+    Method m = class_getInstanceMethod(cls, sel);
+    return m ? method_getImplementation(m) : NULL;
 }
 
 static void plog_swizzle_cluster(Class base, SEL sel, IMP imp) {
