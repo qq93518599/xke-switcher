@@ -828,7 +828,6 @@ static void PlogInstallSSLHook(void) {
 static ssize_t (*gOrigSend)(int, const void *, size_t, int);
 static ssize_t (*gOrigSendto)(int, const void *, size_t, int, const struct sockaddr *, socklen_t);
 static ssize_t (*gOrigSendmsg)(int, const struct msghdr *, int);
-static ssize_t (*gOrigWrite)(int, const void *, size_t);
 
 static void plog_dump_payload(const void *buf, size_t len) {
     if (!buf || len == 0 || len > 65536) return;
@@ -883,11 +882,6 @@ static ssize_t plog_sendmsg(int fd, const struct msghdr *msg, int flags) {
     return gOrigSendmsg ? gOrigSendmsg(fd, msg, flags) : (ssize_t)-1;
 }
 
-static ssize_t plog_write(int fd, const void *buf, size_t len) {
-    @try { plog_dump_payload(buf, len); } @catch (NSException *e) { (void)e; }
-    return gOrigWrite ? gOrigWrite(fd, buf, len) : (ssize_t)len;
-}
-
 static void PlogInstallSocketHook(void) {
     static BOOL done = NO;
     if (done) return;
@@ -897,12 +891,10 @@ static void PlogInstallSocketHook(void) {
             { "send",     (void *)plog_send,    (void **)&gOrigSend },
             { "sendto",   (void *)plog_sendto,  (void **)&gOrigSendto },
             { "sendmsg",  (void *)plog_sendmsg, (void **)&gOrigSendmsg },
-            { "write",    (void *)plog_write,   (void **)&gOrigWrite },
         };
         int rv = rebind_symbols(r, sizeof(r) / sizeof(r[0]));
-        plog(@"socket hook installed rv=%d send=%p sendto=%p sendmsg=%p write=%p",
-             rv, (void *)gOrigSend, (void *)gOrigSendto,
-             (void *)gOrigSendmsg, (void *)gOrigWrite);
+        plog(@"socket hook installed rv=%d send=%p sendto=%p sendmsg=%p",
+             rv, (void *)gOrigSend, (void *)gOrigSendto, (void *)gOrigSendmsg);
     } @catch (NSException *e) {
         plog(@"socket hook err: %@", [e reason]);
     }
