@@ -9,7 +9,7 @@ clang -dynamiclib -fobjc-arc -fobjc-runtime=ios-13.0 -arch arm64 \
   -isysroot "$SDK" -miphoneos-version-min=13.0 \
   -framework Foundation -framework UIKit \
   -install_name @rpath/libPlog.dylib \
-  -o libPlog.dylib PlogProbe.m
+  -o libPlog.dylib PlogProbe.m fishhook.c
 
 if command -v ldid >/dev/null 2>&1; then
   ldid -S libPlog.dylib
