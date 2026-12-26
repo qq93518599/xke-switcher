@@ -440,6 +440,17 @@ static void xrl_clear_pending(void) {
     xrl_shared_clear();
 }
 
+// 本实例是不是「当前最新的认领者」。
+// 光看本地 pending 文件不够：别的实例后来发起登录会清掉我的共享记录，
+// 但我本地的文件还在，仍会误认领那个回调。
+static BOOL xrl_self_is_latest_owner(void) {
+    if (!gSelfScheme.length) return NO;
+    NSArray *owners = xrl_shared_active_owners();
+    if (!owners.count) return NO;
+    NSString *top = owners[0][@"scheme"];
+    return top.length && [top isEqualToString:gSelfScheme];
+}
+
 #pragma mark - ===== base64url =====
 
 static NSString *xrl_b64url_encode(NSString *s) {
@@ -526,11 +537,14 @@ static BOOL xrl_route(NSString *urlString, NSString **passString) {
         return NO;
     }
 
-    // 3) 是我自己在等登录结果
-    if (xrl_pending_active()) {
+    // 3) 是我自己在等登录结果（且我仍是共享记录里最新的认领者）
+    if (xrl_pending_active() && xrl_self_is_latest_owner()) {
         xrl_log(@"[IN] 登录回调 pending=YES -> 本地处理 scheme=%@", scheme);
         xrl_clear_pending();
         return NO;
+    }
+    if (xrl_pending_active()) {
+        xrl_log(@"[IN] 本地有 pending 但已不是最新认领者 -> 按最新认领者转发");
     }
 
     // 4) 不是我在等 -> 转发给「最近发起且还没处理」的那一个实例
