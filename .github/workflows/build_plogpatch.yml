@@ -1,0 +1,16 @@
+name: Build PlogPatch Login Entry Experiment
+on:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build libPlogPatch.dylib
+        run: bash build_plogpatch.sh
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: libPlogPatch
+          path: libPlogPatch.dylib
+          if-no-files-found: error
