@@ -370,6 +370,29 @@ static void plog_snapshot(void) {
     NSString *accTok = PLReadStr(inst, 0x78);
     if (accTok.length) plog_once(@"acctok", @"  m_accesstoken len=%lu", (unsigned long)accTok.length);
 
+    // get_Pf() 的 iOS 分支会对 pf 做 Replace(old,new)，两个常量是 IL2CPP 静态槽里的字符串。
+    // 从镜像基址 + 偏移直接读出来（只读），看清「iOS pf → ?」的替换规则。
+    {
+        struct { uintptr_t off; const char *nm; } slots[] = {
+            { 0x7E22500, "pfOld" }, { 0x7E22508, "pfNew" },
+            { 0x7E22560, "slot560" }, { 0x7E22568, "slot568" },
+        };
+        for (size_t i = 0; i < sizeof(slots)/sizeof(slots[0]); i++) {
+            void *slot = (void *)(PlogBase() + slots[i].off);
+            void *obj = *(void **)slot;
+            NSString *s = PlogReadIl2CppStr(obj);
+            if (s.length) {
+                plog_once([NSString stringWithFormat:@"slot:%s", slots[i].nm],
+                          @"  %s (0x%lx) = %@", slots[i].nm,
+                          (unsigned long)slots[i].off, s);
+            } else if (PlogValidPtr(obj)) {
+                plog_once([NSString stringWithFormat:@"slot:%s", slots[i].nm],
+                          @"  %s (0x%lx) = <%p 非字符串>", slots[i].nm,
+                          (unsigned long)slots[i].off, obj);
+            }
+        }
+    }
+
     // 只读服务器列表（等它加载完）
     plog_server_list(inst);
 }
