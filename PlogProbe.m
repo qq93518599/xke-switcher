@@ -459,16 +459,18 @@ static void plog_snapshot(void) {
     // 登录接口的原始响应（截断），服务端拒绝时能直接看到返回体
     NSString *respText = PLReadStr(inst, PL_OFF_HTTP_RESP_TEXT);
     if (respText.length) {
+        NSString *masked = plog_mask(respText);
         NSString *rk = [NSString stringWithFormat:@"resp:%lu:%@", (unsigned long)respText.length,
-                        respText.length > 32 ? [respText substringToIndex:32] : respText];
+                        masked.length > 32 ? [masked substringToIndex:32] : masked];
         plog_once(rk, @"  httpResp(len=%lu): %@", (unsigned long)respText.length,
-                  respText.length > 700 ? [[respText substringToIndex:700] stringByAppendingString:@"..."] : respText);
+                  masked.length > 700 ? [[masked substringToIndex:700] stringByAppendingString:@"..."] : masked);
     }
     NSString *authRes = PLReadStr(inst, PL_OFF_AUTH_CLIENT_RESULT);
     if (authRes.length) {
+        NSString *masked = plog_mask(authRes);
         NSString *ak = [NSString stringWithFormat:@"authres:%lu", (unsigned long)authRes.length];
         plog_once(ak, @"  authClientResult(len=%lu): %@", (unsigned long)authRes.length,
-                  authRes.length > 400 ? [[authRes substringToIndex:400] stringByAppendingString:@"..."] : authRes);
+                  masked.length > 400 ? [[masked substringToIndex:400] stringByAppendingString:@"..."] : masked);
     }
     plog(@"  cfg=%@ platAddr=%@ loginAddr=%@ jsonLen=%lu",
          cfgName ?: @"-", platAddr ?: @"-", loginAddr ?: @"-", (unsigned long)(json ? json.length : 0));
@@ -548,7 +550,7 @@ static NSString *plog_mask(NSString *s) {
     static NSRegularExpression *re = nil;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        re = [NSRegularExpression regularExpressionWithPattern:@"(\"(?:accesstoken|paytoken|appkey|pfkey)\"\\s*:\\s*\")([^\"]*)(\")"
+        re = [NSRegularExpression regularExpressionWithPattern:@"(\"(?:accesstoken|access_token|paytoken|appkey|pfkey|pf_key|openkey|open_key)\"\\s*:\\s*\")([^\"]*)(\")"
                                                        options:NSRegularExpressionCaseInsensitive error:nil];
     });
     if (!re) return s;
@@ -825,6 +827,8 @@ static void PlogInstallSSLHook(void) {
 
 static ssize_t (*gOrigSend)(int, const void *, size_t, int);
 static ssize_t (*gOrigSendto)(int, const void *, size_t, int, const struct sockaddr *, socklen_t);
+static ssize_t (*gOrigSendmsg)(int, const struct msghdr *, int);
+static ssize_t (*gOrigWrite)(int, const void *, size_t);
 
 static void plog_dump_payload(const void *buf, size_t len) {
     if (!buf || len == 0 || len > 65536) return;
@@ -843,7 +847,8 @@ static void plog_dump_payload(const void *buf, size_t len) {
     NSString *low = s.lowercaseString;
     if (!([low containsString:@"partition"] || [low containsString:@"platid"] ||
           [low containsString:@"acctype"] || [low containsString:@"openid"] ||
-          [low containsString:@"login"] || [low containsString:@"areaid"])) return;
+          [low containsString:@"login"] || [low containsString:@"areaid"] ||
+          [low containsString:@"areatype"] || [low containsString:@"qqlogin"])) return;
     plog(@"SOCK len=%zu data=%@", len, [s stringByReplacingOccurrencesOfString:@"\r\n" withString:@" | "]);
 }
 
@@ -858,18 +863,46 @@ static ssize_t plog_sendto(int fd, const void *buf, size_t len, int flags,
     return gOrigSendto ? gOrigSendto(fd, buf, len, flags, addr, alen) : (ssize_t)len;
 }
 
+// UnityWebRequest(Unity 内置 curl) 走 sendmsg：把 msghdr 里各 iovec 拼起来看
+static ssize_t plog_sendmsg(int fd, const struct msghdr *msg, int flags) {
+    @try {
+        if (msg && msg->msg_iov && msg->msg_iovlen > 0 && msg->msg_iovlen <= 16) {
+            char buf[4096];
+            size_t used = 0;
+            for (size_t i = 0; i < msg->msg_iovlen && used < sizeof(buf) - 1; i++) {
+                size_t n = msg->msg_iov[i].iov_len;
+                if (n > sizeof(buf) - 1 - used) n = sizeof(buf) - 1 - used;
+                if (msg->msg_iov[i].iov_base && n > 0) {
+                    memcpy(buf + used, msg->msg_iov[i].iov_base, n);
+                    used += n;
+                }
+            }
+            if (used) plog_dump_payload(buf, used);
+        }
+    } @catch (NSException *e) { (void)e; }
+    return gOrigSendmsg ? gOrigSendmsg(fd, msg, flags) : (ssize_t)-1;
+}
+
+static ssize_t plog_write(int fd, const void *buf, size_t len) {
+    @try { plog_dump_payload(buf, len); } @catch (NSException *e) { (void)e; }
+    return gOrigWrite ? gOrigWrite(fd, buf, len) : (ssize_t)len;
+}
+
 static void PlogInstallSocketHook(void) {
     static BOOL done = NO;
     if (done) return;
     done = YES;
     @try {
         struct rebinding r[] = {
-            { "send",     (void *)plog_send,   (void **)&gOrigSend },
-            { "sendto",   (void *)plog_sendto, (void **)&gOrigSendto },
+            { "send",     (void *)plog_send,    (void **)&gOrigSend },
+            { "sendto",   (void *)plog_sendto,  (void **)&gOrigSendto },
+            { "sendmsg",  (void *)plog_sendmsg, (void **)&gOrigSendmsg },
+            { "write",    (void *)plog_write,   (void **)&gOrigWrite },
         };
         int rv = rebind_symbols(r, sizeof(r) / sizeof(r[0]));
-        plog(@"socket hook installed rv=%d send=%p sendto=%p",
-             rv, (void *)gOrigSend, (void *)gOrigSendto);
+        plog(@"socket hook installed rv=%d send=%p sendto=%p sendmsg=%p write=%p",
+             rv, (void *)gOrigSend, (void *)gOrigSendto,
+             (void *)gOrigSendmsg, (void *)gOrigWrite);
     } @catch (NSException *e) {
         plog(@"socket hook err: %@", [e reason]);
     }
