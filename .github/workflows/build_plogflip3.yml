@@ -1,0 +1,16 @@
+name: Build PlogFlip3 Inbound Capture
+on:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build libPlogFlip3.dylib
+        run: bash build_plogflip3.sh
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: libPlogFlip3
+          path: libPlogFlip3.dylib
+          if-no-files-found: error
