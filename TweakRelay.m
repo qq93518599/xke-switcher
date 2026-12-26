@@ -446,7 +446,8 @@ static void xrl_clear_pending(void) {
 static BOOL xrl_self_is_latest_owner(void) {
     if (!gSelfScheme.length) return NO;
     NSArray *owners = xrl_shared_active_owners();
-    if (!owners.count) return NO;
+    // 共享记录读不到（钥匙串组不可用等）时退回本地 pending 判断，保持旧行为
+    if (!owners.count) return YES;
     NSString *top = owners[0][@"scheme"];
     return top.length && [top isEqualToString:gSelfScheme];
 }
@@ -519,8 +520,8 @@ static BOOL xrl_route(NSString *urlString, NSString **passString) {
         NSString *inner = xrl_parse_inner(u);
         if (inner.length) {
             xrl_log(@"[RELAY-IN] inner=%@", [inner substringToIndex:MIN(inner.length, (NSUInteger)160)]);
-            if (!xrl_pending_active()) {
-                xrl_log(@"[RELAY-IN] 本实例没有发起登录 -> 丢弃");
+            if (!xrl_pending_active() || !xrl_self_is_latest_owner()) {
+                xrl_log(@"[RELAY-IN] 本实例不是当前认领者 -> 丢弃");
                 return YES;
             }
             xrl_clear_pending();   // 本实例的等待已结束
