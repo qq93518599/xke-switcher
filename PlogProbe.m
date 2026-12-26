@@ -31,7 +31,9 @@
 static NSMutableSet *gSeen = nil;
 
 static void plog_write(NSString *s) {
-#if defined(PLOG_PATCH_LOGIN)
+#if defined(PLOG_SAFE_LOG)
+    NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plogsafe.log"];
+#elif defined(PLOG_PATCH_LOGIN)
     NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plogpatch.log"];
 #elif defined(PLOG_FLIP_OS)
     NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plogflip.log"];
@@ -903,7 +905,9 @@ static void plog_loop(void) {
         }
         gPlogArmed = YES;
         plog(@"runtime ready, armed");
+#ifndef PLOG_NO_NET_HOOK
         PlogInstallNetHook();
+#endif
     }
 
     if (n % 2 == 0) {   // 每 1 秒一次，持续 2 分钟
@@ -921,11 +925,13 @@ static void plog_loop(void) {
 }
 
 __attribute__((constructor)) static void plog_init(void) {
+#ifndef PLOG_NO_NET_HOOK
     // 抓包钩子尽早装（自动登录的请求可能早于 armed）
     @try { PlogInstallNetHook(); } @catch (NSException *e) { (void)e; }
     // socket/SSL hook 需要 fishhook，尽早装；不依赖 IL2CPP
     @try { PlogInstallSocketHook(); } @catch (NSException *e) { (void)e; }
     @try { PlogInstallSSLHook(); } @catch (NSException *e) { (void)e; }
+#endif
     @try { PlogWatchActive(); } @catch (NSException *e) { (void)e; }
 #ifdef PLOG_PATCH_LOGIN
     // 尽早改 Login(platformType) 入口（带机器码校验，不符就不改）
