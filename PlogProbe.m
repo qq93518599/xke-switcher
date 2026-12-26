@@ -372,24 +372,23 @@ static void plog_snapshot(void) {
 
     // get_Pf() 的 iOS 分支会对 pf 做 Replace(old,new)，两个常量是 IL2CPP 静态槽里的字符串。
     // 从镜像基址 + 偏移直接读出来（只读），看清「iOS pf → ?」的替换规则。
+    // 注意：IL2CPP 字符串字面量是惰性初始化的，第一次读可能还是 0，必须轮询到非空为止。
     {
         struct { uintptr_t off; const char *nm; } slots[] = {
             { 0x7E22500, "pfOld" }, { 0x7E22508, "pfNew" },
             { 0x7E22560, "slot560" }, { 0x7E22568, "slot568" },
         };
+        static NSString *lastVal[4] = { nil, nil, nil, nil };
         for (size_t i = 0; i < sizeof(slots)/sizeof(slots[0]); i++) {
             void *slot = (void *)(PlogBase() + slots[i].off);
             void *obj = *(void **)slot;
+            if (!PlogValidPtr(obj)) continue;      // 还没初始化，下次再读
             NSString *s = PlogReadIl2CppStr(obj);
-            if (s.length) {
-                plog_once([NSString stringWithFormat:@"slot:%s", slots[i].nm],
-                          @"  %s (0x%lx) = %@", slots[i].nm,
-                          (unsigned long)slots[i].off, s);
-            } else if (PlogValidPtr(obj)) {
-                plog_once([NSString stringWithFormat:@"slot:%s", slots[i].nm],
-                          @"  %s (0x%lx) = <%p 非字符串>", slots[i].nm,
-                          (unsigned long)slots[i].off, obj);
-            }
+            if (!s.length) continue;
+            if (lastVal[i] && [lastVal[i] isEqualToString:s]) continue;
+            lastVal[i] = s;
+            plog(@"  slot %s (0x%lx) = %@", slots[i].nm,
+                 (unsigned long)slots[i].off, s);
         }
     }
 
