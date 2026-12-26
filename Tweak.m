@@ -1971,6 +1971,62 @@ static const char *kXKECHelperLua =
 "  if ok3 and val~=nil then return val end\n"
 "  return -3\n"
 "end\n"
+"function __yqf_down(slot)\n"
+"  local v=__xke_view(); if not v then return 'noview' end\n"
+"  local s=v.tSkillScriptList[slot]\n"
+"  if type(s)~='table' then return 'noslot' end\n"
+"  if s._bShowSkill==false then return 'hidden' end\n"
+"  local pre=__xke_cd(s); local lv=__xke_lv(s)\n"
+"  local ok,e=pcall(function() s:OnPress(true) end)\n"
+"  if not ok then return 'err:'..tostring(e) end\n"
+"  _G.__xke_cur=s; _G.__xke_curi=slot; _G.__xke_prelv=lv\n"
+"  return 'ok:'..slot..':'..string.format('%.3f',pre)..':'..lv..':'..tostring(s.nCurrentSkillID)\n"
+"end\n"
+"function __yqf_check(slot)\n"
+"  local v=__xke_view(); if not v then return 'noview' end\n"
+"  local s=v.tSkillScriptList[slot]\n"
+"  if type(s)~='table' then return 'gone' end\n"
+"  local lv=__xke_lv(s); local plv=_G.__xke_prelv or -1\n"
+"  if plv>=0 and lv>=0 and lv<plv then return 'lv:'..plv..'->'..lv end\n"
+"  return 'cd:'..string.format('%.3f',__xke_cd(s))\n"
+"end\n"
+"function __yqf_slot(slot)\n"
+"  local v=__xke_view(); if not v then return 'noview' end\n"
+"  local s=v.tSkillScriptList[slot]\n"
+"  if type(s)~='table' then return 'gone' end\n"
+"  if s._bShowSkill==false then return 'hidden' end\n"
+"  local cd=tonumber(s._CountDownCache) or 0\n"
+"  if s.bInCD and cd>0 then return 'cd:'..string.format('%.3f',cd) end\n"
+"  return 'ready'\n"
+"end\n"
+"function __yqf_ft()\n"
+"  local v=__xke_view(); if not v then return '0' end\n"
+"  for i=1,#v.tSkillScriptList do local s=v.tSkillScriptList[i]\n"
+"    if type(s)=='table' and s.nCurrentSkillID==9764 and s._bShowSkill~=false then\n"
+"      local ok,tg=pcall(function() return s.bShowTriggerSkill end)\n"
+"      if ok and tg~=false then return '1:'..i end\n"
+"    end\n"
+"  end\n"
+"  return '0'\n"
+"end\n"
+"function __xke_repress_slot(slot)\n"
+"  local v=__xke_view(); if not v then return 'noview' end\n"
+"  local s=v.tSkillScriptList[slot]\n"
+"  if type(s)~='table' then return 'noslot' end\n"
+"  local ok,e=pcall(function() s:OnPress(true) end)\n"
+"  if not ok then return 'err:'..tostring(e) end\n"
+"  local t0=os.clock(); while os.clock()-t0<0.015 do end\n"
+"  pcall(function() s:OnPress(false) end)\n"
+"  return 'ok'\n"
+"end\n"
+"function __yqf_quick_slot(slot, ms)\n"
+"  local r=__yqf_down(slot)\n"
+"  if type(r)=='string' and r:sub(1,3)=='ok:' then\n"
+"    local t0=os.clock(); while os.clock()-t0<(ms/1000) do end\n"
+"    __xke_up()\n"
+"  end\n"
+"  return r\n"
+"end\n"
 "return 'defs-ok'";
 
 static NSArray *gXKECSeq = nil;
@@ -2160,6 +2216,184 @@ static void XKECTickQiJin(void) {
     }
 }
 
+
+
+// ---- 叶琦菲(kind=40) 一键循环：安卓实测 6 圈 x 6 轮最优序列 243平a2431a1 ----
+// 按槽位按（横刀状态下槽内 ID 会变）：2技能=槽3, 4技能=槽5, 3技能=槽4, 1技能=槽2, 平a=槽1
+// 读条：1技能(槽2)/4技能(槽5) 读到 <=0.02；2技能(槽3)固定 750ms
+// 无读条：触发确认(CD跳变)后再进下一拍；3技能确认后 300ms 窗口内看锋涛流影，按下后固定 500ms
+// 平a：上一技能按下后 460ms gate，槽1 ready 立刻按（按下15ms松开），等 0.3s 进下一拍
+static BOOL gXKECYQF = NO;
+static int  gYQFIdx = 0;
+static BOOL gYQFWaiting = NO, gYQFBarPhase = NO, gYQFBarHigh = NO, gYQFPaDown = NO;
+static BOOL gYQFFtWait = NO, gYQFS2Wait = NO;
+static int  gYQFCurSlot = 0, gYQFBarRetries = 0;
+static double gYQFPre = 0, gYQFNextAt = 0, gYQFWaitStart = 0, gYQFRepressAt = 0;
+static double gYQFBarStart = 0, gYQFBarRetryAt = 0, gYQFRelAt = 0;
+static double gYQFPaEnd = 0, gYQFFtEnd = 0, gYQFFtWinEnd = 0, gYQFS2End = 0;
+static double gYQFLastSkillAt = 0;
+static NSArray *gYQFSeq = nil;
+
+static void XKECYQFReset(void) {
+    gYQFIdx = 0;
+    gYQFWaiting = NO; gYQFBarPhase = NO; gYQFBarHigh = NO; gYQFPaDown = NO;
+    gYQFFtWait = NO; gYQFS2Wait = NO;
+    gYQFCurSlot = 0; gYQFBarRetries = 0;
+    gYQFPre = 0; gYQFWaitStart = 0; gYQFRepressAt = 0;
+    gYQFBarStart = 0; gYQFBarRetryAt = 0; gYQFRelAt = 0;
+    gYQFPaEnd = 0; gYQFFtEnd = 0; gYQFFtWinEnd = 0; gYQFS2End = 0;
+    gYQFLastSkillAt = 0;
+    gYQFSeq = @[@3, @5, @4, @1, @3, @5, @4, @2, @1, @2];   // 2技能→4技能→3技能→平a→2→4→3→1技能→平a→1技能
+    gYQFNextAt = CFAbsoluteTimeGetCurrent();
+}
+static void XKECYQFAdvance(void) {
+    gYQFWaiting = NO; gYQFCurSlot = 0;
+    gYQFIdx++;
+    if (gYQFIdx >= (int)gYQFSeq.count) gYQFIdx = 0;
+    gYQFNextAt = CFAbsoluteTimeGetCurrent();
+}
+static void XKECTickYQF(void) {
+    if (!gXKEComboRunning || !gYQFSeq.count) return;
+    NSTimeInterval t = CFAbsoluteTimeGetCurrent();
+    if (t < gYQFNextAt) return;
+    // 0) 平a 按住中 → 到点松开
+    if (gYQFPaDown) {
+        if (t >= gYQFPaEnd) { XKELuaStr(@"return __xke_up()"); gYQFPaDown = NO; XKECYQFAdvance(); }
+        return;
+    }
+    // 统一松手（按下 15ms 后放）
+    if (gYQFRelAt > 0 && t >= gYQFRelAt) { XKELuaStr(@"return __xke_up()"); gYQFRelAt = 0; }
+    // 1) 锋涛流影：固定 500ms 后接下一拍
+    if (gYQFFtWait) {
+        if (t >= gYQFFtEnd) { gYQFFtWait = NO; gYQFCurSlot = 0; gYQFNextAt = t; }
+        else gYQFNextAt = gYQFFtEnd;
+        return;
+    }
+    // 2) 2 技能：固定 750ms 后接下一拍
+    if (gYQFS2Wait) {
+        if (t >= gYQFS2End) { gYQFS2Wait = NO; gYQFCurSlot = 0; XKECYQFAdvance(); }
+        else gYQFNextAt = gYQFS2End;
+        return;
+    }
+    // 3) 读条：1/4 技能读到 <=0.02，2 技能固定 750ms（不走这里）
+    if (gYQFBarPhase) {
+        NSString *bs = XKELuaStr(@"return tostring(__xke_bar())");
+        double bv = bs.length ? [bs doubleValue] : -1;
+        if (bv > 0.10) gYQFBarHigh = YES;
+        if (gYQFBarHigh) {
+            double thr = (gYQFCurSlot == 2 || gYQFCurSlot == 5) ? 0.02 : 0.10;
+            if (bv >= 0 && bv <= thr) {
+                gYQFBarPhase = NO; gYQFBarHigh = NO;
+                XKECYQFAdvance(); return;
+            }
+            gYQFNextAt = t + 0.025; return;
+        }
+        // 读条一直没出现（>400ms）：重按同一槽
+        if (t - gYQFBarStart > 0.400 && t >= gYQFBarRetryAt) {
+            if (gYQFBarRetries < 4) {
+                gYQFBarRetries++;
+                XKELuaStr([NSString stringWithFormat:@"return __yqf_quick_slot(%d,15)", gYQFCurSlot]);
+                gYQFBarRetryAt = t + 0.400;
+                gYQFNextAt = t + 0.025; return;
+            }
+            gYQFBarPhase = NO; gYQFBarHigh = NO;
+            XKECYQFAdvance(); return;
+        }
+        gYQFNextAt = t + 0.025; return;
+    }
+    // 4) 无读条等待触发确认
+    if (gYQFWaiting) {
+        NSString *c = XKELuaStr([NSString stringWithFormat:@"return __yqf_check(%d)", gYQFCurSlot]);
+        BOOL trig = NO;
+        if (c.length) {
+            if ([c hasPrefix:@"changed:"] || [c isEqualToString:@"gone"] || [c hasPrefix:@"lv:"]) trig = YES;
+            else if ([c hasPrefix:@"cd:"]) {
+                double post = [[c substringFromIndex:3] doubleValue];
+                if (post - gYQFPre >= 1.0 || (post > 0 && gYQFPre == 0)) trig = YES;
+            }
+        }
+        if (trig) {
+            XKELuaStr(@"return __xke_up()");
+            if (gYQFCurSlot == 4 && gYQFFtWinEnd <= 0) gYQFFtWinEnd = t + 0.300;   // 3 技能确认后开锋涛窗口
+            XKECYQFAdvance(); return;
+        }
+        if (t >= gYQFRepressAt) {
+            XKELuaStr([NSString stringWithFormat:@"return __xke_repress_slot(%d)", gYQFCurSlot]);
+            gYQFRepressAt = t + 0.400;
+        }
+        if (t - gYQFWaitStart > 2.500) {
+            XKELuaStr(@"return __xke_up()");
+            XKECYQFAdvance();
+        }
+        gYQFNextAt = t + 0.025; return;
+    }
+    // 5) 3 技能确认后 300ms 窗口内：查锋涛流影，点亮就按
+    if (gYQFFtWinEnd > 0) {
+        if (t > gYQFFtWinEnd) {
+            gYQFFtWinEnd = 0;
+        } else {
+            NSString *fsw = XKELuaStr(@"return __yqf_ft()");
+            if (fsw.length && [fsw hasPrefix:@"1"]) {
+                gYQFFtWinEnd = 0;
+                NSArray *fp = [fsw componentsSeparatedByString:@":"];
+                int fslot = fp.count >= 2 ? [fp[1] intValue] : 0;
+                NSString *rw = fslot > 0 ? XKELuaStr([NSString stringWithFormat:@"return __yqf_down(%d)", fslot]) : nil;
+                if (rw.length && [rw hasPrefix:@"ok:"]) {
+                    gYQFCurSlot = fslot;
+                    gYQFFtWait = YES; gYQFFtEnd = t + 0.500;
+                    gYQFRelAt = t + 0.015; gYQFNextAt = t + 0.015;
+                    XKELog(@"连招 叶琦菲 按下 锋涛流影 槽%d", fslot);
+                    return;
+                }
+            }
+            gYQFNextAt = t + 0.020; return;
+        }
+    }
+    int slot = [gYQFSeq[gYQFIdx] intValue];
+    // 6) 平a = 槽1
+    if (slot == 1) {
+        double gate = gYQFLastSkillAt + 0.460;
+        if (t < gate) { gYQFNextAt = gate; return; }
+        NSString *pv = XKELuaStr(@"return __yqf_slot(1)");
+        if (pv.length == 0 || ![pv hasPrefix:@"ready"]) { gYQFNextAt = t + 0.020; return; }
+        NSString *rq = XKELuaStr(@"return __yqf_quick_slot(1,15)");
+        if (rq.length && [rq hasPrefix:@"ok:"]) {
+            gYQFPaDown = YES; gYQFPaEnd = t + 0.300;
+        } else {
+            gYQFNextAt = t + 0.030;
+        }
+        return;
+    }
+    // 7) 技能：ready 才按
+    NSString *rv = XKELuaStr([NSString stringWithFormat:@"return __yqf_slot(%d)", slot]);
+    if (rv.length == 0 || ![rv hasPrefix:@"ready"]) { gYQFNextAt = t + 0.020; return; }
+    NSString *r3 = XKELuaStr([NSString stringWithFormat:@"return __yqf_down(%d)", slot]);
+    if (r3.length && [r3 hasPrefix:@"ok:"]) {
+        NSArray *p = [r3 componentsSeparatedByString:@":"];
+        gYQFPre = p.count >= 3 ? [p[2] doubleValue] : 0;
+        NSString *idNow = p.count >= 5 ? p[4] : @"";
+        BOOL hasBar = [idNow isEqualToString:@"9760"] || [idNow isEqualToString:@"9761"]
+                   || [idNow isEqualToString:@"9772"] || [idNow isEqualToString:@"10433"];
+        gYQFCurSlot = slot;
+        gYQFLastSkillAt = t;
+        if (hasBar) {
+            if (slot == 3) {
+                // 2 技能：按下后固定等 750ms
+                gYQFS2Wait = YES; gYQFS2End = t + 0.750;
+                gYQFRelAt = t + 0.015; gYQFNextAt = t + 0.015;
+            } else {
+                gYQFBarPhase = YES; gYQFBarStart = t; gYQFBarHigh = NO;
+                gYQFBarRetries = 0; gYQFBarRetryAt = 0;
+                gYQFRelAt = t + 0.015; gYQFNextAt = t + 0.015;
+            }
+        } else {
+            gYQFWaiting = YES; gYQFWaitStart = t; gYQFRepressAt = t + 0.400;
+            gYQFRelAt = t + 0.015; gYQFNextAt = t + 0.015;
+        }
+    } else {
+        gYQFNextAt = t + 0.030;
+    }
+}
 
 static void XKECTickWang(void) {
     if (!gXKEComboRunning || !gXKECSeq.count) return;
@@ -2365,6 +2599,7 @@ static NSArray *XKECSeqForKind(int kind) {
     if (!str.length) {
         if (kind == 37) str = @"9623,9621,9622,9624,9623,9622,9621,9623,9622,9624,9627,9622";
         else if (kind == 10) str = @"1965,1100401,11009,11010,11006";
+        else if (kind == 40) str = @"9761,9766,9763,9754,9761,9766,9763,9760,9754,9760";
         else str = @"8208,8167,9538,13519,8210,8213,8167,9538";
         [ud setObject:str forKey:key];
         [ud synchronize];
@@ -2386,7 +2621,7 @@ static NSArray *XKECSeqForKind(int kind) {
     return out;
 }
 // ---- v193 连招选择：跟随当前侠客(默认) / 锁定某套；名字可备注 ----
-static NSArray *XKEComboKinds(void) { return @[@10, @33, @37]; }
+static NSArray *XKEComboKinds(void) { return @[@10, @33, @37, @40]; }
 static BOOL XKEComboFollowGet(void) {
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
     if ([ud objectForKey:@"xke_combo_follow"] == nil) return YES;
@@ -2407,6 +2642,7 @@ static NSString *XKEComboNameGet(int kind) {
     NSString *s = [[NSUserDefaults standardUserDefaults] stringForKey:[NSString stringWithFormat:@"xke_combo_name_%d", kind]];
     if (s.length) return s;
     if (kind == 10) return @"祁进连招";
+    if (kind == 40) return @"叶琦菲连招";
     if (kind == 37) return @"王遗风连招";
     if (kind == 33) return @"叶英连招";
     return [NSString stringWithFormat:@"连招%d", kind];
@@ -2437,6 +2673,8 @@ static void XKECStart(void) {
     gXKECSeq = XKECSeqForKind(kind);
     gXKECWang = (kind == 37);
     gXKECQiJin = (kind == 10);
+    gXKECYQF = (kind == 40);
+    if (gXKECYQF) XKECYQFReset();
     if (gXKECQiJin) {
         gQJStage = 0; gQJIdx = 0; gQJWaiting = NO; gQJCurId = 0;
         gQJBarPhase = NO; gQJBarHigh = NO; gQJBarPrev = -1; gQJBarDropFrames = 0; gQJHoldMs = 0;
@@ -2466,7 +2704,7 @@ static void XKECStart(void) {
     gXKECNextAt = CFAbsoluteTimeGetCurrent();
     if (gXKECTimer) { [gXKECTimer invalidate]; gXKECTimer = nil; }
     gXKECTimer = [NSTimer scheduledTimerWithTimeInterval:0.03 repeats:YES block:^(NSTimer *t) {
-        @try { if (gXKECWang) XKECTickWang(); else if (gXKECQiJin) XKECTickQiJin(); else XKECTick(); } @catch (NSException *e) { XKELog(@"连招 tick 异常: %@", [e reason]); }
+        @try { if (gXKECWang) XKECTickWang(); else if (gXKECQiJin) XKECTickQiJin(); else if (gXKECYQF) XKECTickYQF(); else XKECTick(); } @catch (NSException *e) { XKELog(@"连招 tick 异常: %@", [e reason]); }
     }];
     if (gXKECWang) {
         XKELog(@"连招 槽位 %@", XKELuaStr(@"return __xke_slots()") ?: @"nil");
@@ -2484,8 +2722,10 @@ static void XKECStop(void) {
     gXKEComboGen++;
     if (gXKECTimer) { [gXKECTimer invalidate]; gXKECTimer = nil; }
     BOOL wh = gWHolding, wpa = gWPA, qjw = gQJWaiting;
+    BOOL yqfw = gYQFWaiting || gYQFBarPhase || gYQFS2Wait || gYQFPaDown || gYQFFtWait;
     int qjid = gQJCurId;
     gWHolding = NO; gWPA = NO; gQJWaiting = NO;
+    gYQFWaiting = NO; gYQFBarPhase = NO; gYQFS2Wait = NO; gYQFPaDown = NO; gYQFFtWait = NO; gYQFFtWinEnd = 0;
     dispatch_async(dispatch_get_main_queue(), ^{
         if (wh) { XKELuaStr(@"return __xke_release()"); }
         if (wpa) { XKELuaStr(@"return __xke_pa_up()"); }
@@ -2493,6 +2733,7 @@ static void XKECStop(void) {
             if (qjid == 11009) XKELuaStr(@"return __xke_qj_px_done()");
             else XKELuaStr(@"return __xke_up()");
         }
+        if (yqfw) { XKELuaStr(@"return __xke_up()"); }
     });
     XKELog(@"■ 自定义连招停止");
 }
