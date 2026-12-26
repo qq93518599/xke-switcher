@@ -349,20 +349,23 @@ static BOOL gPlogArmed = NO;
 
 #pragma mark - ===== 网络请求记录（只读） =====
 
-static NSURLSessionDataTask *(*gOrigDataTask)(id, SEL, NSURLRequest *, void (^)(NSData *, NSURLResponse *, NSError *));
+static NSURLSessionDataTask *(*gOrigDataTaskCB)(id, SEL, NSURLRequest *, void (^)(NSData *, NSURLResponse *, NSError *));
+static NSURLSessionDataTask *(*gOrigDataTask)(id, SEL, NSURLRequest *);
+static id (*gOrigConn)(id, SEL, NSURLRequest *, id);
 
 static void plog_dump_request(NSURLRequest *req) {
     @try {
         NSString *u = req.URL.absoluteString;
         if (!u.length) return;
         NSString *low = u.lowercaseString;
-        if (!([low containsString:@"login"] || [low containsString:@"server"] ||
-              [low containsString:@"auth"] || [low containsString:@"partition"] ||
-              [low containsString:@"broker"] || [low containsString:@"msdk"])) return;
+        if (!([low containsString:@"login"] || [low containsString:@"partition"] ||
+              [low containsString:@"platid"] || [low containsString:@"acctype"] ||
+              [low containsString:@"broker"] || [low containsString:@"msdk"] ||
+              [low containsString:@"qqlogin"] || [low containsString:@"server"])) return;
         NSData *body = req.HTTPBody;
         NSString *bs = @"";
         if (body.length) {
-            NSUInteger n = body.length > 800 ? 800 : body.length;
+            NSUInteger n = body.length > 1200 ? 1200 : body.length;
             NSData *cut = [body subdataWithRange:NSMakeRange(0, n)];
             bs = [[NSString alloc] initWithData:cut encoding:NSUTF8StringEncoding] ?: @"(binary)";
         }
@@ -375,11 +378,31 @@ static void plog_dump_request(NSURLRequest *req) {
     } @catch (NSException *e) { (void)e; }
 }
 
-static NSURLSessionDataTask *plog_dataTask(id self_, SEL cmd, NSURLRequest *req,
-                                           void (^completion)(NSData *, NSURLResponse *, NSError *)) {
+static NSURLSessionDataTask *plog_dataTaskCB(id self_, SEL cmd, NSURLRequest *req,
+                                             void (^completion)(NSData *, NSURLResponse *, NSError *)) {
     plog_dump_request(req);
-    if (gOrigDataTask) return gOrigDataTask(self_, cmd, req, completion);
+    if (gOrigDataTaskCB) return gOrigDataTaskCB(self_, cmd, req, completion);
     return nil;
+}
+
+static NSURLSessionDataTask *plog_dataTask(id self_, SEL cmd, NSURLRequest *req) {
+    plog_dump_request(req);
+    if (gOrigDataTask) return gOrigDataTask(self_, cmd, req);
+    return nil;
+}
+
+static id plog_conn(id self_, SEL cmd, NSURLRequest *req, id delegate) {
+    plog_dump_request(req);
+    if (gOrigConn) return gOrigConn(self_, cmd, req, delegate);
+    return nil;
+}
+
+static void plog_swizzle(Class cls, SEL sel, IMP imp, IMP *orig) {
+    if (!cls || !sel || !imp) return;
+    Method m = class_getInstanceMethod(cls, sel);
+    if (!m) return;
+    if (orig) *orig = method_getImplementation(m);
+    class_replaceMethod(cls, sel, imp, method_getTypeEncoding(m));
 }
 
 static void PlogInstallNetHook(void) {
@@ -387,16 +410,48 @@ static void PlogInstallNetHook(void) {
     if (done) return;
     done = YES;
     @try {
-        SEL sel = NSSelectorFromString(@"dataTaskWithRequest:completionHandler:");
-        Method m = class_getInstanceMethod([NSURLSession class], sel);
-        if (!m) { plog(@"net hook: selector missing"); return; }
-        gOrigDataTask = (void *)method_getImplementation(m);
-        class_replaceMethod([NSURLSession class], sel, (IMP)plog_dataTask, method_getTypeEncoding(m));
-        plog(@"net hook installed");
+        Class s = [NSURLSession class];
+        plog_swizzle(s, NSSelectorFromString(@"dataTaskWithRequest:completionHandler:"),
+                     (IMP)plog_dataTaskCB, (IMP *)&gOrigDataTaskCB);
+        plog_swizzle(s, NSSelectorFromString(@"dataTaskWithRequest:"),
+                     (IMP)plog_dataTask, (IMP *)&gOrigDataTask);
+        Class c = [NSURLConnection class];
+        if (c) {
+            plog_swizzle(c, NSSelectorFromString(@"connectionWithRequest:delegate:"),
+                         (IMP)plog_conn, (IMP *)&gOrigConn);
+        }
+        plog(@"net hook installed (session+connection)");
     } @catch (NSException *e) {
         plog(@"net hook err: %@", [e reason]);
     }
 }
+
+#pragma mark - ===== 变化检测 =====
+
+static NSString *gLastSnapshotKey = nil;
+static NSString *gLastJsonPrefix = nil;
+
+static void plog_snapshot_when_changed(void) {
+    void *inst = PLInstance();
+    if (!PlogValidPtr(inst)) return;
+
+    int ptype = PLReadInt(inst, PL_OFF_PLATFORM_TYPE);
+    int ostype = PLReadInt(inst, PL_OFF_OS_TYPE);
+    int regch = PLReadInt(inst, PL_OFF_REG_CHANNEL);
+    int logch = PLReadInt(inst, PL_OFF_LOGIN_CHANNEL);
+    BOOL isLogin = PLReadBool(inst, PL_OFF_IS_LOGIN);
+    int env = PLReadInt(inst, PL_OFF_RUN_ENV);
+    NSString *json = PLReadStr(inst, PL_OFF_SERVERLIST_JSON);
+    NSString *key = [NSString stringWithFormat:@"%d|%d|%d|%d|%d|%d|%lu",
+                     ptype, ostype, regch, logch, isLogin ? 1 : 0, env,
+                     (unsigned long)(json ? json.length : 0)];
+    if ([key isEqualToString:gLastSnapshotKey]) return;
+    gLastSnapshotKey = key;
+    plog(@"CHANGE %@", key);
+    plog_snapshot();
+}
+
+#pragma mark - ===== 探测循环 =====
 
 static void plog_loop(void) {
     static int n = 0;
@@ -432,15 +487,17 @@ static void plog_loop(void) {
     }
 
     if (n % 2 == 0) {   // 每 1 秒一次，持续 2 分钟
-        plog_snapshot();
+        plog_snapshot_when_changed();
     }
-    if (n < 240) {        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
+    if (n < 240) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{ plog_loop(); });
     }
 }
 
 __attribute__((constructor)) static void plog_init(void) {
-    // 不要在启动瞬间调用 IL2CPP；先只写一行日志，然后延迟再开始探测
+    // 抓包钩子尽早装（自动登录的请求可能早于 armed）
+    @try { PlogInstallNetHook(); } @catch (NSException *e) { (void)e; }
     @try { PlogWatchActive(); } @catch (NSException *e) { (void)e; }
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(5 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
