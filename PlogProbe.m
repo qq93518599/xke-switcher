@@ -211,32 +211,76 @@ static const char *PLOsName(int v) {
     switch (v) { case 0: return "iOS"; case 1: return "Android"; case 99: return "Test"; default: return "?"; }
 }
 
+#pragma mark - ===== 直接读字段（不调用 getter，避免崩溃） =====
+
+// PlatformLogin 字段偏移（来自 dump.cs，3.3.0.974785）
+#define PL_OFF_CONFIG            0x50
+#define PL_OFF_IS_LOGIN          0x8A
+#define PL_OFF_REG_CHANNEL       0x98
+#define PL_OFF_LOGIN_CHANNEL     0x9C
+#define PL_OFF_PUID              0xA0
+#define PL_OFF_PLATFORM_TYPE     0xA8
+#define PL_OFF_OS_TYPE           0xAC
+#define PL_OFF_SERVER_LIST       0xE8
+#define PL_OFF_USER_SERVER_LIST  0x100
+#define PL_OFF_LAST_SERVER       0x108
+#define PL_OFF_RUN_ENV           0x13C
+#define PL_OFF_SERVERLIST_JSON   0x198
+#define PL_OFF_M_CONFIG_DEFAULT  0x48
+#define PL_OFF_WAKEUP_PLATFORM   0x68
+#define PL_OFF_ACCOUNT_TOKEN     0x78
+
+#define SC_OFF_NAME              0x10
+#define SC_OFF_GENERALADDR       0x28
+#define SC_OFF_LOGIN_SERVER_ADDR 0x30
+
+static int32_t PLReadInt(void *base, int off) {
+    if (!PlogValidPtr(base)) return -1;
+    return *(int32_t *)((uint8_t *)base + off);
+}
+
+static BOOL PLReadBool(void *base, int off) {
+    if (!PlogValidPtr(base)) return NO;
+    return *(uint8_t *)((uint8_t *)base + off) ? YES : NO;
+}
+
+static void *PLReadPtr(void *base, int off) {
+    if (!PlogValidPtr(base)) return NULL;
+    void *p = *(void **)((uint8_t *)base + off);
+    return PlogValidPtr(p) ? p : NULL;
+}
+
+static NSString *PLReadStr(void *base, int off) {
+    void *p = PLReadPtr(base, off);
+    if (!p) return nil;
+    return PlogReadIl2CppStr(p);
+}
+
 #pragma mark - ===== 读服务器列表 =====
 
 static void plog_server_list(void *inst) {
     if (!PlogValidPtr(inst)) return;
 
-    void *json = PLObj(inst, RVA_PL_SERVERLIST_JSON);
-    NSString *s = PlogReadIl2CppStr(json);
+    NSString *s = PLReadStr(inst, PL_OFF_SERVERLIST_JSON);
     if (s.length) {
         NSString *key = [NSString stringWithFormat:@"json:%lu", (unsigned long)s.length];
         plog_once(key, @"ServerListJson(len=%lu): %@", (unsigned long)s.length,
                   s.length > 500 ? [[s substringToIndex:500] stringByAppendingString:@"..."] : s);
     }
 
-    void *list = PLObj(inst, RVA_PL_SERVERLIST);
+    void *list = PLReadPtr(inst, PL_OFF_SERVER_LIST);
     if (!PlogValidPtr(list)) {
         plog_once(@"list-nil", @"ServerList: nil");
         return;
     }
-    // Il2Cpp List<T>: obj(0x10) items(0x10) size(0x18 int32)
-    void *items = *(void **)((uint8_t *)list + 0x10);
-    int32_t size = *(int32_t *)((uint8_t *)list + 0x18);
+    // Il2Cpp List<T>: array(0x10) size(0x18 int32)
+    void *items = PLReadPtr(list, 0x10);
+    int32_t size = PLReadInt(list, 0x18);
     if (!PlogValidPtr(items) || size < 0 || size > 5000) {
         plog_once(@"list-bad", @"ServerList: items=%p size=%d", items, size);
         return;
     }
-    int32_t maxLen = *(int32_t *)((uint8_t *)items + 0x18);
+    int32_t maxLen = PLReadInt(items, 0x18);
     NSString *key = [NSString stringWithFormat:@"list:%d", size];
     if ([gSeen containsObject:key]) return;
     [gSeen addObject:key];
@@ -245,10 +289,10 @@ static void plog_server_list(void *inst) {
     for (int i = 0; i < show; i++) {
         void *item = *(void **)((uint8_t *)items + 0x20 + i * sizeof(void *));
         if (!PlogValidPtr(item)) continue;
-        int sid = *(int32_t *)((uint8_t *)item + 0x10);
-        int idx = *(int32_t *)((uint8_t *)item + 0x14);
-        NSString *name = PlogReadIl2CppStr(*(void **)((uint8_t *)item + 0x18));
-        NSString *addr = PlogReadIl2CppStr(*(void **)((uint8_t *)item + 0x28));
+        int sid = PLReadInt(item, 0x10);
+        int idx = PLReadInt(item, 0x14);
+        NSString *name = PLReadStr(item, 0x18);
+        NSString *addr = PLReadStr(item, 0x28);
         plog(@"  #%d id=%d idx=%d name=%@ addr=%@", i, sid, idx, name ?: @"-", addr ?: @"-");
     }
     if (size > show) plog(@"  ... (%d more)", size - show);
@@ -264,26 +308,37 @@ static void plog_snapshot(void) {
     }
     plog_once(@"inst-ok", @"PlatformLogin.Instance = %p", inst);
 
-    int ptype = PLInt(inst, RVA_PL_PLATFORM_TYPE);
-    int ostype = PLInt(inst, RVA_PL_OS_TYPE);
-    int regch = PLInt(inst, RVA_PL_REG_CHANNEL);
-    int logch = PLInt(inst, RVA_PL_LOGIN_CHANNEL);
-    BOOL isLogin = PLBool(inst, RVA_PL_IS_LOGIN);
-    BOOL isEntertain = PLBool(inst, RVA_PL_IS_ENTERTAIN);
-    NSString *puid = PlogReadIl2CppStr(PLObj(inst, RVA_PL_PUID));
-    NSString *loginAddr = PlogReadIl2CppStr(PLObj(inst, RVA_PL_LOGIN_SERVER_ADDR));
+    int ptype = PLReadInt(inst, PL_OFF_PLATFORM_TYPE);
+    int ostype = PLReadInt(inst, PL_OFF_OS_TYPE);
+    int regch = PLReadInt(inst, PL_OFF_REG_CHANNEL);
+    int logch = PLReadInt(inst, PL_OFF_LOGIN_CHANNEL);
+    int env = PLReadInt(inst, PL_OFF_RUN_ENV);
+    BOOL isLogin = PLReadBool(inst, PL_OFF_IS_LOGIN);
+    NSString *puid = PLReadStr(inst, PL_OFF_PUID);
+    NSString *json = PLReadStr(inst, PL_OFF_SERVERLIST_JSON);
 
-    int env = PLStaticInt(RVA_L2CSDATA_RUNENV);
-    int l2plat = PLStaticInt(RVA_L2CSDATA_PLTYPE);
-    int getplat = PLStaticInt(RVA_L2CS_GETPLATFORM);
-    NSString *chid = PlogReadIl2CppStr(PLStaticObj(RVA_L2CSDATA_CHANNELID));
+    // ServerConfig: PlatformServerAddr / LoginServerAddr
+    void *cfg = PLReadPtr(inst, PL_OFF_CONFIG);
+    NSString *platAddr = nil, *loginAddr = nil, *cfgName = nil;
+    if (cfg) {
+        cfgName = PLReadStr(cfg, SC_OFF_NAME);
+        platAddr = PLReadStr(cfg, SC_OFF_GENERALADDR);
+        loginAddr = PLReadStr(cfg, SC_OFF_LOGIN_SERVER_ADDR);
+    }
+
+    // 原始字段 hexdump（前 0xB8 字节），方便只读核对
+    NSMutableString *hex = [NSMutableString string];
+    for (int i = 0; i < 0x58; i += 4) {
+        [hex appendFormat:@"%08X ", *(uint32_t *)((uint8_t *)inst + i)];
+    }
 
     plog(@"snapshot: platformType=%d(%s) osType=%d(%s) regChannel=%d loginChannel=%d "
-          @"isLogin=%d isEntertain=%d puid=%@ loginServerAddr=%@ "
-          @"runEnv=%d Lua2CS.GetPlatformLoginType=%d Lua2CS.GetPlatform=%d GetRegisterChannelId=%@",
+          @"isLogin=%d runEnv=%d puid=%@",
          ptype, PLEnumName(ptype), ostype, PLOsName(ostype), regch, logch,
-         isLogin ? 1 : 0, isEntertain ? 1 : 0, puid ?: @"-", loginAddr ?: @"-",
-         env, l2plat, getplat, chid ?: @"-");
+         isLogin ? 1 : 0, env, puid ?: @"-");
+    plog(@"  cfg=%@ platAddr=%@ loginAddr=%@ jsonLen=%lu",
+         cfgName ?: @"-", platAddr ?: @"-", loginAddr ?: @"-", (unsigned long)(json ? json.length : 0));
+    plog(@"  inst+0x00..0x57: %@", hex);
 
     // 只读服务器列表（等它加载完）
     plog_server_list(inst);
@@ -313,11 +368,8 @@ static void plog_loop(void) {
             }
             return;
         }
-        // 校验几个关键入口的指令前缀，不一致就不调用，避免崩溃
-        if (!PlogVerifyPrologue(RVA_PL_INSTANCE) ||
-            !PlogVerifyPrologue(RVA_PL_PLATFORM_TYPE) ||
-            !PlogVerifyPrologue(RVA_PL_OS_TYPE) ||
-            !PlogVerifyPrologue(RVA_L2CSDATA_PLTYPE)) {
+        // 只校验 get_Instance 一个入口（其余字段用偏移直读，不调用方法）
+        if (!PlogVerifyPrologue(RVA_PL_INSTANCE)) {
             plog(@"!!! prologue mismatch, abort (base=0x%lx) — 二进制与 dump 不一致",
                  (unsigned long)PlogBase());
             return;
