@@ -15,8 +15,12 @@
 #import <mach-o/dyld.h>
 #import <objc/runtime.h>
 #import <dlfcn.h>
+#import <sys/socket.h>
+#import <netinet/in.h>
+#import <arpa/inet.h>
 #import <stdarg.h>
 #import <string.h>
+#import "fishhook.h"
 
 #pragma mark - ===== 日志 =====
 
@@ -341,6 +345,19 @@ static void plog_snapshot(void) {
          cfgName ?: @"-", platAddr ?: @"-", loginAddr ?: @"-", (unsigned long)(json ? json.length : 0));
     plog(@"  inst+0x00..0x57: %@", hex);
 
+    // 读取 m_loginRet (0x58) 的 pf / pf_key / open_id / user_id —— 平台标识的关键证据
+    void *loginRet = PLReadPtr(inst, 0x58);
+    if (loginRet) {
+        NSString *pf = PLReadStr(loginRet, 0x38);
+        NSString *pfKey = PLReadStr(loginRet, 0x40);
+        NSString *openId = PLReadStr(loginRet, 0x28);
+        NSString *userId = PLReadStr(loginRet, 0x30);
+        plog(@"  loginRet: pf=%@ pf_key=%@ open_id=%@ user_id=%@",
+             pf ?: @"-", pfKey ?: @"-", openId ?: @"-", userId ?: @"-");
+    } else {
+        plog(@"  loginRet: nil");
+    }
+
     // 只读服务器列表（等它加载完）
     plog_server_list(inst);
 }
@@ -453,6 +470,60 @@ static void plog_snapshot_when_changed(void) {
 
 #pragma mark - ===== 探测循环 =====
 
+#pragma mark - ===== socket 发送记录（只读，抓明文 HTTP 登录请求） =====
+
+static ssize_t (*gOrigSend)(int, const void *, size_t, int);
+static ssize_t (*gOrigSendto)(int, const void *, size_t, int, const struct sockaddr *, socklen_t);
+
+static void plog_dump_payload(const void *buf, size_t len) {
+    if (!buf || len == 0 || len > 65536) return;
+    const char *p = (const char *)buf;
+    // 只处理可见的 ASCII 文本（HTTP 请求）
+    size_t probe = len < 4096 ? len : 4096;
+    int printable = 0;
+    for (size_t i = 0; i < probe; i++) {
+        char c = p[i];
+        if ((c >= 32 && c < 127) || c == '\r' || c == '\n' || c == '\t') printable++;
+    }
+    if (printable * 10 < (int)probe * 9) return;
+
+    NSString *s = [[NSString alloc] initWithBytes:p length:probe encoding:NSISOLatin1StringEncoding];
+    if (!s) return;
+    NSString *low = s.lowercaseString;
+    if (!([low containsString:@"partition"] || [low containsString:@"platid"] ||
+          [low containsString:@"acctype"] || [low containsString:@"openid"] ||
+          [low containsString:@"login"] || [low containsString:@"areaid"])) return;
+    plog(@"SOCK len=%zu data=%@", len, [s stringByReplacingOccurrencesOfString:@"\r\n" withString:@" | "]);
+}
+
+static ssize_t plog_send(int fd, const void *buf, size_t len, int flags) {
+    @try { plog_dump_payload(buf, len); } @catch (NSException *e) { (void)e; }
+    return gOrigSend ? gOrigSend(fd, buf, len, flags) : (ssize_t)len;
+}
+
+static ssize_t plog_sendto(int fd, const void *buf, size_t len, int flags,
+                           const struct sockaddr *addr, socklen_t alen) {
+    @try { plog_dump_payload(buf, len); } @catch (NSException *e) { (void)e; }
+    return gOrigSendto ? gOrigSendto(fd, buf, len, flags, addr, alen) : (ssize_t)len;
+}
+
+static void PlogInstallSocketHook(void) {
+    static BOOL done = NO;
+    if (done) return;
+    done = YES;
+    @try {
+        struct rebinding r[] = {
+            { "send",     (void *)plog_send,   (void **)&gOrigSend },
+            { "sendto",   (void *)plog_sendto, (void **)&gOrigSendto },
+        };
+        int rv = rebind_symbols(r, sizeof(r) / sizeof(r[0]));
+        plog(@"socket hook installed rv=%d send=%p sendto=%p",
+             rv, (void *)gOrigSend, (void *)gOrigSendto);
+    } @catch (NSException *e) {
+        plog(@"socket hook err: %@", [e reason]);
+    }
+}
+
 static void plog_loop(void) {
     static int n = 0;
     if (n++ == 0) {
@@ -498,6 +569,8 @@ static void plog_loop(void) {
 __attribute__((constructor)) static void plog_init(void) {
     // 抓包钩子尽早装（自动登录的请求可能早于 armed）
     @try { PlogInstallNetHook(); } @catch (NSException *e) { (void)e; }
+    // socket hook 需要 fishhook，尽早装；不依赖 IL2CPP
+    @try { PlogInstallSocketHook(); } @catch (NSException *e) { (void)e; }
     @try { PlogWatchActive(); } @catch (NSException *e) { (void)e; }
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(5 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
