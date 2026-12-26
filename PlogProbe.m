@@ -600,6 +600,7 @@ static NSURLSessionDataTask *plog_dataTaskCB(id self_, SEL cmd, NSURLRequest *re
     plog_dump_request(req);
     IMP o = plog_find_orig(object_getClass(self_), cmd);
     if (o) return ((NSURLSessionDataTask *(*)(id, SEL, NSURLRequest *, void (^)(NSData *, NSURLResponse *, NSError *)))o)(self_, cmd, req, completion);
+    plog(@"!! NET wrapper 找不到原实现 %@ 的 %@（返回 nil）", NSStringFromClass(object_getClass(self_)), NSStringFromSelector(cmd));
     return nil;
 }
 
@@ -607,6 +608,7 @@ static NSURLSessionDataTask *plog_dataTask(id self_, SEL cmd, NSURLRequest *req)
     plog_dump_request(req);
     IMP o = plog_find_orig(object_getClass(self_), cmd);
     if (o) return ((NSURLSessionDataTask *(*)(id, SEL, NSURLRequest *))o)(self_, cmd, req);
+    plog(@"!! NET wrapper 找不到原实现 %@ 的 %@（返回 nil）", NSStringFromClass(object_getClass(self_)), NSStringFromSelector(cmd));
     return nil;
 }
 
@@ -651,36 +653,58 @@ static NSURLSessionDownloadTask *plog_downloadCB(id self_, SEL cmd, NSURLRequest
 // NSURLSession 是类簇：真正实现 dataTaskWithRequest: 的是具体子类
 // （__NSURLSessionLocal 之类），只改 NSURLSession 本身抓不到。
 // 这里枚举所有 NSURLSession 子类，谁自己实现了这个 selector 就改谁；
-// 记录每个类各自的原始 IMP，wrapper 里按 self 的实际类去找原实现。
-typedef struct { Class cls; IMP orig; } PlogHookSlot;
-static PlogHookSlot gHookSlots[512];
+// 每个 (类, selector) 各记一份原 IMP。**必须带 selector**：
+// 只按类查会把 A selector 的原 IMP 当成 B selector 的来调，参数不对直接闪退。
+typedef struct { Class cls; SEL sel; IMP orig; } PlogHookSlot;
+static PlogHookSlot gHookSlots[1024];
 static int gHookSlotCount = 0;
 
 static IMP plog_find_orig(Class cls, SEL sel) {
     Class k = cls;
     while (k) {
         for (int i = 0; i < gHookSlotCount; i++) {
-            if (gHookSlots[i].cls == k) return gHookSlots[i].orig;
+            if (gHookSlots[i].cls == k && sel_isEqual(gHookSlots[i].sel, sel))
+                return gHookSlots[i].orig;
         }
         k = class_getSuperclass(k);
     }
-    // 兜底：实在找不到就用实际类上该方法当前实现（避免返回 nil 把请求吞掉）
-    Method m = class_getInstanceMethod(cls, sel);
-    return m ? method_getImplementation(m) : NULL;
+    // 找不到就返回 NULL，由调用方直接返回 nil。
+    // 绝不能回头取 class_getInstanceMethod 的实现——那已经是我们的 wrapper，
+    // 会无限递归。
+    return NULL;
+}
+
+// 判断 cls 自身的方法列表里是否定义了 sel（不看继承来的）
+static BOOL plog_class_defines(Class cls, SEL sel) {
+    unsigned int n = 0;
+    Method *list = class_copyMethodList(cls, &n);
+    BOOL defines = NO;
+    for (unsigned int j = 0; j < n; j++) {
+        if (sel_isEqual(method_getName(list[j]), sel)) { defines = YES; break; }
+    }
+    free(list);
+    return defines;
+}
+
+static void plog_swizzle_one(Class c, SEL sel, IMP imp) {
+    if (!c || !sel || !imp) return;
+    if (!plog_class_defines(c, sel)) return;
+    Method m = class_getInstanceMethod(c, sel);
+    if (!m) return;
+    IMP orig = method_getImplementation(m);
+    if (orig == imp) return;             // 已经是我们的 wrapper，不重复钩
+    if (gHookSlotCount < 1024) {
+        gHookSlots[gHookSlotCount].cls = c;
+        gHookSlots[gHookSlotCount].sel = sel;
+        gHookSlots[gHookSlotCount].orig = orig;
+        gHookSlotCount++;
+    }
+    class_replaceMethod(c, sel, imp, method_getTypeEncoding(m));
 }
 
 static void plog_swizzle_cluster(Class base, SEL sel, IMP imp) {
     if (!base || !sel || !imp) return;
-    // 1) 基类本身（若它实现了）
-    {
-        Method m = class_getInstanceMethod(base, sel);
-        if (m) {
-            IMP orig = method_getImplementation(m);
-            if (gHookSlotCount < 512) { gHookSlots[gHookSlotCount].cls = base; gHookSlots[gHookSlotCount].orig = orig; gHookSlotCount++; }
-            class_replaceMethod(base, sel, imp, method_getTypeEncoding(m));
-        }
-    }
-    // 2) 所有子类里自己实现了该 selector 的
+    plog_swizzle_one(base, sel, imp);    // 基类自己实现了才改
     int count = objc_getClassList(NULL, 0);
     if (count <= 0) return;
     Class *classes = (Class *)malloc(sizeof(Class) * (size_t)count);
@@ -693,19 +717,7 @@ static void plog_swizzle_cluster(Class base, SEL sel, IMP imp) {
         BOOL isSub = NO;
         while (k) { if (k == base) { isSub = YES; break; } k = class_getSuperclass(k); }
         if (!isSub) continue;
-        unsigned int n = 0;
-        Method *list = class_copyMethodList(c, &n);
-        BOOL defines = NO;
-        for (unsigned int j = 0; j < n; j++) {
-            if (sel_isEqual(method_getName(list[j]), sel)) { defines = YES; break; }
-        }
-        free(list);
-        if (!defines) continue;
-        Method m = class_getInstanceMethod(c, sel);
-        if (!m) continue;
-        IMP orig = method_getImplementation(m);
-        if (gHookSlotCount < 512) { gHookSlots[gHookSlotCount].cls = c; gHookSlots[gHookSlotCount].orig = orig; gHookSlotCount++; }
-        class_replaceMethod(c, sel, imp, method_getTypeEncoding(m));
+        plog_swizzle_one(c, sel, imp);   // 只有自己实现了才改
     }
     free(classes);
 }
