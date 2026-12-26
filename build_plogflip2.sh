@@ -1,7 +1,5 @@
-﻿#!/bin/bash
-# 独立构建「osType 翻转」实验件：产出 libPlogFlip2.dylib
-# 与只读版 libPlog.dylib 用同一份源码，靠 -DPLOG_FLIP_OS 打开实验分支，
-# 日志写到 plogflip.log，两者互不干扰。
+#!/bin/bash
+# Build libPlogFlip2.dylib (flip osType only during login, restore iOS after isLogin=1)
 set -e
 cd "$(dirname "$0")"
 
@@ -16,9 +14,8 @@ clang -dynamiclib -fobjc-arc -fobjc-runtime=ios-13.0 -arch arm64 \
 
 if command -v ldid >/dev/null 2>&1; then
   ldid -S libPlogFlip2.dylib
-  echo "[OK] 已 ldid 签名"
+  echo "[OK] signed with ldid"
 else
-  echo "[提示] 未装 ldid，产物未签名（注入器一般会自动签名）"
+  echo "[info] ldid not installed, unsigned"
 fi
 ls -lh libPlogFlip2.dylib
-
