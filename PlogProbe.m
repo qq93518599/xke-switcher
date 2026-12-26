@@ -1,4 +1,4 @@
-//
+﻿//
 //  PlogProbe.m — 跨平台登录只读探针（不修改任何逻辑）
 //
 //  用途：在 iOS 端读取 PlatformLogin 的平台相关状态，确认 iOS 包里
@@ -545,7 +545,7 @@ static NSURLSessionDownloadTask *plog_downloadCB(id self_, SEL cmd, NSURLRequest
 // 这里枚举所有 NSURLSession 子类，谁自己实现了这个 selector 就改谁；
 // 记录每个类各自的原始 IMP，wrapper 里按 self 的实际类去找原实现。
 typedef struct { Class cls; IMP orig; } PlogHookSlot;
-static PlogHookSlot gHookSlots[64];
+static PlogHookSlot gHookSlots[512];
 static int gHookSlotCount = 0;
 
 static IMP plog_find_orig(Class cls, SEL sel) {
@@ -568,7 +568,7 @@ static void plog_swizzle_cluster(Class base, SEL sel, IMP imp) {
         Method m = class_getInstanceMethod(base, sel);
         if (m) {
             IMP orig = method_getImplementation(m);
-            if (gHookSlotCount < 64) { gHookSlots[gHookSlotCount].cls = base; gHookSlots[gHookSlotCount].orig = orig; gHookSlotCount++; }
+            if (gHookSlotCount < 512) { gHookSlots[gHookSlotCount].cls = base; gHookSlots[gHookSlotCount].orig = orig; gHookSlotCount++; }
             class_replaceMethod(base, sel, imp, method_getTypeEncoding(m));
         }
     }
@@ -596,7 +596,7 @@ static void plog_swizzle_cluster(Class base, SEL sel, IMP imp) {
         Method m = class_getInstanceMethod(c, sel);
         if (!m) continue;
         IMP orig = method_getImplementation(m);
-        if (gHookSlotCount < 64) { gHookSlots[gHookSlotCount].cls = c; gHookSlots[gHookSlotCount].orig = orig; gHookSlotCount++; }
+        if (gHookSlotCount < 512) { gHookSlots[gHookSlotCount].cls = c; gHookSlots[gHookSlotCount].orig = orig; gHookSlotCount++; }
         class_replaceMethod(c, sel, imp, method_getTypeEncoding(m));
     }
     free(classes);
