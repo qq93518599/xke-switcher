@@ -1,4 +1,4 @@
-﻿//
+//
 //  PlogProbe.m — 跨平台登录只读探针（不修改任何逻辑）
 //
 //  用途：在 iOS 端读取 PlatformLogin 的平台相关状态，确认 iOS 包里
@@ -239,6 +239,37 @@ static const char *PLOsName(int v) {
 #define PL_OFF_M_CONFIG_DEFAULT  0x48
 #define PL_OFF_WAKEUP_PLATFORM   0x68
 #define PL_OFF_ACCOUNT_TOKEN     0x78
+#define PL_OFF_LOGIN_CB_PENDING  0x80
+#define PL_OFF_DONE_TRY_AUTOLOGIN 0x8B
+#define PL_OFF_LAST_ERROR        0x8C
+#define PL_OFF_LAST_ERROR_MSG    0x90
+#define PL_OFF_HTTP_RESP_TEXT    0x140
+#define PL_OFF_AUTH_CLIENT_RESULT 0x148
+
+static const char *PLErrorName(int v) {
+    switch (v) {
+        case 0: return "Success";
+        case 1: return "InvalidArgs";
+        case 2: return "Network";
+        case 3: return "Timeout";
+        case 4: return "Authentication";
+        case 5: return "MaxRegister";
+        case 6: return "ServerInternal";
+        case 7: return "WXNotInstalled";
+        case 8: return "QQNotInstalled";
+        case 9: return "UserCancel";
+        case 10: return "MaxUserCount";
+        case 11: return "MaxUserCountHard";
+        case 12: return "ClientVersionError";
+        case 13: return "GetPermissionFaild";
+        case 14: return "WhiteListUserOnly";
+        case 15: return "NeedWait";
+        case 16: return "NeedWaitLong";
+        case 17: return "Banned";
+        case 18: return "RedirectToReviewServer";
+        default: return "?";
+    }
+}
 
 #define SC_OFF_NAME              0x10
 #define SC_OFF_GENERALADDR       0x28
@@ -326,6 +357,8 @@ static void plog_maybe_flip_ostype(void *inst) {
 
 #pragma mark - ===== 快照 =====
 
+static NSString *plog_mask(NSString *s);   // 定义在后面（网络抓包段），这里先声明
+
 static void plog_snapshot(void) {
     void *inst = PLInstance();
     if (!PlogValidPtr(inst)) {
@@ -362,6 +395,29 @@ static void plog_snapshot(void) {
           @"isLogin=%d runEnv=%d puid=%@",
          ptype, PLEnumName(ptype), ostype, PLOsName(ostype), regch, logch,
          isLogin ? 1 : 0, env, puid ?: @"-");
+    // 失败原因：被服务端拒绝时会写这两个字段
+    int lastErr = PLReadInt(inst, PL_OFF_LAST_ERROR);
+    NSString *lastErrMsg = PLReadStr(inst, PL_OFF_LAST_ERROR_MSG);
+    if (lastErr != 0 || lastErrMsg.length) {
+        plog(@"  lastError=%d(%s) msg=%@ pending=%d doneAuto=%d",
+             lastErr, PLErrorName(lastErr), lastErrMsg ?: @"-",
+             PLReadBool(inst, PL_OFF_LOGIN_CB_PENDING) ? 1 : 0,
+             PLReadBool(inst, PL_OFF_DONE_TRY_AUTOLOGIN) ? 1 : 0);
+    }
+    // 登录接口的原始响应（截断），服务端拒绝时能直接看到返回体
+    NSString *respText = PLReadStr(inst, PL_OFF_HTTP_RESP_TEXT);
+    if (respText.length) {
+        NSString *rk = [NSString stringWithFormat:@"resp:%lu:%@", (unsigned long)respText.length,
+                        respText.length > 32 ? [respText substringToIndex:32] : respText];
+        plog_once(rk, @"  httpResp(len=%lu): %@", (unsigned long)respText.length,
+                  respText.length > 700 ? [[respText substringToIndex:700] stringByAppendingString:@"..."] : respText);
+    }
+    NSString *authRes = PLReadStr(inst, PL_OFF_AUTH_CLIENT_RESULT);
+    if (authRes.length) {
+        NSString *ak = [NSString stringWithFormat:@"authres:%lu", (unsigned long)authRes.length];
+        plog_once(ak, @"  authClientResult(len=%lu): %@", (unsigned long)authRes.length,
+                  authRes.length > 400 ? [[authRes substringToIndex:400] stringByAppendingString:@"..."] : authRes);
+    }
     plog(@"  cfg=%@ platAddr=%@ loginAddr=%@ jsonLen=%lu",
          cfgName ?: @"-", platAddr ?: @"-", loginAddr ?: @"-", (unsigned long)(json ? json.length : 0));
     plog(@"  inst+0x00..0x57: %@", hex);
@@ -379,12 +435,14 @@ static void plog_snapshot(void) {
         plog(@"  loginRet: nil");
     }
 
-    // m_UParams（0x70）是拼好的登录参数串，最直接能看到 platid/acctype/partition
+    // m_UParams（0x70）：MakeLoginServerParam 拼出的登录参数 JSON。
+    // 含 accesstoken/paytoken/pfkey，落盘前脱敏成 <len:N>。
     NSString *uparams = PLReadStr(inst, 0x70);
     if (uparams.length) {
-        NSString *key = [NSString stringWithFormat:@"uparams:%lu", (unsigned long)uparams.length];
+        NSString *masked = plog_mask(uparams);
+        NSString *key = [NSString stringWithFormat:@"uparams:%lu:%@", (unsigned long)uparams.length, masked];
         plog_once(key, @"  m_UParams(len=%lu): %@", (unsigned long)uparams.length,
-                  uparams.length > 600 ? [[uparams substringToIndex:600] stringByAppendingString:@"..."] : uparams);
+                  masked.length > 900 ? [[masked substringToIndex:900] stringByAppendingString:@"..."] : masked);
     }
     // m_accesstoken(0x78) 只记长度，避免明文 token 落盘
     NSString *accTok = PLReadStr(inst, 0x78);
