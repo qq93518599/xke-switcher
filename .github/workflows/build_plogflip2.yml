@@ -1,0 +1,17 @@
+﻿name: Build PlogFlip2 osType Restore After Login
+on:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build libPlogFlip2.dylib
+        run: bash build_plogflip2.sh
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: libPlogFlip2
+          path: libPlogFlip2.dylib
+          if-no-files-found: error
+
