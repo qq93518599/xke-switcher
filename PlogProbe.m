@@ -981,9 +981,10 @@ static void plog_loop(void) {
         if (tStart == 0) tStart = CFAbsoluteTimeGetCurrent();
         double elapsed = CFAbsoluteTimeGetCurrent() - tStart;
 #ifdef PLOG_FLIP3
-        // Flip3：自动登录约在启动后 13 秒完成，而原来要 5+8=13 秒才 armed，
-        // 完全抢不到翻转窗口。这里提前到「活跃 + 2 秒」就 armed。
-        double needSec = 2.0;
+        // Flip3：自动登录约在启动后 13 秒完成，原来 5+8=13 秒才 armed 抢不到窗口。
+        // 提前到「1.5 秒起轮询 + 满 4 秒」≈ 5.5 秒 armed：早于登录，又留出
+        // IL2CPP 初始化余量，避免太早调用 get_Instance 闪退。
+        double needSec = 4.0;
 #else
         double needSec = 8.0;
 #endif
