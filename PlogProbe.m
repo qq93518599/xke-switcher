@@ -15,6 +15,7 @@
 #import <mach-o/dyld.h>
 #import <objc/runtime.h>
 #import <dlfcn.h>
+#import <Security/SecureTransport.h>
 #import <sys/socket.h>
 #import <netinet/in.h>
 #import <arpa/inet.h>
@@ -479,6 +480,49 @@ static void plog_snapshot_when_changed(void) {
     plog_snapshot();
 }
 
+#pragma mark - ===== SSL 明文发送记录（抓 HTTPS 登录请求的明文） =====
+
+static OSStatus (*gOrigSSLWrite)(SSLContextRef, const void *, size_t, size_t *);
+
+static void plog_dump_ssl(const void *data, size_t len) {
+    if (!data || len == 0 || len > 65536) return;
+    const char *p = (const char *)data;
+    size_t probe = len < 4096 ? len : 4096;
+    int printable = 0;
+    for (size_t i = 0; i < probe; i++) {
+        char c = p[i];
+        if ((c >= 32 && c < 127) || c == '\r' || c == '\n' || c == '\t') printable++;
+    }
+    if (printable * 10 < (int)probe * 8) return;
+    NSString *s = [[NSString alloc] initWithBytes:p length:probe encoding:NSISOLatin1StringEncoding];
+    if (!s) return;
+    NSString *low = s.lowercaseString;
+    if (!([low containsString:@"openid"] || [low containsString:@"partition"] ||
+          [low containsString:@"platid"] || [low containsString:@"acctype"] ||
+          [low containsString:@"areaid"] || [low containsString:@"post "])) return;
+    plog(@"SSL len=%zu data=%@", len, [s stringByReplacingOccurrencesOfString:@"\r\n" withString:@" | "]);
+}
+
+static OSStatus plog_sslwrite(SSLContextRef ctx, const void *data, size_t dataLength, size_t *processed) {
+    @try { plog_dump_ssl(data, dataLength); } @catch (NSException *e) { (void)e; }
+    return gOrigSSLWrite ? gOrigSSLWrite(ctx, data, dataLength, processed) : errSSLInternal;
+}
+
+static void PlogInstallSSLHook(void) {
+    static BOOL done = NO;
+    if (done) return;
+    done = YES;
+    @try {
+        struct rebinding r[] = {
+            { "SSLWrite", (void *)plog_sslwrite, (void **)&gOrigSSLWrite },
+        };
+        int rv = rebind_symbols(r, sizeof(r) / sizeof(r[0]));
+        plog(@"SSL hook installed rv=%d SSLWrite=%p", rv, (void *)gOrigSSLWrite);
+    } @catch (NSException *e) {
+        plog(@"SSL hook err: %@", [e reason]);
+    }
+}
+
 #pragma mark - ===== 探测循环 =====
 
 #pragma mark - ===== socket 发送记录（只读，抓明文 HTTP 登录请求） =====
@@ -580,8 +624,9 @@ static void plog_loop(void) {
 __attribute__((constructor)) static void plog_init(void) {
     // 抓包钩子尽早装（自动登录的请求可能早于 armed）
     @try { PlogInstallNetHook(); } @catch (NSException *e) { (void)e; }
-    // socket hook 需要 fishhook，尽早装；不依赖 IL2CPP
+    // socket/SSL hook 需要 fishhook，尽早装；不依赖 IL2CPP
     @try { PlogInstallSocketHook(); } @catch (NSException *e) { (void)e; }
+    @try { PlogInstallSSLHook(); } @catch (NSException *e) { (void)e; }
     @try { PlogWatchActive(); } @catch (NSException *e) { (void)e; }
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(5 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
