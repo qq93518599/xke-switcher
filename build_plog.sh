@@ -7,7 +7,7 @@ SDK=$(xcrun --sdk iphoneos --show-sdk-path)
 
 clang -dynamiclib -fobjc-arc -fobjc-runtime=ios-13.0 -arch arm64 \
   -isysroot "$SDK" -miphoneos-version-min=13.0 \
-  -framework Foundation -framework UIKit \
+  -framework Foundation -framework UIKit -framework Security \
   -install_name @rpath/libPlog.dylib \
   -o libPlog.dylib PlogProbe.m fishhook.c
 
