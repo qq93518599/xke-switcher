@@ -25,7 +25,8 @@
 #import "fishhook.h"
 
 // PLOG_FLIP2 = 登录中压 Android、登录成功后恢复 iOS（新实验）
-#if defined(PLOG_FLIP2) && !defined(PLOG_FLIP_OS)
+// PLOG_FLIP3 = Flip2 + 更早 armed + 入站抓包（recv/recvfrom/SSLRead）
+#if (defined(PLOG_FLIP2) || defined(PLOG_FLIP3)) && !defined(PLOG_FLIP_OS)
 #define PLOG_FLIP_OS 1
 #endif
 
@@ -36,6 +37,8 @@ static NSMutableSet *gSeen = nil;
 static void plog_write(NSString *s) {
 #if defined(PLOG_SAFE_LOG)
     NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plogsafe.log"];
+#elif defined(PLOG_FLIP3)
+    NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plogflip3.log"];
 #elif defined(PLOG_FLIP2)
     NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plogflip2.log"];
 #elif defined(PLOG_FLIP_OS)
@@ -754,9 +757,14 @@ static void plog_snapshot_when_changed(void) {
     BOOL isLogin = PLReadBool(inst, PL_OFF_IS_LOGIN);
     int env = PLReadInt(inst, PL_OFF_RUN_ENV);
     NSString *json = PLReadStr(inst, PL_OFF_SERVERLIST_JSON);
-    NSString *key = [NSString stringWithFormat:@"%d|%d|%d|%d|%d|%d|%lu",
+    NSString *resp = PLReadStr(inst, PL_OFF_HTTP_RESP_TEXT);
+    // Flip3: 把 httpResp 也纳入变化检测 —— 弹「登录过期」时 isLogin 不一定变，
+    // 但服务端会回一份新的 pi 响应，只靠前 6 个字段会漏掉。
+    NSString *respTag = resp.length ? [NSString stringWithFormat:@"%lu:%@",
+        (unsigned long)resp.length, resp.length > 24 ? [resp substringToIndex:24] : resp] : @"-";
+    NSString *key = [NSString stringWithFormat:@"%d|%d|%d|%d|%d|%d|%lu|%@",
                      ptype, ostype, regch, logch, isLogin ? 1 : 0, env,
-                     (unsigned long)(json ? json.length : 0)];
+                     (unsigned long)(json ? json.length : 0), respTag];
     if ([key isEqualToString:gLastSnapshotKey]) return;
     gLastSnapshotKey = key;
     plog(@"CHANGE %@", key);
@@ -813,6 +821,11 @@ static void PlogInstallSSLHook(void) {
 static ssize_t (*gOrigSend)(int, const void *, size_t, int);
 static ssize_t (*gOrigSendto)(int, const void *, size_t, int, const struct sockaddr *, socklen_t);
 static ssize_t (*gOrigSendmsg)(int, const struct msghdr *, int);
+#ifdef PLOG_FLIP3
+static ssize_t (*gOrigRecv)(int, void *, size_t, int);
+static ssize_t (*gOrigRecvfrom)(int, void *, size_t, int, struct sockaddr *, socklen_t *);
+static OSStatus (*gOrigSSLRead)(SSLContextRef, void *, size_t, size_t *);
+#endif
 
 static void plog_dump_payload(const void *buf, size_t len) {
     if (!buf || len == 0 || len > 65536) return;
@@ -885,6 +898,76 @@ static void PlogInstallSocketHook(void) {
     }
 }
 
+#ifdef PLOG_FLIP3
+#pragma mark - ===== Flip3：入站抓包（看服务端回给游戏什么，找“登录过期”的来源） =====
+
+// 收到的包多为二进制协议（BrokerSocket 的 TProtocol），但关键字仍是明文。
+// 只保留「像文本」且含关键字的内容，避免把大块二进制写进日志。
+static void plog_dump_inbound(const char *tag, const void *buf, size_t len) {
+    if (!buf || len == 0 || len > 65536) return;
+    const char *p = (const char *)buf;
+    size_t probe = len < 4096 ? len : 4096;
+    int printable = 0;
+    for (size_t i = 0; i < probe; i++) {
+        unsigned char c = (unsigned char)p[i];
+        if ((c >= 32 && c < 127) || c == '\r' || c == '\n' || c == '\t') printable++;
+    }
+    if (printable * 10 < (int)probe * 6) return;   // 允许一定二进制比例
+
+    NSString *s = [[NSString alloc] initWithBytes:p length:probe encoding:NSISOLatin1StringEncoding];
+    if (!s) return;
+    NSString *low = s.lowercaseString;
+    if (!([low containsString:@"kick"] || [low containsString:@"expire"] ||
+          [low containsString:@"login"] || [low containsString:@"1004"] ||
+          [low containsString:@"platform"] || [low containsString:@"error"] ||
+          [low containsString:@"token"] || [low containsString:@"invalid"] ||
+          [low containsString:@"relogin"])) return;
+    plog(@"%s len=%zu data=%@", tag, len,
+         [s stringByReplacingOccurrencesOfString:@"\r\n" withString:@" | "]);
+}
+
+static ssize_t plog_recv(int fd, void *buf, size_t len, int flags) {
+    ssize_t n = gOrigRecv ? gOrigRecv(fd, buf, len, flags) : (ssize_t)-1;
+    @try { if (n > 0) plog_dump_inbound("IN-RECV", buf, (size_t)n); } @catch (NSException *e) { (void)e; }
+    return n;
+}
+
+static ssize_t plog_recvfrom(int fd, void *buf, size_t len, int flags,
+                             struct sockaddr *addr, socklen_t *alen) {
+    ssize_t n = gOrigRecvfrom ? gOrigRecvfrom(fd, buf, len, flags, addr, alen) : (ssize_t)-1;
+    @try { if (n > 0) plog_dump_inbound("IN-RECVFROM", buf, (size_t)n); } @catch (NSException *e) { (void)e; }
+    return n;
+}
+
+static OSStatus plog_sslread(SSLContextRef ctx, void *data, size_t dataLength, size_t *processed) {
+    OSStatus st = gOrigSSLRead ? gOrigSSLRead(ctx, data, dataLength, processed) : errSSLInternal;
+    @try {
+        if (st == noErr && processed && *processed > 0) {
+            plog_dump_inbound("IN-SSLREAD", data, *processed);
+        }
+    } @catch (NSException *e) { (void)e; }
+    return st;
+}
+
+static void PlogInstallInboundHook(void) {
+    static BOOL done = NO;
+    if (done) return;
+    done = YES;
+    @try {
+        struct rebinding r[] = {
+            { "recv",     (void *)plog_recv,     (void **)&gOrigRecv },
+            { "recvfrom", (void *)plog_recvfrom, (void **)&gOrigRecvfrom },
+            { "SSLRead",  (void *)plog_sslread,  (void **)&gOrigSSLRead },
+        };
+        int rv = rebind_symbols(r, sizeof(r) / sizeof(r[0]));
+        plog(@"inbound hook installed rv=%d recv=%p recvfrom=%p SSLRead=%p",
+             rv, (void *)gOrigRecv, (void *)gOrigRecvfrom, (void *)gOrigSSLRead);
+    } @catch (NSException *e) {
+        plog(@"inbound hook err: %@", [e reason]);
+    }
+}
+#endif
+
 static void plog_loop(void) {
     static int n = 0;
     if (n++ == 0) {
@@ -942,6 +1025,9 @@ __attribute__((constructor)) static void plog_init(void) {
     // socket/SSL hook 需要 fishhook，尽早装；不依赖 IL2CPP
     @try { PlogInstallSocketHook(); } @catch (NSException *e) { (void)e; }
     @try { PlogInstallSSLHook(); } @catch (NSException *e) { (void)e; }
+#ifdef PLOG_FLIP3
+    @try { PlogInstallInboundHook(); } @catch (NSException *e) { (void)e; }
+#endif
 #endif
     @try { PlogWatchActive(); } @catch (NSException *e) { (void)e; }
 #ifdef PLOG_FLIP_OS
