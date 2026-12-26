@@ -358,6 +358,17 @@ static void plog_snapshot(void) {
         plog(@"  loginRet: nil");
     }
 
+    // m_UParams（0x70）是拼好的登录参数串，最直接能看到 platid/acctype/partition
+    NSString *uparams = PLReadStr(inst, 0x70);
+    if (uparams.length) {
+        NSString *key = [NSString stringWithFormat:@"uparams:%lu", (unsigned long)uparams.length];
+        plog_once(key, @"  m_UParams(len=%lu): %@", (unsigned long)uparams.length,
+                  uparams.length > 600 ? [[uparams substringToIndex:600] stringByAppendingString:@"..."] : uparams);
+    }
+    // m_accesstoken(0x78) 只记长度，避免明文 token 落盘
+    NSString *accTok = PLReadStr(inst, 0x78);
+    if (accTok.length) plog_once(@"acctok", @"  m_accesstoken len=%lu", (unsigned long)accTok.length);
+
     // 只读服务器列表（等它加载完）
     plog_server_list(inst);
 }
