@@ -13,6 +13,7 @@
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
 #import <mach-o/dyld.h>
+#import <dlfcn.h>
 #import <stdarg.h>
 #import <string.h>
 
@@ -55,11 +56,29 @@ static uintptr_t PlogBase(void) {
     return (uintptr_t)_dyld_get_image_header(0);
 }
 
+// 校验目标地址确实是预期的 IL2CPP 函数入口（防止版本不一致时误调崩溃）
+static BOOL PlogVerifyPrologue(uintptr_t rva) {
+    const uint8_t expect[8] = { 0xf4, 0x4f, 0xbe, 0xa9, 0xfd, 0x7b, 0x01, 0xa9 };
+    const uint8_t *p = (const uint8_t *)(PlogBase() + rva);
+    for (int i = 0; i < 8; i++) {
+        if (p[i] != expect[i]) return NO;
+    }
+    return YES;
+}
+
+// 指向 IL2CPP 运行时的符号是否已可用（初始化完成的粗略判据）
+static BOOL PlogRuntimeReady(void) {
+    return dlsym(RTLD_DEFAULT, "il2cpp_domain_get") != NULL ||
+           dlsym(RTLD_DEFAULT, "il2cpp_init") != NULL ||
+           dlsym(RTLD_DEFAULT, "UnityMain") != NULL;
+}
+
 static BOOL PlogValidPtr(void *p) {
     uintptr_t a = (uintptr_t)p;
     return p && a >= 0x100000000ULL && (a & 0x7) == 0;
 }
 
+// 读取 IL2CPP string 需要 Runtime 已就绪；这里只在 armed 之后被调用
 static NSString *PlogReadIl2CppStr(void *p) {
     if (!PlogValidPtr(p)) return nil;
     @try {
@@ -231,9 +250,41 @@ static void plog_snapshot(void) {
     plog_server_list(inst);
 }
 
+static BOOL gPlogArmed = NO;
+
 static void plog_loop(void) {
     static int n = 0;
-    if (n++ % 2 == 0) {   // 每 1 秒一次，持续 2 分钟
+    if (n++ == 0) {
+        plog(@"================ PlogProbe start ================");
+        plog(@"bundle=%@ home=%@", [[NSBundle mainBundle] bundleIdentifier], NSHomeDirectory());
+        plog(@"base=0x%lx", (unsigned long)PlogBase());
+    }
+
+    if (!gPlogArmed) {
+        if (!PlogRuntimeReady()) {
+            if (n % 10 == 0) {
+                plog(@"waiting runtime... n=%d", n);
+            }
+            if (n < 120) {
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
+                               dispatch_get_main_queue(), ^{ plog_loop(); });
+            }
+            return;
+        }
+        // 校验几个关键入口的指令前缀，不一致就不调用，避免崩溃
+        if (!PlogVerifyPrologue(RVA_PL_INSTANCE) ||
+            !PlogVerifyPrologue(RVA_PL_PLATFORM_TYPE) ||
+            !PlogVerifyPrologue(RVA_PL_OS_TYPE) ||
+            !PlogVerifyPrologue(RVA_L2CSDATA_PLTYPE)) {
+            plog(@"!!! prologue mismatch, abort (base=0x%lx) — 二进制与 dump 不一致",
+                 (unsigned long)PlogBase());
+            return;
+        }
+        gPlogArmed = YES;
+        plog(@"runtime ready, armed");
+    }
+
+    if (n % 2 == 0) {   // 每 1 秒一次，持续 2 分钟
         plog_snapshot();
     }
     if (n < 240) {
@@ -243,11 +294,10 @@ static void plog_loop(void) {
 }
 
 __attribute__((constructor)) static void plog_init(void) {
-    dispatch_async(dispatch_get_main_queue(), ^{
+    // 不要在启动瞬间调用 IL2CPP；先只写一行日志，然后延迟再开始探测
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(5 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
         @try {
-            plog(@"================ PlogProbe start ================");
-            plog(@"bundle=%@ home=%@", [[NSBundle mainBundle] bundleIdentifier], NSHomeDirectory());
-            plog(@"base=0x%lx", (unsigned long)PlogBase());
             plog_loop();
         } @catch (NSException *e) {
             plog(@"[!] init exception: %@", [e reason]);
