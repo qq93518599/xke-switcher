@@ -426,8 +426,11 @@ static NSURLSessionDataTask *(*gOrigDataTaskCB)(id, SEL, NSURLRequest *, void (^
 static NSURLSessionDataTask *(*gOrigDataTask)(id, SEL, NSURLRequest *);
 static id (*gOrigConn)(id, SEL, NSURLRequest *, id);
 static NSURLSessionUploadTask *(*gOrigUploadDataCB)(id, SEL, NSURLRequest *, NSData *, void (^)(NSData *, NSURLResponse *, NSError *));
+static NSURLSessionUploadTask *(*gOrigUploadData)(id, SEL, NSURLRequest *, NSData *);
 static NSURLSessionUploadTask *(*gOrigUploadFileCB)(id, SEL, NSURLRequest *, NSURL *, void (^)(NSData *, NSURLResponse *, NSError *));
 static NSURLSessionDownloadTask *(*gOrigDownloadCB)(id, SEL, NSURLRequest *, void (^)(NSURL *, NSURLResponse *, NSError *));
+
+static IMP plog_find_orig(Class cls);
 
 // 脱敏：只保留 accesstoken / paytoken 的长度，避免明文凭据落盘
 static NSString *plog_mask(NSString *s) {
@@ -487,60 +490,114 @@ static void plog_dump_request(NSURLRequest *req) {
 static NSURLSessionDataTask *plog_dataTaskCB(id self_, SEL cmd, NSURLRequest *req,
                                              void (^completion)(NSData *, NSURLResponse *, NSError *)) {
     plog_dump_request(req);
-    if (gOrigDataTaskCB) return gOrigDataTaskCB(self_, cmd, req, completion);
+    IMP o = plog_find_orig(object_getClass(self_));
+    if (o) return ((NSURLSessionDataTask *(*)(id, SEL, NSURLRequest *, void (^)(NSData *, NSURLResponse *, NSError *)))o)(self_, cmd, req, completion);
     return nil;
 }
 
 static NSURLSessionDataTask *plog_dataTask(id self_, SEL cmd, NSURLRequest *req) {
     plog_dump_request(req);
-    if (gOrigDataTask) return gOrigDataTask(self_, cmd, req);
+    IMP o = plog_find_orig(object_getClass(self_));
+    if (o) return ((NSURLSessionDataTask *(*)(id, SEL, NSURLRequest *))o)(self_, cmd, req);
     return nil;
 }
 
 static id plog_conn(id self_, SEL cmd, NSURLRequest *req, id delegate) {
     plog_dump_request(req);
-    if (gOrigConn) return gOrigConn(self_, cmd, req, delegate);
+    IMP o = plog_find_orig(object_getClass(self_));
+    if (o) return ((id (*)(id, SEL, NSURLRequest *, id))o)(self_, cmd, req, delegate);
     return nil;
 }
 
 static NSURLSessionUploadTask *plog_uploadDataCB(id self_, SEL cmd, NSURLRequest *req, NSData *data,
                                                  void (^completion)(NSData *, NSURLResponse *, NSError *)) {
     plog_dump_request_body(req, data);
-    if (gOrigUploadDataCB) return gOrigUploadDataCB(self_, cmd, req, data, completion);
+    IMP o = plog_find_orig(object_getClass(self_));
+    if (o) return ((NSURLSessionUploadTask *(*)(id, SEL, NSURLRequest *, NSData *, void (^)(NSData *, NSURLResponse *, NSError *)))o)(self_, cmd, req, data, completion);
+    return nil;
+}
+
+static NSURLSessionUploadTask *plog_uploadData(id self_, SEL cmd, NSURLRequest *req, NSData *data) {
+    plog_dump_request_body(req, data);
+    IMP o = plog_find_orig(object_getClass(self_));
+    if (o) return ((NSURLSessionUploadTask *(*)(id, SEL, NSURLRequest *, NSData *))o)(self_, cmd, req, data);
     return nil;
 }
 
 static NSURLSessionUploadTask *plog_uploadFileCB(id self_, SEL cmd, NSURLRequest *req, NSURL *file,
                                                  void (^completion)(NSData *, NSURLResponse *, NSError *)) {
     plog_dump_request(req);
-    if (gOrigUploadFileCB) return gOrigUploadFileCB(self_, cmd, req, file, completion);
+    IMP o = plog_find_orig(object_getClass(self_));
+    if (o) return ((NSURLSessionUploadTask *(*)(id, SEL, NSURLRequest *, NSURL *, void (^)(NSData *, NSURLResponse *, NSError *)))o)(self_, cmd, req, file, completion);
     return nil;
 }
 
 static NSURLSessionDownloadTask *plog_downloadCB(id self_, SEL cmd, NSURLRequest *req,
                                                  void (^completion)(NSURL *, NSURLResponse *, NSError *)) {
     plog_dump_request(req);
-    if (gOrigDownloadCB) return gOrigDownloadCB(self_, cmd, req, completion);
+    IMP o = plog_find_orig(object_getClass(self_));
+    if (o) return ((NSURLSessionDownloadTask *(*)(id, SEL, NSURLRequest *, void (^)(NSURL *, NSURLResponse *, NSError *)))o)(self_, cmd, req, completion);
     return nil;
 }
 
-static void plog_swizzle(Class cls, SEL sel, IMP imp, IMP *orig) {
-    if (!cls || !sel || !imp) return;
-    Method m = class_getInstanceMethod(cls, sel);
-    if (!m) return;
-    if (orig) *orig = method_getImplementation(m);
-    class_replaceMethod(cls, sel, imp, method_getTypeEncoding(m));
+// NSURLSession 是类簇：真正实现 dataTaskWithRequest: 的是具体子类
+// （__NSURLSessionLocal 之类），只改 NSURLSession 本身抓不到。
+// 这里枚举所有 NSURLSession 子类，谁自己实现了这个 selector 就改谁；
+// 记录每个类各自的原始 IMP，wrapper 里按 self 的实际类去找原实现。
+typedef struct { Class cls; IMP orig; } PlogHookSlot;
+static PlogHookSlot gHookSlots[64];
+static int gHookSlotCount = 0;
+
+static IMP plog_find_orig(Class cls) {
+    Class k = cls;
+    while (k) {
+        for (int i = 0; i < gHookSlotCount; i++) {
+            if (gHookSlots[i].cls == k) return gHookSlots[i].orig;
+        }
+        k = class_getSuperclass(k);
+    }
+    return NULL;
 }
 
-// NSURLSession/NSURLConnection 的 dataTaskWithRequest: 等是【类方法】，
-// 必须改元类。之前 swizzle 实例方法所以一个 NET 都没抓到。
-static void plog_swizzle_class_method(Class cls, SEL sel, IMP imp, IMP *orig) {
-    if (!cls || !sel || !imp) return;
-    Class meta = object_getClass((id)cls);
-    Method m = class_getInstanceMethod(meta, sel);
-    if (!m) return;
-    if (orig) *orig = method_getImplementation(m);
-    class_replaceMethod(meta, sel, imp, method_getTypeEncoding(m));
+static void plog_swizzle_cluster(Class base, SEL sel, IMP imp) {
+    if (!base || !sel || !imp) return;
+    // 1) 基类本身（若它实现了）
+    {
+        Method m = class_getInstanceMethod(base, sel);
+        if (m) {
+            IMP orig = method_getImplementation(m);
+            if (gHookSlotCount < 64) { gHookSlots[gHookSlotCount].cls = base; gHookSlots[gHookSlotCount].orig = orig; gHookSlotCount++; }
+            class_replaceMethod(base, sel, imp, method_getTypeEncoding(m));
+        }
+    }
+    // 2) 所有子类里自己实现了该 selector 的
+    int count = objc_getClassList(NULL, 0);
+    if (count <= 0) return;
+    Class *classes = (Class *)malloc(sizeof(Class) * (size_t)count);
+    if (!classes) return;
+    count = objc_getClassList(classes, count);
+    for (int i = 0; i < count; i++) {
+        Class c = classes[i];
+        if (c == base) continue;
+        Class k = class_getSuperclass(c);
+        BOOL isSub = NO;
+        while (k) { if (k == base) { isSub = YES; break; } k = class_getSuperclass(k); }
+        if (!isSub) continue;
+        unsigned int n = 0;
+        Method *list = class_copyMethodList(c, &n);
+        BOOL defines = NO;
+        for (unsigned int j = 0; j < n; j++) {
+            if (sel_isEqual(method_getName(list[j]), sel)) { defines = YES; break; }
+        }
+        free(list);
+        if (!defines) continue;
+        Method m = class_getInstanceMethod(c, sel);
+        if (!m) continue;
+        IMP orig = method_getImplementation(m);
+        if (gHookSlotCount < 64) { gHookSlots[gHookSlotCount].cls = c; gHookSlots[gHookSlotCount].orig = orig; gHookSlotCount++; }
+        class_replaceMethod(c, sel, imp, method_getTypeEncoding(m));
+    }
+    free(classes);
 }
 
 static void PlogInstallNetHook(void) {
@@ -549,23 +606,22 @@ static void PlogInstallNetHook(void) {
     done = YES;
     @try {
         Class s = [NSURLSession class];
-        plog_swizzle_class_method(s, NSSelectorFromString(@"dataTaskWithRequest:completionHandler:"),
-                                  (IMP)plog_dataTaskCB, (IMP *)&gOrigDataTaskCB);
-        plog_swizzle_class_method(s, NSSelectorFromString(@"dataTaskWithRequest:"),
-                                  (IMP)plog_dataTask, (IMP *)&gOrigDataTask);
-        plog_swizzle_class_method(s, NSSelectorFromString(@"uploadTaskWithRequest:fromData:completionHandler:"),
-                                  (IMP)plog_uploadDataCB, (IMP *)&gOrigUploadDataCB);
-        plog_swizzle_class_method(s, NSSelectorFromString(@"uploadTaskWithRequest:fromFile:completionHandler:"),
-                                  (IMP)plog_uploadFileCB, (IMP *)&gOrigUploadFileCB);
-        plog_swizzle_class_method(s, NSSelectorFromString(@"downloadTaskWithRequest:completionHandler:"),
-                                  (IMP)plog_downloadCB, (IMP *)&gOrigDownloadCB);
+        plog_swizzle_cluster(s, NSSelectorFromString(@"dataTaskWithRequest:completionHandler:"),
+                             (IMP)plog_dataTaskCB);
+        plog_swizzle_cluster(s, NSSelectorFromString(@"dataTaskWithRequest:"),
+                             (IMP)plog_dataTask);
+        plog_swizzle_cluster(s, NSSelectorFromString(@"uploadTaskWithRequest:fromData:completionHandler:"),
+                             (IMP)plog_uploadDataCB);
+        plog_swizzle_cluster(s, NSSelectorFromString(@"uploadTaskWithRequest:fromData:"),
+                             (IMP)plog_uploadData);
+        plog_swizzle_cluster(s, NSSelectorFromString(@"uploadTaskWithRequest:fromFile:completionHandler:"),
+                             (IMP)plog_uploadFileCB);
+        plog_swizzle_cluster(s, NSSelectorFromString(@"downloadTaskWithRequest:completionHandler:"),
+                             (IMP)plog_downloadCB);
         Class c = [NSURLConnection class];
-        if (c) {
-            plog_swizzle_class_method(c, NSSelectorFromString(@"connectionWithRequest:delegate:"),
-                                      (IMP)plog_conn, (IMP *)&gOrigConn);
-        }
-        plog(@"net hook installed (class methods) data=%p upload=%p conn=%p",
-             (void *)gOrigDataTaskCB, (void *)gOrigUploadDataCB, (void *)gOrigConn);
+        if (c) plog_swizzle_cluster(c, NSSelectorFromString(@"connectionWithRequest:delegate:"),
+                                    (IMP)plog_conn);
+        plog(@"net hook installed, %d impls hooked", gHookSlotCount);
     } @catch (NSException *e) {
         plog(@"net hook err: %@", [e reason]);
     }
