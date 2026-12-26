@@ -28,7 +28,11 @@
 static NSMutableSet *gSeen = nil;
 
 static void plog_write(NSString *s) {
+#ifdef PLOG_FLIP_OS
+    NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plogflip.log"];
+#else
     NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plog.log"];
+#endif
     FILE *f = fopen([p fileSystemRepresentation], "a");
     if (f) { fprintf(f, "%s\n", [s UTF8String]); fclose(f); }
 }
@@ -303,6 +307,22 @@ static void plog_server_list(void *inst) {
     }
     if (size > show) plog(@"  ... (%d more)", size - show);
 }
+
+#pragma mark - ===== 实验：把 osType 改成 Android（仅 PLOG_FLIP_OS=1 时编译进来） =====
+
+#ifdef PLOG_FLIP_OS
+// 只改 m_osType(0xAC)，不动 m_platfromLoginType(0xA8)。
+// 效果：get_Pf() 走 Android 分支（pf 原样返回，不再 Replace 成 ios），
+//       loginServerDomain2IpURL() 按 Android 拼 URL。
+static void plog_maybe_flip_ostype(void *inst) {
+    if (!PlogValidPtr(inst)) return;
+    int cur = *(int32_t *)((uint8_t *)inst + PL_OFF_OS_TYPE);
+    if (cur == 1) return;
+    *(int32_t *)((uint8_t *)inst + PL_OFF_OS_TYPE) = 1;
+    plog(@"### FLIP osType: %d -> 1 (Android)  [m_platfromLoginType=%d 未动]",
+         cur, *(int32_t *)((uint8_t *)inst + PL_OFF_PLATFORM_TYPE));
+}
+#endif
 
 #pragma mark - ===== 快照 =====
 
@@ -639,6 +659,11 @@ static void plog_loop(void) {
     if (n % 2 == 0) {   // 每 1 秒一次，持续 2 分钟
         plog_snapshot_when_changed();
     }
+#ifdef PLOG_FLIP_OS
+    // 每 0.5 秒都检查一次：Login.MoveNext 里的 setOsType(platform) 会把值改回 0，
+    // 要在它之后、LoginServerCor 读 pf/URL 之前重新压回 1。
+    @try { plog_maybe_flip_ostype(PLInstance()); } @catch (NSException *e) { (void)e; }
+#endif
     if (n < 240) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{ plog_loop(); });
