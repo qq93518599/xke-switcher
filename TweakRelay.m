@@ -209,10 +209,11 @@ static NSString *xrl_kc_suffix(void) {
     return s;
 }
 
+// 共享钥匙串里所有 com.xjxr.relay.* 条目都不做隔离后缀
 static BOOL xrl_kc_is_shared(NSDictionary *q) {
     id svc = q[(__bridge id)kSecAttrService];
     return [svc isKindOfClass:[NSString class]] &&
-           [(NSString *)svc isEqualToString:@"com.xjxr.relay.pending"];
+           [(NSString *)svc hasPrefix:@"com.xjxr.relay."];
 }
 
 static CFDictionaryRef xrl_kc_rewrite_query(CFDictionaryRef q) {
@@ -295,20 +296,31 @@ static NSString *xrl_shared_group(void) {
     return @"9TV4ZYSS4J.com.tencent.wsj.keystoregroup";
 }
 
-static NSMutableDictionary *xrl_shared_query(void) {
+static NSString *xrl_self_key(void) {
+    if (gSelfScheme.length) return gSelfScheme;
+    return [[NSBundle mainBundle] bundleIdentifier] ?: @"unknown";
+}
+
+static NSMutableDictionary *xrl_shared_query_for(NSString *account) {
     NSMutableDictionary *q = [@{
         (__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
         (__bridge id)kSecAttrService: @"com.xjxr.relay.pending",
-        (__bridge id)kSecAttrAccount: @"pending"
+        (__bridge id)kSecAttrAccount: account ?: @"pending"
     } mutableCopy];
     NSString *g = xrl_shared_group();
     if (g.length) q[(__bridge id)kSecAttrAccessGroup] = g;
     return q;
 }
 
+// 清理旧版本留下的单一槽位记录（account=pending）
+static void xrl_shared_clear_legacy(void) {
+    NSMutableDictionary *q = xrl_shared_query_for(@"pending");
+    SecItemDelete((__bridge CFDictionaryRef)q);
+}
+
 static void xrl_shared_set(NSString *value) {
-    if (!value.length) return;
-    NSMutableDictionary *q = xrl_shared_query();
+    if (!value.length || !gSelfScheme.length) return;
+    NSMutableDictionary *q = xrl_shared_query_for(xrl_self_key());
     SecItemDelete((__bridge CFDictionaryRef)q);
     q[(__bridge id)kSecValueData] = [value dataUsingEncoding:NSUTF8StringEncoding];
     q[(__bridge id)kSecAttrAccessible] = (__bridge id)kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly;
@@ -316,7 +328,7 @@ static void xrl_shared_set(NSString *value) {
 }
 
 static NSString *xrl_shared_get(void) {
-    NSMutableDictionary *q = xrl_shared_query();
+    NSMutableDictionary *q = xrl_shared_query_for(xrl_self_key());
     q[(__bridge id)kSecReturnData] = @YES;
     q[(__bridge id)kSecMatchLimit] = (__bridge id)kSecMatchLimitOne;
     CFTypeRef r = NULL;
@@ -326,8 +338,61 @@ static NSString *xrl_shared_get(void) {
     return [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding];
 }
 
+// 只清本实例自己的记录，不动别的实例
 static void xrl_shared_clear(void) {
-    NSMutableDictionary *q = xrl_shared_query();
+    if (!gSelfScheme.length) return;
+    NSMutableDictionary *q = xrl_shared_query_for(xrl_self_key());
+    SecItemDelete((__bridge CFDictionaryRef)q);
+}
+
+// 列出所有「仍在等待」的实例：返回 @[ @{@"scheme":..., @"ts":...}, ... ]，按 ts 从新到旧
+static NSArray *xrl_shared_active_owners(void) {
+    NSMutableDictionary *q = [@{
+        (__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
+        (__bridge id)kSecAttrService: @"com.xjxr.relay.pending"
+    } mutableCopy];
+    NSString *g = xrl_shared_group();
+    if (g.length) q[(__bridge id)kSecAttrAccessGroup] = g;
+    q[(__bridge id)kSecReturnAttributes] = @YES;
+    q[(__bridge id)kSecReturnData] = @YES;
+    q[(__bridge id)kSecMatchLimit] = (__bridge id)kSecMatchLimitAll;
+    CFTypeRef r = NULL;
+    if (SecItemCopyMatching((__bridge CFDictionaryRef)q, &r) != errSecSuccess || !r) return @[];
+    NSArray *items = (__bridge_transfer NSArray *)r;
+    if (![items isKindOfClass:[NSArray class]]) return @[];
+
+    double now = [[NSDate date] timeIntervalSince1970];
+    NSMutableArray *out = [NSMutableArray array];
+    for (id it in items) {
+        if (![it isKindOfClass:[NSDictionary class]]) continue;
+        NSDictionary *d = (NSDictionary *)it;
+        id acc = d[(__bridge id)kSecAttrAccount];
+        id vd = d[(__bridge id)kSecValueData];
+        if (![acc isKindOfClass:[NSString class]] || ![vd isKindOfClass:[NSData class]]) continue;
+        NSString *accStr = [(NSString *)acc lowercaseString];
+        if (!accStr.length || [accStr isEqualToString:@"pending"]) continue;
+        NSString *s = [[NSString alloc] initWithData:(NSData *)vd encoding:NSUTF8StringEncoding];
+        if (!s.length) continue;
+        NSRange bar = [s rangeOfString:@"|"];
+        double ts = bar.location != NSNotFound ? [[s substringFromIndex:bar.location + 1] doubleValue] : s.doubleValue;
+        if (ts <= 0 || now - ts < 0 || now - ts > gTimeout) continue;
+        [out addObject:@{ @"scheme": accStr, @"ts": @(ts) }];
+    }
+    [out sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+        return [b[@"ts"] compare:a[@"ts"]];   // 新的在前
+    }];
+    return out;
+}
+
+static void xrl_shared_clear_all(void) {
+    NSArray *act = xrl_shared_active_owners();
+    (void)act;
+    // 逐条删除不安全（不知道全部 account），改为对已知 peers 逐个清
+    for (NSString *s in gPeerSchemes) {
+        NSMutableDictionary *q = xrl_shared_query_for(s);
+        SecItemDelete((__bridge CFDictionaryRef)q);
+    }
+    NSMutableDictionary *q = xrl_shared_query_for(xrl_self_key());
     SecItemDelete((__bridge CFDictionaryRef)q);
 }
 
@@ -339,11 +404,24 @@ static NSString *xrl_pending_path(void) {
             [NSString stringWithFormat:@"Documents/qrelay-%@.pending", bid]];
 }
 
+// 发起登录：清掉其它实例遗留的 pending，再写自己这一条。
+// 这样任何时刻只有「最近点登录」的那个实例会认领 QQ 回调，
+// 旧版本单槽位被覆盖 / 旧 pending 抢占的串台问题就没了。
+static void xrl_clear_peer_pendings(void) {
+    xrl_shared_clear_legacy();
+    for (NSString *s in gPeerSchemes) {
+        NSMutableDictionary *q = xrl_shared_query_for(s);
+        SecItemDelete((__bridge CFDictionaryRef)q);
+    }
+}
+
 static void xrl_set_pending(void) {
     NSString *t = [NSString stringWithFormat:@"%.0f", [[NSDate date] timeIntervalSince1970]];
     [t writeToFile:xrl_pending_path() atomically:YES encoding:NSUTF8StringEncoding error:NULL];
     if (gSelfScheme.length) {
+        xrl_clear_peer_pendings();
         xrl_shared_set([NSString stringWithFormat:@"%@|%@", gSelfScheme, t]);
+        xrl_log(@"[OUT] 已认领共享 pending，清掉其它实例的旧记录");
     }
 }
 
@@ -455,32 +533,34 @@ static BOOL xrl_route(NSString *urlString, NSString **passString) {
         return NO;
     }
 
-    // 4) 不是我在等 -> 看共享钥匙串里是谁发起的，只转给那一个
-    NSString *owner = nil;
-    NSString *shared = xrl_shared_get();
-    if (shared.length) {
-        NSRange bar = [shared rangeOfString:@"|"];
-        NSString *s = bar.location != NSNotFound ? [shared substringToIndex:bar.location] : shared;
-        double ts = bar.location != NSNotFound ? [[shared substringFromIndex:bar.location + 1] doubleValue] : 0;
-        double now = [[NSDate date] timeIntervalSince1970];
-        if (s.length && now - ts >= 0 && now - ts <= gTimeout) {
-            owner = [s lowercaseString];
-        }
+    // 4) 不是我在等 -> 转发给「最近发起且还没处理」的那一个实例
+    NSArray *owners = xrl_shared_active_owners();
+    NSMutableArray *targets = [NSMutableArray array];
+    for (NSDictionary *o in owners) {
+        NSString *s = o[@"scheme"];
+        if (!s.length) continue;
+        if (gSelfScheme.length && [s isEqualToString:gSelfScheme]) continue;
+        if (![targets containsObject:s]) [targets addObject:s];
+        break;   // 只取最新的一条，避免多个实例同时认领同一个回调
     }
-    if (owner.length && gPeerSchemes.count && [gPeerSchemes containsObject:owner]) {
-        NSString *fwd = xrl_forward_url(urlString, owner);
-        xrl_log(@"[IN] 登录回调 pending=NO -> 只转发给发起者 %@ (scheme=%@)", owner, scheme);
+    if (targets.count) {
+        xrl_log(@"[IN] 登录回调 pending=NO -> 转发给最近发起者 %@ (scheme=%@)", targets.firstObject, scheme);
         dispatch_async(dispatch_get_main_queue(), ^{
-            NSURL *fu = [NSURL URLWithString:fwd];
-            [[UIApplication sharedApplication] openURL:fu options:@{}
-                                     completionHandler:^(BOOL success) {
-                xrl_log(@"[RELAY] 转发到 %@ success=%d", owner, success);
-            }];
+            for (NSString *peer in targets) {
+                NSString *fwd = xrl_forward_url(urlString, peer);
+                if (!fwd.length) continue;
+                NSURL *fu = [NSURL URLWithString:fwd];
+                if (!fu) continue;
+                [[UIApplication sharedApplication] openURL:fu options:@{}
+                                         completionHandler:^(BOOL success) {
+                    xrl_log(@"[RELAY] 转发到 %@ success=%d", peer, success);
+                }];
+            }
         });
         return YES;
     }
 
-    // 没有共享标记时退回广播（旧行为）
+    // 没有有效发起者时退回广播（旧行为）
     if (gPeerSchemes.count) {
         xrl_log(@"[IN] 登录回调 pending=NO，无共享发起者 -> 广播到 %@ (scheme=%@)", gPeerSchemes, scheme);
         dispatch_async(dispatch_get_main_queue(), ^{
