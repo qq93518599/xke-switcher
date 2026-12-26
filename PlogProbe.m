@@ -18,6 +18,8 @@
 #import <dlfcn.h>
 #import <Security/SecureTransport.h>
 #import <sys/socket.h>
+#import <sys/utsname.h>
+#import <libkern/OSCacheControl.h>
 #import <netinet/in.h>
 #import <arpa/inet.h>
 #import <stdarg.h>
@@ -397,7 +399,7 @@ static void plog_patch_login_platform(void) {
         return;
     }
     *p = PLOG_LOGIN_PATCH_NEW;
-    __builtin___clear_cache((char *)addr, (char *)addr + 4);
+    sys_icache_invalidate((void *)addr, 4);
     vm_protect(mach_task_self(), page, psize, FALSE, VM_PROT_READ | VM_PROT_EXECUTE);
     plog(@"### PATCH ok: Login(platformType) -> 102(AndroidQQ), was 104? see snapshot");
 }
