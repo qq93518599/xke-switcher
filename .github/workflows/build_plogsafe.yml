@@ -1,0 +1,16 @@
+name: Build PlogSafe No-Hook Probe
+on:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build libPlogSafe.dylib
+        run: bash build_plogsafe.sh
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: libPlogSafe
+          path: libPlogSafe.dylib
+          if-no-files-found: error
