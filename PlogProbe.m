@@ -30,7 +30,8 @@
 //              （验证 gate 登录阶段是否需要在 Android 身份下完成）
 // PLOG_FLIP5 = 全程保持 Android：登录中压 1，登录成功后也不恢复（验证「恢复 iOS 即掉线」）
 // PLOG_FLIP6 = Flip5 + 读 LoginModule/NetworkManager 状态（gate 登录是否拿到 userInfo、错误码）
-#if defined(PLOG_FLIP2) || defined(PLOG_FLIP3) || defined(PLOG_FLIP4) || defined(PLOG_FLIP5) || defined(PLOG_FLIP6)
+// PLOG_FLIP7 = Flip5 + 把 UserSave 的 LAST_PLATFORMTYPE 强制成 AndroidQQ(102)（从源头固定平台）
+#if defined(PLOG_FLIP2) || defined(PLOG_FLIP3) || defined(PLOG_FLIP4) || defined(PLOG_FLIP5) || defined(PLOG_FLIP6) || defined(PLOG_FLIP7)
 #ifndef PLOG_FLIP_OS
 #define PLOG_FLIP_OS 1
 #endif
@@ -48,11 +49,17 @@
 #define PLOG_FLIP3 1
 #endif
 
+#if defined(PLOG_FLIP7) && !defined(PLOG_FLIP3)
+#define PLOG_FLIP3 1
+#endif
+
 static NSMutableSet *gSeen = nil;
 
 static void plog_write(NSString *s) {
 #if defined(PLOG_SAFE_LOG)
     NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plogsafe.log"];
+#elif defined(PLOG_FLIP7)
+    NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plogflip7.log"];
 #elif defined(PLOG_FLIP6)
     NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plogflip6.log"];
 #elif defined(PLOG_FLIP5)
@@ -455,9 +462,8 @@ static void plog_maybe_flip_ostype(void *inst) {
 #endif
 #endif
 
-#if defined(PLOG_FLIP5) || defined(PLOG_FLIP6)
-// Flip5/6：全程保持 Android（登录中、进游戏后都不恢复）。
-// 依据 Flip4：保持 15s 期间完全正常，一恢复成 iOS 立刻被踢 → 恢复动作本身触发掉线。
+#if defined(PLOG_FLIP5) || defined(PLOG_FLIP6) || defined(PLOG_FLIP7)
+// Flip5/6/7：全程保持 Android（登录中、进游戏后都不恢复）。
 static void plog_maybe_flip_ostype(void *inst) {
     if (!PlogValidPtr(inst)) return;
     int cur = *(int32_t *)((uint8_t *)inst + PL_OFF_OS_TYPE);
@@ -467,6 +473,47 @@ static void plog_maybe_flip_ostype(void *inst) {
     plog(@"### FLIP5 osType: %d -> 1 (Android，保持不恢复) [第 %d 次, isLogin=%d m_platfromLoginType=%d]",
          cur, gFlipCount, *(uint8_t *)((uint8_t *)inst + PL_OFF_IS_LOGIN) ? 1 : 0,
          *(int32_t *)((uint8_t *)inst + PL_OFF_PLATFORM_TYPE));
+}
+#endif
+
+#ifdef PLOG_FLIP7
+// Flip7：从源头固定平台。
+// TryAutoLogin 里 `w21 = UserSave.GetInt(this.LAST_PLATFORMTYPE, 0)`（0x2c2c42c），
+// 然后 setPlatformLoginType(w21) / setOsType(w21)。也就是说「上次用的平台类型」是持久化的，
+// 只要它还是 iOS 值，每次重连/重登都会被算回 osType=0。
+// 这里把那个 key 的值直接写成 102(AndroidQQ)，让登录入口算出来的就是安卓。
+static const uintptr_t RVA_USERSAVE_GETINSTANCE = 0x341788C;
+static const uintptr_t RVA_USERSAVE_GETINT      = 0x3418178;  // static int GetInt(string key, int def)
+static const uintptr_t RVA_USERSAVE_SETINT      = 0x3418080;  // static void SetInt(string key, int val)
+static const uintptr_t RVA_USERSAVE_SAVE        = 0x3417CC0;  // instance void Save()
+#define PL_OFF_LAST_PLATFORMTYPE 0x20
+
+static void plog_flip7_fix_platform_key(void) {
+    void *inst = PLInstance();
+    if (!PlogValidPtr(inst)) return;
+    NSString *key = PLReadStr(inst, PL_OFF_LAST_PLATFORMTYPE);
+    if (!key.length) return;
+
+    // 这两个是 IL2CPP 静态方法：x0 = 参数，没有 this 指针
+    int (*getInt)(const void *, int, const void *) = (int (*)(const void *, int, const void *))(PlogBase() + RVA_USERSAVE_GETINT);
+    void (*setInt)(const void *, int, const void *) = (void (*)(const void *, int, const void *))(PlogBase() + RVA_USERSAVE_SETINT);
+    void *(*getInst)(const void *) = (void *(*)(const void *))(PlogBase() + RVA_USERSAVE_GETINSTANCE);
+
+    int cur = getInt((__bridge void *)key, 0, NULL);
+    static int lastLogged = -999;
+    if (cur == 102) {
+        if (lastLogged != 102) { lastLogged = 102; plog(@"### FLIP7 key=%@ already=102(AndroidQQ)", key); }
+        return;
+    }
+    setInt((__bridge void *)key, 102, NULL);
+    void *us = getInst(NULL);
+    if (PlogValidPtr(us)) {
+        void (*save)(void *, const void *) = (void (*)(void *, const void *))(PlogBase() + RVA_USERSAVE_SAVE);
+        save(us, NULL);
+    }
+    int after = getInt((__bridge void *)key, 0, NULL);
+    lastLogged = after;
+    plog(@"### FLIP7 key=%@ %d -> %d (AndroidQQ)，已 Save()", key, cur, after);
 }
 #endif
 
@@ -1205,6 +1252,9 @@ __attribute__((constructor)) static void plog_init(void) {
             @try { plog_maybe_flip_ostype(PLInstance()); } @catch (NSException *e) { (void)e; }
 #ifdef PLOG_FLIP6
             @try { plog_flip6_watch(); } @catch (NSException *e) { (void)e; }
+#endif
+#ifdef PLOG_FLIP7
+            @try { plog_flip7_fix_platform_key(); } @catch (NSException *e) { (void)e; }
 #endif
         });
         dispatch_resume(timer);
