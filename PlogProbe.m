@@ -29,8 +29,11 @@
 // PLOG_FLIP4 = Flip3 基础上：平台登录成功后不立刻恢复 iOS，保持 Android 15 秒再恢复
 //              （验证 gate 登录阶段是否需要在 Android 身份下完成）
 // PLOG_FLIP5 = 全程保持 Android：登录中压 1，登录成功后也不恢复（验证「恢复 iOS 即掉线」）
-#if (defined(PLOG_FLIP2) || defined(PLOG_FLIP3) || defined(PLOG_FLIP4) || defined(PLOG_FLIP5)) && !defined(PLOG_FLIP_OS)
+// PLOG_FLIP6 = Flip5 + 读 LoginModule/NetworkManager 状态（gate 登录是否拿到 userInfo、错误码）
+#if defined(PLOG_FLIP2) || defined(PLOG_FLIP3) || defined(PLOG_FLIP4) || defined(PLOG_FLIP5) || defined(PLOG_FLIP6)
+#ifndef PLOG_FLIP_OS
 #define PLOG_FLIP_OS 1
+#endif
 #endif
 
 #if defined(PLOG_FLIP4) && !defined(PLOG_FLIP3)
@@ -41,11 +44,17 @@
 #define PLOG_FLIP3 1
 #endif
 
+#if defined(PLOG_FLIP6) && !defined(PLOG_FLIP3)
+#define PLOG_FLIP3 1
+#endif
+
 static NSMutableSet *gSeen = nil;
 
 static void plog_write(NSString *s) {
 #if defined(PLOG_SAFE_LOG)
     NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plogsafe.log"];
+#elif defined(PLOG_FLIP6)
+    NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plogflip6.log"];
 #elif defined(PLOG_FLIP5)
     NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plogflip5.log"];
 #elif defined(PLOG_FLIP4)
@@ -386,7 +395,7 @@ static int gFlipCount = 0;
 // 这里不读任何未验证的类槽/偏移，只用已验证的 PlatformLogin 字段，避免崩溃。
 #endif
 
-#ifndef PLOG_FLIP5
+#if !defined(PLOG_FLIP5) && !defined(PLOG_FLIP6)
 static void plog_maybe_flip_ostype(void *inst) {
     if (!PlogValidPtr(inst)) return;
     int cur = *(int32_t *)((uint8_t *)inst + PL_OFF_OS_TYPE);
@@ -446,8 +455,8 @@ static void plog_maybe_flip_ostype(void *inst) {
 #endif
 #endif
 
-#ifdef PLOG_FLIP5
-// Flip5：全程保持 Android（登录中、进游戏后都不恢复）。
+#if defined(PLOG_FLIP5) || defined(PLOG_FLIP6)
+// Flip5/6：全程保持 Android（登录中、进游戏后都不恢复）。
 // 依据 Flip4：保持 15s 期间完全正常，一恢复成 iOS 立刻被踢 → 恢复动作本身触发掉线。
 static void plog_maybe_flip_ostype(void *inst) {
     if (!PlogValidPtr(inst)) return;
@@ -458,6 +467,72 @@ static void plog_maybe_flip_ostype(void *inst) {
     plog(@"### FLIP5 osType: %d -> 1 (Android，保持不恢复) [第 %d 次, isLogin=%d m_platfromLoginType=%d]",
          cur, gFlipCount, *(uint8_t *)((uint8_t *)inst + PL_OFF_IS_LOGIN) ? 1 : 0,
          *(int32_t *)((uint8_t *)inst + PL_OFF_PLATFORM_TYPE));
+}
+#endif
+
+#ifdef PLOG_FLIP6
+// 读 LoginModule / NetworkManager 的关键状态：
+//   GameModule<T> 类槽 = 0x7deb880 (LoginModule) / 0x7deb8d0 (NetworkManager)
+//   get_Instance 通用 RVA = 0x4C11878（x0 = 类对象）
+//   LoginModule: _isLoginInterrupt 0x2C, _userInfo 0x30 ; NetworkManager: lastLoginErr 0x150, banReason 0x158
+static const uintptr_t RVA_GAMEMODULE_INSTANCE = 0x4C11878;
+static const uintptr_t SLOT_LOGINMODULE   = 0x7DEB880;
+static const uintptr_t SLOT_NETWORKMGR    = 0x7DEB8D0;
+
+static void *plog_module_instance(uintptr_t slotOff) {
+    void **slot = (void **)(PlogBase() + slotOff);
+    void *klass = *slot;
+    if (!PlogValidPtr(klass)) return NULL;
+    void *(*fn)(void *, const void *) = (void *(*)(void *, const void *))(PlogBase() + RVA_GAMEMODULE_INSTANCE);
+    void *inst = fn(klass, NULL);
+    return PlogValidPtr(inst) ? inst : NULL;
+}
+
+static const char *plog_lserr_name(int v) {
+    switch (v) {
+        case 0: return "Success";
+        case 101: return "AuthNotPass";
+        case 102: return "CannotRecover";
+        case 103: return "AlreadyIn";
+        case 104: return "ProtoVerMismatch";
+        case 105: return "CannotCreateUser";
+        case 106: return "Banned";
+        case 107: return "WhiteListOnly";
+        case 108: return "NeedQueue";
+        case 109: return "Timeout";
+        case 110: return "TooManyClients";
+        case 111: return "AreaPlatfromMismatch";
+        case 112: return "NeedInitUser";
+        case 113: return "NoSceneServer";
+        case 114: return "MaxUserCount";
+        case 115: return "MaxUserCountHard";
+        case 116: return "BannedByJiaZhang";
+        case 117: return "BannedBySafeIdip";
+        case 118: return "BannedBySafeIdipGM";
+        case 119: return "CrossRealmPlayDone";
+        default: return "?";
+    }
+}
+
+static void plog_flip6_watch(void) {
+    void *lm = plog_module_instance(SLOT_LOGINMODULE);
+    void *nm = plog_module_instance(SLOT_NETWORKMGR);
+    if (!PlogValidPtr(lm)) return;
+    void *ui = *(void **)((uint8_t *)lm + 0x30);
+    int intr = *(uint8_t *)((uint8_t *)lm + 0x2C) ? 1 : 0;
+    int isLoginSrv = *(uint8_t *)((uint8_t *)lm + 0x60) ? 1 : 0;
+    int hasLogin = *(uint8_t *)((uint8_t *)lm + 0x61) ? 1 : 0;
+    int lserr = PlogValidPtr(nm) ? *(int32_t *)((uint8_t *)nm + 0x150) : -1;
+    NSString *ban = PlogValidPtr(nm) ? PLReadStr(nm, 0x158) : nil;
+    static NSString *lastKey = nil;
+    NSString *key = [NSString stringWithFormat:@"%d|%d|%d|%d|%d|%@",
+                     PlogValidPtr(ui) ? 1 : 0, intr, isLoginSrv, hasLogin, lserr, ban ?: @"-"];
+    if (![key isEqualToString:lastKey]) {
+        lastKey = key;
+        plog(@"### LM6 userInfo=%d interrupt=%d loginSrv=%d isHaveLogin=%d lastLoginErr=%d(%s) ban=%@",
+             PlogValidPtr(ui) ? 1 : 0, intr, isLoginSrv, hasLogin, lserr,
+             plog_lserr_name(lserr), ban ?: @"-");
+    }
 }
 #endif
 
@@ -1128,6 +1203,9 @@ __attribute__((constructor)) static void plog_init(void) {
         dispatch_source_set_event_handler(timer, ^{
             if (!gPlogArmed) return;
             @try { plog_maybe_flip_ostype(PLInstance()); } @catch (NSException *e) { (void)e; }
+#ifdef PLOG_FLIP6
+            @try { plog_flip6_watch(); } @catch (NSException *e) { (void)e; }
+#endif
         });
         dispatch_resume(timer);
     }
