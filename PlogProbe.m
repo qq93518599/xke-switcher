@@ -36,7 +36,8 @@
 // PLOG_FLIP10 = Flip9 去掉未验证的 NetworkManager 槽读取（Flip9 崩溃点），只保留已验证的 UserSave 写入
 // PLOG_FLIP11 = Flip10 + 修掉 UserSave 传参 bug（IL2CPP 要 Il2CppString* 不是 NSString*）+ 安全检查 + 转储 UserSave
 // PLOG_FLIP12 = 最小安全版：Flip5（osType 一直压 1）+ 修好的 50ms 定时器；不碰 UserSave、不读模块槽
-#if defined(PLOG_FLIP2) || defined(PLOG_FLIP3) || defined(PLOG_FLIP4) || defined(PLOG_FLIP5) || defined(PLOG_FLIP6) || defined(PLOG_FLIP7) || defined(PLOG_FLIP8) || defined(PLOG_FLIP9) || defined(PLOG_FLIP10) || defined(PLOG_FLIP11) || defined(PLOG_FLIP12)
+// PLOG_FLIP13 = Flip12 + 打开 LM6 监控（LoginModule/NetworkManager 状态 + 错误码 + GameUID）
+#if defined(PLOG_FLIP2) || defined(PLOG_FLIP3) || defined(PLOG_FLIP4) || defined(PLOG_FLIP5) || defined(PLOG_FLIP6) || defined(PLOG_FLIP7) || defined(PLOG_FLIP8) || defined(PLOG_FLIP9) || defined(PLOG_FLIP10) || defined(PLOG_FLIP11) || defined(PLOG_FLIP12) || defined(PLOG_FLIP13)
 #ifndef PLOG_FLIP_OS
 #define PLOG_FLIP_OS 1
 #endif
@@ -106,11 +107,26 @@
 #endif
 #endif
 
+// Flip13 = Flip12（osType 保持 + 修好的定时器）+ 打开 LM6 监控（LoginModule/NetworkManager 状态）
+#if defined(PLOG_FLIP13)
+#ifndef PLOG_FLIP3
+#define PLOG_FLIP3 1
+#endif
+#ifndef PLOG_FLIP5
+#define PLOG_FLIP5 1
+#endif
+#ifndef PLOG_FLIP6
+#define PLOG_FLIP6 1
+#endif
+#endif
+
 static NSMutableSet *gSeen = nil;
 
 static void plog_write(NSString *s) {
 #if defined(PLOG_SAFE_LOG)
     NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plogsafe.log"];
+#elif defined(PLOG_FLIP13)
+    NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plogflip13.log"];
 #elif defined(PLOG_FLIP11)
     NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plogflip11.log"];
 #elif defined(PLOG_FLIP12)
@@ -644,7 +660,7 @@ static void plog_flip11_dump_usersave(void) {
 #endif
 #endif
 
-#if defined(PLOG_FLIP6) || defined(PLOG_FLIP8)
+#if defined(PLOG_FLIP6) || defined(PLOG_FLIP8) || defined(PLOG_FLIP13)
 // 读 LoginModule / NetworkManager 的关键状态：
 //   GameModule<T> 类槽 = 0x7deb880 (LoginModule) / 0x7deb8d0 (NetworkManager)
 //   get_Instance 通用 RVA = 0x4C11878（x0 = 类对象）
@@ -707,6 +723,32 @@ static void plog_flip6_watch(void) {
              PlogValidPtr(ui) ? 1 : 0, intr, isLoginSrv, hasLogin, lserr,
              plog_lserr_name(lserr), ban ?: @"-");
     }
+#ifdef PLOG_FLIP13
+    // Flip13 追加：把「重新登录/建号失败」相关的状态一次性看全
+    //   NetworkManager: m_StateMachine(0x160), m_GameUID(0x100), m_LocalGateServerId(0xF8),
+    //                   m_LoginChannel(0x118), m_ReconnectNum(0x128), m_DelayConnect(0x124)
+    //   LoginModule: _loginServerId(0x38), _isLoginInterrupt(0x2C), IsRelogin(0x50)
+    static NSString *lastKey13 = nil;
+    long long gsUid = PlogValidPtr(nm) ? *(long long *)((uint8_t *)nm + 0x100) : -1;
+    int gateId = PlogValidPtr(nm) ? *(int32_t *)((uint8_t *)nm + 0xF8) : -1;
+    int loginCh = PlogValidPtr(nm) ? *(int32_t *)((uint8_t *)nm + 0x118) : -1;
+    int reconn = PlogValidPtr(nm) ? *(int32_t *)((uint8_t *)nm + 0x128) : -1;
+    int stateM = -1;
+    if (PlogValidPtr(nm)) {
+        void *sm = *(void **)((uint8_t *)nm + 0x160);
+        if (PlogValidPtr(sm)) stateM = *(int32_t *)((uint8_t *)sm + 0x10);
+    }
+    int loginSrvId = *(int32_t *)((uint8_t *)lm + 0x38);
+    int isRelogin = *(uint8_t *)((uint8_t *)lm + 0x50) ? 1 : 0;
+    int st = PlogValidPtr(lm) ? *(int32_t *)((uint8_t *)lm + 0x18) : -1;   // _serverVersion 首字段，仅作参考
+    NSString *key13 = [NSString stringWithFormat:@"%lld|%d|%d|%d|%d|%d|%d",
+                       gsUid, gateId, loginCh, reconn, stateM, loginSrvId, isRelogin];
+    if (![key13 isEqualToString:lastKey13]) {
+        lastKey13 = key13;
+        plog(@"### LM13 gsUid=%lld gate=%d loginCh=%d reconn=%d state=%d loginSrvId=%d isRelogin=%d (lm+0x18=%d)",
+             gsUid, gateId, loginCh, reconn, stateM, loginSrvId, isRelogin, st);
+    }
+#endif
 #ifdef PLOG_FLIP8
     // 顺便读 ConfigConst 的超时参数（PlatformLoginTimeout 0x20 / PlatformAutoLoginTimeout 0x1C）
     static const uintptr_t RVA_CONSTCONST_GETINSTANCE = 0x3782278;
@@ -1357,7 +1399,7 @@ static void plog_loop(void) {
     // 要在它之后、LoginServerCor 读 pf/URL 之前重新压回 1。
     @try { plog_maybe_flip_ostype(PLInstance()); } @catch (NSException *e) { (void)e; }
 #endif
-#if defined(PLOG_FLIP6) || defined(PLOG_FLIP8)
+#if defined(PLOG_FLIP6) || defined(PLOG_FLIP8) || defined(PLOG_FLIP13)
     // 双保险：即使定时器出问题，0.5 秒轮询里也要把这些诊断/修正跑起来
     @try { plog_flip6_watch(); } @catch (NSException *e) { (void)e; }
 #endif
@@ -1408,7 +1450,7 @@ __attribute__((constructor)) static void plog_init(void) {
             static BOOL tickLogged = NO;
             if (!tickLogged) { tickLogged = YES; plog(@"### TIMER50 first tick fired"); }
             @try { plog_maybe_flip_ostype(PLInstance()); } @catch (NSException *e) { (void)e; }
-#if defined(PLOG_FLIP6) || defined(PLOG_FLIP8)
+#if defined(PLOG_FLIP6) || defined(PLOG_FLIP8) || defined(PLOG_FLIP13)
             @try { plog_flip6_watch(); } @catch (NSException *e) { (void)e; }
 #endif
 #if defined(PLOG_FLIP7) || defined(PLOG_FLIP8) || defined(PLOG_FLIP11)
