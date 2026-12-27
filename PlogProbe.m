@@ -14,6 +14,7 @@
 #import <UIKit/UIKit.h>
 #import <mach-o/dyld.h>
 #import <mach/mach.h>
+#import <mach/mach_vm.h>
 #import <objc/runtime.h>
 #import <dlfcn.h>
 #import <Security/SecureTransport.h>
@@ -777,6 +778,7 @@ static void plog_flip6_watch(void) {
     }
 #endif
 }
+#endif
 
 #ifdef PLOG_FLIP14
 #pragma mark - ===== Flip14 弹窗来源观察（只读） =====
