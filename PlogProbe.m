@@ -51,7 +51,8 @@
 // PLOG_FLIP21 = Flip20 + 拦截 MIDAS 的 LoginExpired 回调（OnMidasLoginExpired 虚表槽），不再弹「登录过期」
 // PLOG_FLIP22 = Flip17 + 纯数据修复：把 UIEventSystem 里 449(OnMidasServerError) 的监听列表清空（不碰代码页）
 // PLOG_FLIP23 = Flip22 安静版：只保留 osType 强制 + 449 静音，关掉 50ms UI 枚举/抓包/快照（治一卡一卡）
-#if defined(PLOG_FLIP2) || defined(PLOG_FLIP3) || defined(PLOG_FLIP4) || defined(PLOG_FLIP5) || defined(PLOG_FLIP6) || defined(PLOG_FLIP7) || defined(PLOG_FLIP8) || defined(PLOG_FLIP9) || defined(PLOG_FLIP10) || defined(PLOG_FLIP11) || defined(PLOG_FLIP12) || defined(PLOG_FLIP13) || defined(PLOG_FLIP14) || defined(PLOG_FLIP15) || defined(PLOG_FLIP16) || defined(PLOG_FLIP17) || defined(PLOG_FLIP18) || defined(PLOG_FLIP19) || defined(PLOG_FLIP20) || defined(PLOG_FLIP21) || defined(PLOG_FLIP22) || defined(PLOG_FLIP23)
+// PLOG_FLIP24 = 正式版：和 Flip23 行为一致，但完全静音（不写任何日志、不建任何格式化字符串）
+#if defined(PLOG_FLIP2) || defined(PLOG_FLIP3) || defined(PLOG_FLIP4) || defined(PLOG_FLIP5) || defined(PLOG_FLIP6) || defined(PLOG_FLIP7) || defined(PLOG_FLIP8) || defined(PLOG_FLIP9) || defined(PLOG_FLIP10) || defined(PLOG_FLIP11) || defined(PLOG_FLIP12) || defined(PLOG_FLIP13) || defined(PLOG_FLIP14) || defined(PLOG_FLIP15) || defined(PLOG_FLIP16) || defined(PLOG_FLIP17) || defined(PLOG_FLIP18) || defined(PLOG_FLIP19) || defined(PLOG_FLIP20) || defined(PLOG_FLIP21) || defined(PLOG_FLIP22) || defined(PLOG_FLIP23) || defined(PLOG_FLIP24)
 #ifndef PLOG_FLIP_OS
 #define PLOG_FLIP_OS 1
 #endif
@@ -118,6 +119,16 @@
 #endif
 #ifndef PLOG_FLIP7
 #define PLOG_FLIP7 1
+#endif
+#endif
+
+// Flip24 = 正式版：Flip23 的行为 + 全部日志静音
+#if defined(PLOG_FLIP24)
+#ifndef PLOG_FLIP23
+#define PLOG_FLIP23 1
+#endif
+#ifndef PLOG_QUIET
+#define PLOG_QUIET 1
 #endif
 #endif
 
@@ -213,6 +224,8 @@ static NSMutableSet *gSeen = nil;
 static void plog_write(NSString *s) {
 #if defined(PLOG_SAFE_LOG)
     NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plogsafe.log"];
+#elif defined(PLOG_FLIP24)
+    NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plogflip24.log"];
 #elif defined(PLOG_FLIP23)
     NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plogflip23.log"];
 #elif defined(PLOG_FLIP22)
@@ -267,6 +280,10 @@ static void plog_write(NSString *s) {
 }
 
 static void plog(NSString *fmt, ...) {
+#ifdef PLOG_QUIET
+    (void)fmt;
+    return;          // 正式版：不写日志、不格式化、不打 NSLog（零开销）
+#else
     va_list ap; va_start(ap, fmt);
     NSString *msg = [[NSString alloc] initWithFormat:fmt arguments:ap];
     va_end(ap);
@@ -276,10 +293,15 @@ static void plog(NSString *fmt, ...) {
     NSString *line = [NSString stringWithFormat:@"[%7.2f] %@", now - t0, msg];
     plog_write(line);
     NSLog(@"[Plog] %@", msg);
+#endif
 }
 
 // 只记录变化，避免刷屏
 static void plog_once(NSString *key, NSString *fmt, ...) {
+#ifdef PLOG_QUIET
+    (void)key; (void)fmt;
+    return;
+#else
     va_list ap; va_start(ap, fmt);
     NSString *msg = [[NSString alloc] initWithFormat:fmt arguments:ap];
     va_end(ap);
@@ -287,6 +309,7 @@ static void plog_once(NSString *key, NSString *fmt, ...) {
     if ([gSeen containsObject:key]) return;
     [gSeen addObject:key];
     plog(@"%@", msg);
+#endif
 }
 
 #pragma mark - ===== 基础 =====
@@ -1700,6 +1723,7 @@ static void plog_flip22_dump_and_mute(void) {
             done = YES;
         }
     }
+#ifndef PLOG_QUIET
     if (!found && tries == 1) {
         NSMutableString *ks = [NSMutableString string];
         for (int i = 0; i < n && i < 400; i++) {
@@ -1711,6 +1735,7 @@ static void plog_flip22_dump_and_mute(void) {
         plog(@"### FIX22 449 not found; keys: %@",
              ks.length > 900 ? [ks substringToIndex:900] : ks);
     }
+#endif
 }
 #endif
 
