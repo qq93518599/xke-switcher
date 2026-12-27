@@ -433,6 +433,7 @@ static void plog_maybe_flip_ostype(void *inst) {
     // 只有「登录成功后指针变了 / 由空变非空」才算本轮 GS 下发的数据。
     BOOL userInfoFresh = NO;
     if (isLogin && tLoginOk != 0 && PlogValidPtr(uiPtr) && uiPtr != uiAtOk) userInfoFresh = YES;
+    if (gFlip4State == 2 && isLogin) return;   // 本轮已恢复，不再动
     if (!isLogin) {
         // 登录中：清掉上一轮的计时，压 1
         tLoginOk = 0;
