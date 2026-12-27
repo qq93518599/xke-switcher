@@ -1635,7 +1635,9 @@ static BOOL plog_patch_ret(uintptr_t rva, const uint8_t expect[8], const char *w
     ins[1] = 0xD65F03C0u;
     ins[2] = 0xD65F03C0u;
     ins[3] = 0xD65F03C0u;
-    __builtin___clear_cache((char *)addr, (char *)(addr + 16));
+    // Apple arm64 的指令缓存与数据缓存是硬件一致的，不需要显式 flush。
+    // （__builtin___clear_cache 会生成对 ___clear_cache 的调用，iOS 没有这个符号，链接会失败）
+    __asm__ volatile("dmb ish" ::: "memory");
     vm_protect(mach_task_self(), base, psz, FALSE, VM_PROT_READ | VM_PROT_EXECUTE);
     plog(@"### FIX21 %s patched to ret @0x%lx", what, (unsigned long)addr);
     return YES;
