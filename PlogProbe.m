@@ -31,7 +31,8 @@
 // PLOG_FLIP5 = 全程保持 Android：登录中压 1，登录成功后也不恢复（验证「恢复 iOS 即掉线」）
 // PLOG_FLIP6 = Flip5 + 读 LoginModule/NetworkManager 状态（gate 登录是否拿到 userInfo、错误码）
 // PLOG_FLIP7 = Flip5 + 把 UserSave 的 LAST_PLATFORMTYPE 强制成 AndroidQQ(102)（从源头固定平台）
-#if defined(PLOG_FLIP2) || defined(PLOG_FLIP3) || defined(PLOG_FLIP4) || defined(PLOG_FLIP5) || defined(PLOG_FLIP6) || defined(PLOG_FLIP7)
+// PLOG_FLIP8 = Flip7 + 无条件打印 LAST_PLATFORMTYPE 字段/UserSave 读写结果 + LoginModule/NetworkManager 状态
+#if defined(PLOG_FLIP2) || defined(PLOG_FLIP3) || defined(PLOG_FLIP4) || defined(PLOG_FLIP5) || defined(PLOG_FLIP6) || defined(PLOG_FLIP7) || defined(PLOG_FLIP8)
 #ifndef PLOG_FLIP_OS
 #define PLOG_FLIP_OS 1
 #endif
@@ -53,11 +54,17 @@
 #define PLOG_FLIP3 1
 #endif
 
+#if defined(PLOG_FLIP8) && !defined(PLOG_FLIP3)
+#define PLOG_FLIP3 1
+#endif
+
 static NSMutableSet *gSeen = nil;
 
 static void plog_write(NSString *s) {
 #if defined(PLOG_SAFE_LOG)
     NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plogsafe.log"];
+#elif defined(PLOG_FLIP8)
+    NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plogflip8.log"];
 #elif defined(PLOG_FLIP7)
     NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plogflip7.log"];
 #elif defined(PLOG_FLIP6)
@@ -402,7 +409,7 @@ static int gFlipCount = 0;
 // 这里不读任何未验证的类槽/偏移，只用已验证的 PlatformLogin 字段，避免崩溃。
 #endif
 
-#if !defined(PLOG_FLIP5) && !defined(PLOG_FLIP6) && !defined(PLOG_FLIP7)
+#if !defined(PLOG_FLIP5) && !defined(PLOG_FLIP6) && !defined(PLOG_FLIP7) && !defined(PLOG_FLIP8)
 static void plog_maybe_flip_ostype(void *inst) {
     if (!PlogValidPtr(inst)) return;
     int cur = *(int32_t *)((uint8_t *)inst + PL_OFF_OS_TYPE);
@@ -462,7 +469,7 @@ static void plog_maybe_flip_ostype(void *inst) {
 #endif
 #endif
 
-#if defined(PLOG_FLIP5) || defined(PLOG_FLIP6) || defined(PLOG_FLIP7)
+#if defined(PLOG_FLIP5) || defined(PLOG_FLIP6) || defined(PLOG_FLIP7) || defined(PLOG_FLIP8)
 // Flip5/6/7：全程保持 Android（登录中、进游戏后都不恢复）。
 static void plog_maybe_flip_ostype(void *inst) {
     if (!PlogValidPtr(inst)) return;
@@ -476,7 +483,7 @@ static void plog_maybe_flip_ostype(void *inst) {
 }
 #endif
 
-#ifdef PLOG_FLIP7
+#if defined(PLOG_FLIP7) || defined(PLOG_FLIP8)
 // Flip7：从源头固定平台。
 // TryAutoLogin 里 `w21 = UserSave.GetInt(this.LAST_PLATFORMTYPE, 0)`（0x2c2c42c），
 // 然后 setPlatformLoginType(w21) / setOsType(w21)。也就是说「上次用的平台类型」是持久化的，
@@ -491,7 +498,13 @@ static const uintptr_t RVA_USERSAVE_SAVE        = 0x3417CC0;  // instance void S
 static void plog_flip7_fix_platform_key(void) {
     void *inst = PLInstance();
     if (!PlogValidPtr(inst)) return;
+    void *raw = *(void **)((uint8_t *)inst + PL_OFF_LAST_PLATFORMTYPE);
     NSString *key = PLReadStr(inst, PL_OFF_LAST_PLATFORMTYPE);
+    static BOOL loggedKey = NO;
+    if (!loggedKey) {
+        loggedKey = YES;
+        plog(@"### FLIP7 raw@0x20=%p key=%@", raw, key ?: @"(nil)");
+    }
     if (!key.length) return;
 
     // 这两个是 IL2CPP 静态方法：x0 = 参数，没有 this 指针
@@ -517,7 +530,7 @@ static void plog_flip7_fix_platform_key(void) {
 }
 #endif
 
-#ifdef PLOG_FLIP6
+#if defined(PLOG_FLIP6) || defined(PLOG_FLIP8)
 // 读 LoginModule / NetworkManager 的关键状态：
 //   GameModule<T> 类槽 = 0x7deb880 (LoginModule) / 0x7deb8d0 (NetworkManager)
 //   get_Instance 通用 RVA = 0x4C11878（x0 = 类对象）
@@ -580,6 +593,21 @@ static void plog_flip6_watch(void) {
              PlogValidPtr(ui) ? 1 : 0, intr, isLoginSrv, hasLogin, lserr,
              plog_lserr_name(lserr), ban ?: @"-");
     }
+#ifdef PLOG_FLIP8
+    // 顺便读 ConfigConst 的超时参数（PlatformLoginTimeout 0x20 / PlatformAutoLoginTimeout 0x1C）
+    static const uintptr_t RVA_CONSTCONST_GETINSTANCE = 0x3782278;
+    void *(*getInst)(const void *) = (void *(*)(const void *))(PlogBase() + RVA_CONSTCONST_GETINSTANCE);
+    void *cc = getInst(NULL);
+    static float lastT1 = -1, lastT2 = -1;
+    if (PlogValidPtr(cc)) {
+        float autoTo = *(float *)((uint8_t *)cc + 0x1C);
+        float loginTo = *(float *)((uint8_t *)cc + 0x20);
+        if (autoTo != lastT1 || loginTo != lastT2) {
+            lastT1 = autoTo; lastT2 = loginTo;
+            plog(@"### CFG PlatformAutoLoginTimeout=%.1f PlatformLoginTimeout=%.1f", autoTo, loginTo);
+        }
+    }
+#endif
 }
 #endif
 
@@ -1250,10 +1278,10 @@ __attribute__((constructor)) static void plog_init(void) {
         dispatch_source_set_event_handler(timer, ^{
             if (!gPlogArmed) return;
             @try { plog_maybe_flip_ostype(PLInstance()); } @catch (NSException *e) { (void)e; }
-#ifdef PLOG_FLIP6
+#if defined(PLOG_FLIP6) || defined(PLOG_FLIP8)
             @try { plog_flip6_watch(); } @catch (NSException *e) { (void)e; }
 #endif
-#ifdef PLOG_FLIP7
+#if defined(PLOG_FLIP7) || defined(PLOG_FLIP8)
             @try { plog_flip7_fix_platform_key(); } @catch (NSException *e) { (void)e; }
 #endif
         });
