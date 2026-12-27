@@ -24,6 +24,9 @@
 #import <stdarg.h>
 #import <string.h>
 #import "fishhook.h"
+#ifdef PLOG_FLIP19
+#import "lua_paths.h"
+#endif
 
 // PLOG_FLIP2 = 登录中压 Android、登录成功后恢复 iOS（新实验）
 // PLOG_FLIP3 = Flip2 + 更早 armed + 入站抓包（recv/recvfrom/SSLRead）
@@ -43,7 +46,8 @@
 // PLOG_FLIP16 = Flip15 + 弹窗(2304:SystemDialog)出现时深挖：C# 类名、UIView 参数、LuaBind 脚本路径
 // PLOG_FLIP17 = Flip16 + 修类名跨页读取 + 解 LuaTable 参数(弹窗文案) + 弹窗瞬间 dump 游戏日志尾部
 // PLOG_FLIP18 = Flip17 + 弹窗(登录过期)出现时全进程内存扫描该文案，定位是哪段 Lua/字符串常量弹的
-#if defined(PLOG_FLIP2) || defined(PLOG_FLIP3) || defined(PLOG_FLIP4) || defined(PLOG_FLIP5) || defined(PLOG_FLIP6) || defined(PLOG_FLIP7) || defined(PLOG_FLIP8) || defined(PLOG_FLIP9) || defined(PLOG_FLIP10) || defined(PLOG_FLIP11) || defined(PLOG_FLIP12) || defined(PLOG_FLIP13) || defined(PLOG_FLIP14) || defined(PLOG_FLIP15) || defined(PLOG_FLIP16) || defined(PLOG_FLIP17) || defined(PLOG_FLIP18)
+// PLOG_FLIP19 = Flip18 + 调游戏自带 LuaLoader.LoadLuaFileSync 导出解密后的 Lua 脚本并搜"过期/重新登录"
+#if defined(PLOG_FLIP2) || defined(PLOG_FLIP3) || defined(PLOG_FLIP4) || defined(PLOG_FLIP5) || defined(PLOG_FLIP6) || defined(PLOG_FLIP7) || defined(PLOG_FLIP8) || defined(PLOG_FLIP9) || defined(PLOG_FLIP10) || defined(PLOG_FLIP11) || defined(PLOG_FLIP12) || defined(PLOG_FLIP13) || defined(PLOG_FLIP14) || defined(PLOG_FLIP15) || defined(PLOG_FLIP16) || defined(PLOG_FLIP17) || defined(PLOG_FLIP18) || defined(PLOG_FLIP19)
 #ifndef PLOG_FLIP_OS
 #define PLOG_FLIP_OS 1
 #endif
@@ -113,6 +117,13 @@
 #endif
 #endif
 
+// Flip19 = Flip18 + 导出解密 Lua
+#if defined(PLOG_FLIP19)
+#ifndef PLOG_FLIP18
+#define PLOG_FLIP18 1
+#endif
+#endif
+
 // Flip18 = Flip17 + 弹窗文案内存扫描
 #if defined(PLOG_FLIP18)
 #ifndef PLOG_FLIP17
@@ -167,6 +178,8 @@ static NSMutableSet *gSeen = nil;
 static void plog_write(NSString *s) {
 #if defined(PLOG_SAFE_LOG)
     NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plogsafe.log"];
+#elif defined(PLOG_FLIP19)
+    NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plogflip19.log"];
 #elif defined(PLOG_FLIP18)
     NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plogflip18.log"];
 #elif defined(PLOG_FLIP17)
@@ -1165,6 +1178,9 @@ static void plog_flip17_on_shown(void);
 #ifdef PLOG_FLIP18
 static void plog_flip18_scan_expired(void);
 #endif
+#ifdef PLOG_FLIP19
+static void plog_flip19_dump_lua(void);
+#endif
 
 static void plog_flip16_watch(void) {
     plog_once(@"v16build", @"### V16 build v2 (pointer-fix)");
@@ -1223,6 +1239,9 @@ static void plog_flip16_watch(void) {
 #endif
 #ifdef PLOG_FLIP18
         if (show) { @try { plog_flip18_scan_expired(); } @catch (NSException *e) {} }
+#endif
+#ifdef PLOG_FLIP19
+        if (show) { @try { plog_flip19_dump_lua(); } @catch (NSException *e) {} }
 #endif
     }
     if (key.length == 0 && lastKey.length) { lastKey = @""; plog(@"### V16 dialog gone"); }
@@ -1380,6 +1399,126 @@ static void plog_flip18_scan_expired(void) {
             plog(@"### MEM chongdeng exp %@", [e reason]);
         }
         plog(@"### MEM scan finished");
+    });
+}
+#endif
+
+#ifdef PLOG_FLIP19
+#pragma mark - ===== Flip19 导出解密后的 Lua 脚本，搜「过期/重新登录」 =====
+
+// 借 System.String 的 Il2CppClass*：从已经存在的 Il2CppString（PlatformLogin 的字段）读 +0x0。
+// LoadLuaFileSync 只用 length/chars，klass 只是给 GC 认得，所以借一个真实的 String klass 最稳。
+static void *PlogStringKlass(void) {
+    // 从 PlatformLogin.Instance 的 m_LastErrorMsg(0x90) 或 m_Puid(0xA0) 拿一个 string 的 klass
+    void *pl = PLInstance();
+    if (PlogValidPtr(pl)) {
+        for (size_t off = 0x90; off <= 0xA8; off += 8) {
+            void *sp = NULL;
+            if (!PlogSafeRead((const uint8_t *)pl + off, &sp, 8) || !PlogValidPtr(sp)) continue;
+            void *klass = NULL;
+            if (!PlogSafeRead(sp, &klass, 8) || !PlogValidPtr(klass)) continue;
+            // 确认这个 klass 的 name 是 String
+            const char *namep = NULL;
+            if (PlogSafeRead((const uint8_t *)klass + 0x10, &namep, 8) && namep) {
+                NSString *n = PlogSafeCStr(namep, 32);
+                if ([n isEqualToString:@"String"]) return klass;
+            }
+        }
+    }
+    return NULL;
+}
+
+// 调 LuaLoader.LoadLuaFileSync(string path) -> byte[]（RVA 0x4289934）
+// IL2CPP: string = [klass(0x0)][monitor(0x8)][len(0x10)][utf16 chars(0x14)]
+//          byte[]  = [klass(0x0)][monitor(0x8)][bounds(0x10)][len(0x18)][data(0x20)]
+static void plog_flip19_dump_lua(void) {
+    static BOOL done = NO;
+    if (done) return;
+    done = YES;
+    plog(@"### LUA dump start (bg)");
+
+    // 必须回到主线程：IL2CPP 分配/GC 需要已 attach 的线程，主线程是安全的。
+    dispatch_async(dispatch_get_main_queue(), ^{
+        void *strKlass = PlogStringKlass();
+        if (!strKlass) { plog(@"### LUA abort: no String klass"); return; }
+        unsigned char *(*loadSync)(void *, const void *) =
+            (unsigned char *(*)(void *, const void *))(PlogBase() + 0x4289934);
+
+        NSString *outDir = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/luadump"];
+        [[NSFileManager defaultManager] createDirectoryAtPath:outDir
+                                 withIntermediateDirectories:YES attributes:nil error:nil];
+
+        int dumped = 0, hits = 0;
+        // 只需导出登录/对话框相关的那些，数量由 kLuaPathCount 决定
+        for (int i = 0; i < kLuaPathCount; i++) {
+            const char *cpath = kLuaPaths[i];
+            if (!cpath) continue;
+            NSString *path = [NSString stringWithUTF8String:cpath];
+            if (!path.length) continue;
+
+            // 造 Il2CppString：klass 用现成的 System.String klass，GC 才认得。
+            NSUInteger blen = path.length;
+            size_t need = 0x14 + blen * 2 + 2;
+            unsigned char *mem = (unsigned char *)calloc(1, need);
+            if (!mem) continue;
+            *(void **)(mem) = strKlass;
+            *(int32_t *)(mem + 0x10) = (int32_t)blen;
+            [path getCharacters:(unichar *)(mem + 0x14) range:NSMakeRange(0, blen)];
+
+            unsigned char *arr = NULL;
+            @try {
+                arr = loadSync(NULL, mem);
+            } @catch (NSException *e) { arr = NULL; }
+            free(mem);
+            if (!arr || !PlogValidPtr(arr)) continue;
+
+            int32_t len = PlogSafeInt32((const uint8_t *)arr + 0x18);
+            if (len < 8 || len > 8 * 1024 * 1024) continue;
+            unsigned char *buf = (unsigned char *)malloc((size_t)len + 1);
+            if (!buf) continue;
+            if (!PlogSafeRead((const uint8_t *)arr + 0x20, buf, (size_t)len)) { free(buf); continue; }
+            buf[len] = 0;
+
+            // 只在「脚本里出现过 过期 / 重新登录 / 重新登陆」时才落盘，避免写几千个文件
+            BOOL interesting = NO;
+            if (memmem(buf, (size_t)len, "\xE8\xBF\x87\xE6\x9C\x9F", 6)) interesting = YES;           // 过期
+            if (!interesting && memmem(buf, (size_t)len, "\xE9\x87\x8D\xE6\x96\xB0\xE7\x99\xBB\xE5\xBD\x95", 12)) interesting = YES;  // 重新登录
+            if (!interesting && memmem(buf, (size_t)len, "\xE8\xB6\x85\xE6\x97\xB6", 6)) interesting = YES;  // 超时
+            if (interesting) {
+                NSString *safe = [path stringByReplacingOccurrencesOfString:@"/" withString:@"__"];
+                NSString *dst = [outDir stringByAppendingPathComponent:safe];
+                NSData *d = [NSData dataWithBytes:buf length:(NSUInteger)len];
+                if ([d writeToFile:dst atomically:YES]) {
+                    hits++;
+                    plog(@"### LUA HIT %@ len=%d -> %@", path, len, dst.lastPathComponent);
+                    // 直接把命中上下文贴出来
+                    const unsigned char *p = buf;
+                    const size_t L = (size_t)len;
+                    const char *n1 = "\xE8\xBF\x87\xE6\x9C\x9F";
+                    const char *n2 = "\xE8\xB6\x85\xE6\x97\xB6";
+                    const char *n3 = "\xE9\x87\x8D\xE6\x96\xB0\xE7\x99\xBB\xE5\xBD\x95";
+                    size_t pos = 0;
+                    while (pos < L) {
+                        unsigned char *q = (unsigned char *)memmem(p + pos, L - pos, n1, 6);
+                        if (!q) q = (unsigned char *)memmem(p + pos, L - pos, n2, 6);
+                        if (!q) q = (unsigned char *)memmem(p + pos, L - pos, n3, 12);
+                        if (!q) break;
+                        size_t o = (size_t)(q - p);
+                        size_t lo = o > 120 ? o - 120 : 0;
+                        size_t hi = o + 200 < L ? o + 200 : L;
+                        NSData *dd = [NSData dataWithBytes:p + lo length:hi - lo];
+                        NSString *s = [[NSString alloc] initWithData:dd encoding:NSUTF8StringEncoding];
+                        if (!s) s = [[NSString alloc] initWithData:dd encoding:NSISOLatin1StringEncoding];
+                        s = [s stringByReplacingOccurrencesOfString:@"\n" withString:@" | "];
+                        plog(@"### LUA CTX %@ @%zu: %@", path, o, s.length > 500 ? [s substringToIndex:500] : s);
+                        pos = o + 1;
+                        if (++dumped > 60) break;
+                    }
+                }
+            }
+            free(buf);
+        }
+        plog(@"### LUA dump done, paths=%d hits=%d", kLuaPathCount, hits);
     });
 }
 #endif
