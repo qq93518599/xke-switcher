@@ -42,7 +42,8 @@
 // PLOG_FLIP15 = Flip14 + 枚举 UIWindowManager 已经打开的全部 UI 视图（弹窗在游戏内不在导航栈里）
 // PLOG_FLIP16 = Flip15 + 弹窗(2304:SystemDialog)出现时深挖：C# 类名、UIView 参数、LuaBind 脚本路径
 // PLOG_FLIP17 = Flip16 + 修类名跨页读取 + 解 LuaTable 参数(弹窗文案) + 弹窗瞬间 dump 游戏日志尾部
-#if defined(PLOG_FLIP2) || defined(PLOG_FLIP3) || defined(PLOG_FLIP4) || defined(PLOG_FLIP5) || defined(PLOG_FLIP6) || defined(PLOG_FLIP7) || defined(PLOG_FLIP8) || defined(PLOG_FLIP9) || defined(PLOG_FLIP10) || defined(PLOG_FLIP11) || defined(PLOG_FLIP12) || defined(PLOG_FLIP13) || defined(PLOG_FLIP14) || defined(PLOG_FLIP15) || defined(PLOG_FLIP16) || defined(PLOG_FLIP17)
+// PLOG_FLIP18 = Flip17 + 弹窗(登录过期)出现时全进程内存扫描该文案，定位是哪段 Lua/字符串常量弹的
+#if defined(PLOG_FLIP2) || defined(PLOG_FLIP3) || defined(PLOG_FLIP4) || defined(PLOG_FLIP5) || defined(PLOG_FLIP6) || defined(PLOG_FLIP7) || defined(PLOG_FLIP8) || defined(PLOG_FLIP9) || defined(PLOG_FLIP10) || defined(PLOG_FLIP11) || defined(PLOG_FLIP12) || defined(PLOG_FLIP13) || defined(PLOG_FLIP14) || defined(PLOG_FLIP15) || defined(PLOG_FLIP16) || defined(PLOG_FLIP17) || defined(PLOG_FLIP18)
 #ifndef PLOG_FLIP_OS
 #define PLOG_FLIP_OS 1
 #endif
@@ -112,6 +113,13 @@
 #endif
 #endif
 
+// Flip18 = Flip17 + 弹窗文案内存扫描
+#if defined(PLOG_FLIP18)
+#ifndef PLOG_FLIP17
+#define PLOG_FLIP17 1
+#endif
+#endif
+
 // Flip17 = Flip16 + 类名/参数解码修复
 #if defined(PLOG_FLIP17)
 #ifndef PLOG_FLIP16
@@ -159,6 +167,8 @@ static NSMutableSet *gSeen = nil;
 static void plog_write(NSString *s) {
 #if defined(PLOG_SAFE_LOG)
     NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plogsafe.log"];
+#elif defined(PLOG_FLIP18)
+    NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plogflip18.log"];
 #elif defined(PLOG_FLIP17)
     NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plogflip17.log"];
 #elif defined(PLOG_FLIP16)
@@ -1152,6 +1162,9 @@ static NSString *PlogArgsToStr(void *args) {
 #ifdef PLOG_FLIP17
 static void plog_flip17_on_shown(void);
 #endif
+#ifdef PLOG_FLIP18
+static void plog_flip18_scan_expired(void);
+#endif
 
 static void plog_flip16_watch(void) {
     plog_once(@"v16build", @"### V16 build v2 (pointer-fix)");
@@ -1208,6 +1221,9 @@ static void plog_flip16_watch(void) {
 #ifdef PLOG_FLIP17
         if (show) { @try { plog_flip17_on_shown(); } @catch (NSException *e) {} }
 #endif
+#ifdef PLOG_FLIP18
+        if (show) { @try { plog_flip18_scan_expired(); } @catch (NSException *e) {} }
+#endif
     }
     if (key.length == 0 && lastKey.length) { lastKey = @""; plog(@"### V16 dialog gone"); }
 }
@@ -1262,6 +1278,109 @@ static void plog_flip17_on_shown(void) {
     if (dumped) return;
     dumped = YES;
     @try { plog_flip17_gamelog_tail(); } @catch (NSException *e) { plog(@"### LOGTAIL exp %@", [e reason]); }
+}
+#endif
+
+#ifdef PLOG_FLIP18
+#pragma mark - ===== Flip18 弹窗文案内存扫描（只读） =====
+
+// iOS SDK 的 mach/mach_vm.h 会 #error，所以这里手动声明区域枚举 API。
+// 只关心首字段 protection（int，偏移 0），所以用一个足够大的 int 数组接住结构体即可，
+// 不用复刻 vm_region_submap_info_data_64_t 的完整布局。
+extern kern_return_t mach_vm_region_recurse(vm_map_t target_task,
+                                            mach_vm_address_t *address,
+                                            mach_vm_size_t *size,
+                                            natural_t *nesting_depth,
+                                            void *info,
+                                            mach_msg_type_number_t *infoCnt);
+
+// 扫整个进程的可读内存，找指定的 UTF-8 字节串；找到就把地址 + 前后文打出来。
+static void plog_flip18_scan(const char *needle, size_t nlen, const char *label) {
+    mach_vm_address_t addr = 0;
+    mach_vm_size_t scanned = 0;
+    int found = 0;
+    unsigned char *buf = (unsigned char *)malloc(1 << 20);
+    if (!buf) return;
+    mach_vm_address_t limit = (mach_vm_address_t)2 << 30;   // 最多扫 2GB
+    while (true) {
+        mach_vm_size_t size = 0;
+        natural_t depth = 0;
+        int info[256];
+        memset(info, 0, sizeof(info));
+        mach_msg_type_number_t count = 256;
+        kern_return_t kr = mach_vm_region_recurse(mach_task_self(), &addr, &size, &depth,
+                                                  info, &count);
+        if (kr != KERN_SUCCESS) break;
+        int prot = info[0];
+        if ((prot & 1 /*VM_PROT_READ*/) && size > 0 && size <= (mach_vm_size_t)512 * 1024 * 1024) {
+            mach_vm_address_t p = addr;
+            mach_vm_address_t end = addr + size;
+            while (p < end && found < 24) {
+                mach_vm_size_t chunk = (mach_vm_size_t)1 << 20;
+                if (end - p < chunk) chunk = end - p;
+                mach_vm_size_t out = 0;
+                mach_vm_address_t dst = (mach_vm_address_t)(uintptr_t)buf;
+                if (mach_vm_read_overwrite(mach_task_self(), p, chunk, dst, &out) == KERN_SUCCESS && out > nlen) {
+                    for (mach_vm_size_t i = 0; i + nlen <= out; i++) {
+                        if (buf[i] == (unsigned char)needle[0] &&
+                            memcmp(buf + i, needle, nlen) == 0) {
+                            mach_vm_address_t hit = p + i;
+                            plog(@"### MEM %s hit@0x%llx (region 0x%llx+0x%llx)",
+                                 label, (unsigned long long)hit,
+                                 (unsigned long long)addr, (unsigned long long)size);
+                            mach_vm_address_t lo = hit > 0x120 ? hit - 0x120 : hit;
+                            unsigned char ctx[0x280];
+                            mach_vm_size_t csz = sizeof(ctx), cout = 0;
+                            if (mach_vm_read_overwrite(mach_task_self(), lo, csz,
+                                                       (mach_vm_address_t)(uintptr_t)ctx, &cout) == KERN_SUCCESS) {
+                                NSMutableData *d = [NSMutableData dataWithBytes:ctx length:(NSUInteger)cout];
+                                NSString *s = [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding];
+                                if (!s) s = [[NSString alloc] initWithData:d encoding:NSISOLatin1StringEncoding];
+                                if (!s) s = @"(unprintable)";
+                                s = [s stringByReplacingOccurrencesOfString:@"\n" withString:@"\\n"];
+                                s = [s stringByReplacingOccurrencesOfString:@"\r" withString:@" "];
+                                plog(@"### MEM %s ctx: %@", label,
+                                     s.length > 900 ? [s substringToIndex:900] : s);
+                            }
+                            found++;
+                        }
+                    }
+                }
+                p += chunk;
+                scanned += chunk;
+                if (scanned > limit) break;
+            }
+            scanned += 0;   // 区域大小的计数在 chunk 循环里累加
+        }
+        if (found >= 24 || scanned > limit) break;
+        addr += size;
+        if (addr == 0) break;
+    }
+    free(buf);
+    plog(@"### MEM %s done found=%d scanned=%lluMB", label, found,
+         (unsigned long long)(scanned >> 20));
+}
+
+static void plog_flip18_scan_expired(void) {
+    static BOOL done = NO;
+    if (done) return;
+    done = YES;
+    static const char kExpired[] = "\xE7\x99\xBB\xE5\xBD\x95\xE8\xBF\x87\xE6\x9C\x9F";   // 登录过期
+    static const char kTimeout[] = "\xE7\x99\xBB\xE5\xBD\x95\xE8\xB6\x85\xE6\x97\xB6";   // 登录超时
+    static const char kRelogin[] = "\xE9\x87\x8D\xE6\x96\xB0\xE7\x99\xBB\xE5\xBD\x95";   // 重新登录
+    plog(@"### MEM scan start (bg)");
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        @try { plog_flip18_scan(kExpired, sizeof(kExpired) - 1, "guoqi"); } @catch (NSException *e) {
+            plog(@"### MEM guoqi exp %@", [e reason]);
+        }
+        @try { plog_flip18_scan(kTimeout, sizeof(kTimeout) - 1, "chaoshi"); } @catch (NSException *e) {
+            plog(@"### MEM chaoshi exp %@", [e reason]);
+        }
+        @try { plog_flip18_scan(kRelogin, sizeof(kRelogin) - 1, "chongdeng"); } @catch (NSException *e) {
+            plog(@"### MEM chongdeng exp %@", [e reason]);
+        }
+        plog(@"### MEM scan finished");
+    });
 }
 #endif
 
