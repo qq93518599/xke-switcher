@@ -50,7 +50,8 @@
 // PLOG_FLIP20 = Flip19 + 扫全部 3988 条 Lua 路径，命中「登录过期」整串时把整份脚本内容打进日志
 // PLOG_FLIP21 = Flip20 + 拦截 MIDAS 的 LoginExpired 回调（OnMidasLoginExpired 虚表槽），不再弹「登录过期」
 // PLOG_FLIP22 = Flip17 + 纯数据修复：把 UIEventSystem 里 449(OnMidasServerError) 的监听列表清空（不碰代码页）
-#if defined(PLOG_FLIP2) || defined(PLOG_FLIP3) || defined(PLOG_FLIP4) || defined(PLOG_FLIP5) || defined(PLOG_FLIP6) || defined(PLOG_FLIP7) || defined(PLOG_FLIP8) || defined(PLOG_FLIP9) || defined(PLOG_FLIP10) || defined(PLOG_FLIP11) || defined(PLOG_FLIP12) || defined(PLOG_FLIP13) || defined(PLOG_FLIP14) || defined(PLOG_FLIP15) || defined(PLOG_FLIP16) || defined(PLOG_FLIP17) || defined(PLOG_FLIP18) || defined(PLOG_FLIP19) || defined(PLOG_FLIP20) || defined(PLOG_FLIP21) || defined(PLOG_FLIP22)
+// PLOG_FLIP23 = Flip22 安静版：只保留 osType 强制 + 449 静音，关掉 50ms UI 枚举/抓包/快照（治一卡一卡）
+#if defined(PLOG_FLIP2) || defined(PLOG_FLIP3) || defined(PLOG_FLIP4) || defined(PLOG_FLIP5) || defined(PLOG_FLIP6) || defined(PLOG_FLIP7) || defined(PLOG_FLIP8) || defined(PLOG_FLIP9) || defined(PLOG_FLIP10) || defined(PLOG_FLIP11) || defined(PLOG_FLIP12) || defined(PLOG_FLIP13) || defined(PLOG_FLIP14) || defined(PLOG_FLIP15) || defined(PLOG_FLIP16) || defined(PLOG_FLIP17) || defined(PLOG_FLIP18) || defined(PLOG_FLIP19) || defined(PLOG_FLIP20) || defined(PLOG_FLIP21) || defined(PLOG_FLIP22) || defined(PLOG_FLIP23)
 #ifndef PLOG_FLIP_OS
 #define PLOG_FLIP_OS 1
 #endif
@@ -117,6 +118,16 @@
 #endif
 #ifndef PLOG_FLIP7
 #define PLOG_FLIP7 1
+#endif
+#endif
+
+// Flip23 = Flip22 的安静版（诊断全关）
+#if defined(PLOG_FLIP23)
+#ifndef PLOG_FLIP22
+#define PLOG_FLIP22 1
+#endif
+#ifndef PLOG_FLIP_OS
+#define PLOG_FLIP_OS 1
 #endif
 #endif
 
@@ -202,6 +213,8 @@ static NSMutableSet *gSeen = nil;
 static void plog_write(NSString *s) {
 #if defined(PLOG_SAFE_LOG)
     NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plogsafe.log"];
+#elif defined(PLOG_FLIP23)
+    NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plogflip23.log"];
 #elif defined(PLOG_FLIP22)
     NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plogflip22.log"];
 #elif defined(PLOG_FLIP21)
@@ -2405,30 +2418,37 @@ static void plog_loop(void) {
         // 纯数据修复：清掉 449 的监听（不动代码页）
         @try { plog_flip22_dump_and_mute(); } @catch (NSException *e) { (void)e; }
 #endif
-#ifndef PLOG_NO_NET_HOOK
+#if !defined(PLOG_NO_NET_HOOK) && !defined(PLOG_FLIP23)
         PlogInstallNetHook();
 #endif
     }
 
+#ifndef PLOG_FLIP23
     if (n % 2 == 0) {   // 每 1 秒一次，持续 2 分钟
         @try { plog_net_rescan(); } @catch (NSException *e) { (void)e; }
         plog_snapshot_when_changed();
     }
+#endif
 #ifdef PLOG_FLIP_OS
     // 每 0.5 秒都检查一次：Login.MoveNext 里的 setOsType(platform) 会把值改回 0，
     // 要在它之后、LoginServerCor 读 pf/URL 之前重新压回 1。
     @try { plog_maybe_flip_ostype(PLInstance()); } @catch (NSException *e) { (void)e; }
 #endif
 #if defined(PLOG_FLIP6) || defined(PLOG_FLIP8) || defined(PLOG_FLIP13)
+#ifndef PLOG_FLIP23
     // 双保险：即使定时器出问题，0.5 秒轮询里也要把这些诊断/修正跑起来
     @try { plog_flip6_watch(); } @catch (NSException *e) { (void)e; }
 #endif
+#endif
+#ifndef PLOG_FLIP23
 #if defined(PLOG_FLIP7) || defined(PLOG_FLIP8) || defined(PLOG_FLIP11)
     @try { plog_flip7_fix_platform_key(); } @catch (NSException *e) { (void)e; }
 #endif
 #if defined(PLOG_FLIP11)
     @try { plog_flip11_dump_usersave(); } @catch (NSException *e) { (void)e; }
 #endif
+#endif
+#ifndef PLOG_FLIP23
 #ifdef PLOG_FLIP14
     @try { plog_flip14_watch(); } @catch (NSException *e) { (void)e; }
 #endif
@@ -2437,6 +2457,7 @@ static void plog_loop(void) {
 #endif
 #ifdef PLOG_FLIP16
     @try { plog_flip16_watch(); } @catch (NSException *e) { (void)e; }
+#endif
 #endif
 #ifdef PLOG_FLIP22
     // 449 的监听可能在进场景后才注册，每轮都试着清（日志只在第一次打印）
@@ -2449,7 +2470,7 @@ static void plog_loop(void) {
 }
 
 __attribute__((constructor)) static void plog_init(void) {
-#ifndef PLOG_NO_NET_HOOK
+#if !defined(PLOG_NO_NET_HOOK) && !defined(PLOG_FLIP23)
     // 抓包钩子尽早装（自动登录的请求可能早于 armed）
     @try { PlogInstallNetHook(); } @catch (NSException *e) { (void)e; }
     // socket/SSL hook 需要 fishhook，尽早装；不依赖 IL2CPP
@@ -2483,6 +2504,10 @@ __attribute__((constructor)) static void plog_init(void) {
             static BOOL tickLogged = NO;
             if (!tickLogged) { tickLogged = YES; plog(@"### TIMER50 first tick fired"); }
             @try { plog_maybe_flip_ostype(PLInstance()); } @catch (NSException *e) { (void)e; }
+#ifdef PLOG_FLIP23
+            // 安静版：每 50ms 只做「449 静音」这一件轻活（成功后就空转返回）
+            @try { plog_flip22_dump_and_mute(); } @catch (NSException *e) { (void)e; }
+#else
 #if defined(PLOG_FLIP6) || defined(PLOG_FLIP8) || defined(PLOG_FLIP13)
             @try { plog_flip6_watch(); } @catch (NSException *e) { (void)e; }
 #endif
@@ -2500,6 +2525,7 @@ __attribute__((constructor)) static void plog_init(void) {
 #endif
 #ifdef PLOG_FLIP16
             @try { plog_flip16_watch(); } @catch (NSException *e) { (void)e; }
+#endif
 #endif
         });
         dispatch_resume(timer);
