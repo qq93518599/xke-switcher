@@ -1,0 +1,16 @@
+name: Build PlogFlip7 Reset Last Platform
+on:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build libPlogFlip7.dylib
+        run: bash build_plogflip7.sh
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: libPlogFlip7
+          path: libPlogFlip7.dylib
+          if-no-files-found: error
