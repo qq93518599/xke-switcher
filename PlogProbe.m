@@ -402,7 +402,7 @@ static int gFlipCount = 0;
 // 这里不读任何未验证的类槽/偏移，只用已验证的 PlatformLogin 字段，避免崩溃。
 #endif
 
-#if !defined(PLOG_FLIP5) && !defined(PLOG_FLIP6)
+#if !defined(PLOG_FLIP5) && !defined(PLOG_FLIP6) && !defined(PLOG_FLIP7)
 static void plog_maybe_flip_ostype(void *inst) {
     if (!PlogValidPtr(inst)) return;
     int cur = *(int32_t *)((uint8_t *)inst + PL_OFF_OS_TYPE);
