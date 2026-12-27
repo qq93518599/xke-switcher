@@ -1,0 +1,16 @@
+name: Build PlogFlip10 Safe Timer
+on:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build libPlogFlip10.dylib
+        run: bash build_plogflip10.sh
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: libPlogFlip10
+          path: libPlogFlip10.dylib
+          if-no-files-found: error
