@@ -1107,6 +1107,7 @@ static NSString *PlogArgsToStr(void *args) {
 }
 
 static void plog_flip16_watch(void) {
+    plog_once(@"v16build", @"### V16 build v2 (pointer-fix)");
     static NSString *lastKey = nil;
     void *(*getWM)(const void *) = (void *(*)(const void *))(PlogBase() + 0x3399AB8);
     void *wm = NULL;
@@ -1155,8 +1156,8 @@ static void plog_flip16_watch(void) {
         [key appendFormat:@"%d:%@:%@|%@|%@", vid, show ? @"show" : @"hidden", vcls, luaPath ?: @"-", argstr];
         if ([key isEqualToString:lastKey]) continue;
         lastKey = key;
-        plog(@"### V16 dialog id=%d %s shell=%@ vo=%@ view=%@(%@) lua=%@ args=%@",
-             vid, show ? "SHOWN" : "hidden", sh, vname ?: @"-", view, vcls, luaPath ?: @"-", argstr);
+        plog(@"### V16 dialog id=%d %s shell=%p vo=%p view=%p(%@) lua=%@ args=%@",
+             vid, show ? "SHOWN" : "hidden", sh, vo, view, vcls, luaPath ?: @"-", argstr);
     }
     if (key.length == 0 && lastKey.length) { lastKey = @""; plog(@"### V16 dialog gone"); }
 }
