@@ -40,7 +40,8 @@
 // PLOG_FLIP13 = Flip12 + 打开 LM6 监控（LoginModule/NetworkManager 状态 + 错误码 + GameUID）
 // PLOG_FLIP14 = Flip13 + 只读观察弹窗来源（UINavigationManager 顶层视图变化 + 游戏自身日志尾部）
 // PLOG_FLIP15 = Flip14 + 枚举 UIWindowManager 已经打开的全部 UI 视图（弹窗在游戏内不在导航栈里）
-#if defined(PLOG_FLIP2) || defined(PLOG_FLIP3) || defined(PLOG_FLIP4) || defined(PLOG_FLIP5) || defined(PLOG_FLIP6) || defined(PLOG_FLIP7) || defined(PLOG_FLIP8) || defined(PLOG_FLIP9) || defined(PLOG_FLIP10) || defined(PLOG_FLIP11) || defined(PLOG_FLIP12) || defined(PLOG_FLIP13) || defined(PLOG_FLIP14) || defined(PLOG_FLIP15)
+// PLOG_FLIP16 = Flip15 + 弹窗(2304:SystemDialog)出现时深挖：C# 类名、UIView 参数、LuaBind 脚本路径
+#if defined(PLOG_FLIP2) || defined(PLOG_FLIP3) || defined(PLOG_FLIP4) || defined(PLOG_FLIP5) || defined(PLOG_FLIP6) || defined(PLOG_FLIP7) || defined(PLOG_FLIP8) || defined(PLOG_FLIP9) || defined(PLOG_FLIP10) || defined(PLOG_FLIP11) || defined(PLOG_FLIP12) || defined(PLOG_FLIP13) || defined(PLOG_FLIP14) || defined(PLOG_FLIP15) || defined(PLOG_FLIP16)
 #ifndef PLOG_FLIP_OS
 #define PLOG_FLIP_OS 1
 #endif
@@ -110,6 +111,13 @@
 #endif
 #endif
 
+// Flip16 = Flip15 + SystemDialog(2304) 深挖
+#if defined(PLOG_FLIP16)
+#ifndef PLOG_FLIP15
+#define PLOG_FLIP15 1
+#endif
+#endif
+
 // Flip15 = Flip14 + 枚举 UIWindowManager 已打开的全部视图（弹窗在游戏内、不上导航栈）
 #if defined(PLOG_FLIP15)
 #ifndef PLOG_FLIP14
@@ -143,6 +151,8 @@ static NSMutableSet *gSeen = nil;
 static void plog_write(NSString *s) {
 #if defined(PLOG_SAFE_LOG)
     NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plogsafe.log"];
+#elif defined(PLOG_FLIP16)
+    NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plogflip16.log"];
 #elif defined(PLOG_FLIP15)
     NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plogflip15.log"];
 #elif defined(PLOG_FLIP14)
@@ -1038,6 +1048,120 @@ static void plog_flip15_watch(void) {
 }
 #endif
 
+#ifdef PLOG_FLIP16
+#pragma mark - ===== Flip16 SystemDialog(2304) 深挖 =====
+
+static NSString *PlogSafeCStr(const void *p, size_t max) {
+    if (!p || ((uintptr_t)p & 1)) return nil;
+    char buf[160];
+    if (max > sizeof(buf)) max = sizeof(buf);
+    if (!PlogSafeRead(p, buf, max - 1)) return nil;
+    buf[max - 1] = 0;
+    // 只取到第一个 NUL，再过滤掉不可打印字符
+    size_t n = 0;
+    while (n < max - 1 && buf[n]) n++;
+    if (n == 0) return nil;
+    for (size_t i = 0; i < n; i++) {
+        unsigned char c = (unsigned char)buf[i];
+        if (c < 0x20 || c > 0x7e) { buf[i] = '?'; }
+    }
+    return [NSString stringWithUTF8String:buf];
+}
+
+// 对象的 C# 类名：Il2CppObject.klass(0x0) -> Il2CppClass.name(0x10)
+static NSString *PlogClassNameOf(const void *obj) {
+    if (!PlogValidPtr(obj)) return @"-";
+    void *klass = NULL;
+    if (!PlogSafeRead(obj, &klass, 8) || !PlogValidPtr(klass)) return @"?";
+    const char *namep = NULL;
+    if (!PlogSafeRead((const uint8_t *)klass + 0x10, &namep, 8) || !namep) return @"?";
+    return PlogSafeCStr(namep, 128) ?: @"?";
+}
+
+// 把一个 object[] 的每个元素按类型尽力转成字符串（只读，全部有 mach_vm 兜底）
+static NSString *PlogArgsToStr(void *args) {
+    if (!PlogValidPtr(args)) return @"-";
+    int32_t len = PlogSafeInt32((const uint8_t *)args + 0x18);
+    if (len <= 0 || len > 24) return [NSString stringWithFormat:@"len=%d", len];
+    NSMutableString *out = [NSMutableString string];
+    for (int i = 0; i < len; i++) {
+        void *e = NULL;
+        if (!PlogSafeRead((const uint8_t *)args + 0x20 + 8 * i, &e, 8)) break;
+        if (!e) { [out appendFormat:@"[%d]=null ", i]; continue; }
+        NSString *cls = PlogClassNameOf(e);
+        NSString *s = nil;
+        void *klass = NULL;
+        PlogSafeRead(e, &klass, 8);
+        NSString *kn = cls.lowercaseString;
+        if ([kn containsString:@"string"]) {
+            s = PlogSafeIl2CppStr(e);
+            if (s.length > 200) s = [[s substringToIndex:200] stringByAppendingString:@"..."];
+            [out appendFormat:@"[%d]=%@:{%@} ", i, cls, s ?: @"?"];
+        } else if ([kn containsString:@"int32"] || [kn containsString:@"int16"] || [kn containsString:@"bool"] || [kn containsString:@"byte"]) {
+            [out appendFormat:@"[%d]=%@:%d ", i, cls, PlogSafeInt32((const uint8_t *)e + 0x10)];
+        } else {
+            [out appendFormat:@"[%d]=%@<%p> ", i, cls, e];
+        }
+    }
+    return out;
+}
+
+static void plog_flip16_watch(void) {
+    static NSString *lastKey = nil;
+    void *(*getWM)(const void *) = (void *(*)(const void *))(PlogBase() + 0x3399AB8);
+    void *wm = NULL;
+    @try { wm = getWM(NULL); } @catch (NSException *e) { wm = NULL; }
+    if (!PlogValidPtr(wm)) return;
+
+    void *dict = NULL;
+    if (!PlogSafeRead((const uint8_t *)wm + 0x20, &dict, 8) || !PlogValidPtr(dict)) return;
+    void *keys = NULL, *vals = NULL;
+    if (!PlogSafeRead((const uint8_t *)dict + 0x20, &keys, 8)) keys = NULL;
+    if (!PlogSafeRead((const uint8_t *)dict + 0x28, &vals, 8)) vals = NULL;
+    if (!PlogValidPtr(keys) || !PlogValidPtr(vals)) return;
+    int32_t klen = PlogSafeInt32((const uint8_t *)keys + 0x18);
+    int32_t vlen = PlogSafeInt32((const uint8_t *)vals + 0x18);
+    int32_t n = klen < vlen ? klen : vlen;
+    if (n <= 0 || n > 512) return;
+
+    NSMutableString *key = [NSMutableString string];
+    for (int i = 0; i < n; i++) {
+        int32_t vid = 0;
+        if (!PlogSafeRead((const uint8_t *)keys + 0x20 + 4 * i, &vid, 4)) continue;
+        if (vid != 2304) continue;   // SystemDialog
+        void *sh = NULL;
+        if (!PlogSafeRead((const uint8_t *)vals + 0x20 + 8 * i, &sh, 8) || !PlogValidPtr(sh)) continue;
+        uint8_t show = 0;
+        PlogSafeRead((const uint8_t *)sh + 0xA0, &show, 1);
+        void *view = NULL;
+        PlogSafeRead((const uint8_t *)sh + 0x60, &view, 8);
+        void *args = NULL;
+        PlogSafeRead((const uint8_t *)sh + 0x28, &args, 8);
+        void *vo = NULL;
+        PlogSafeRead((const uint8_t *)sh + 0x20, &vo, 8);
+        NSString *vname = nil;
+        if (PlogValidPtr(vo)) {
+            void *sp = NULL;
+            if (PlogSafeRead((const uint8_t *)vo + 0x18, &sp, 8)) vname = PlogSafeIl2CppStr(sp);
+        }
+        NSString *vcls = PlogClassNameOf(view);
+        NSString *luaPath = nil;
+        void *lb = NULL;
+        if (PlogValidPtr(view) && PlogSafeRead((const uint8_t *)view + 0x48, &lb, 8) && PlogValidPtr(lb)) {
+            void *sp = NULL;
+            if (PlogSafeRead((const uint8_t *)lb + 0x18, &sp, 8)) luaPath = PlogSafeIl2CppStr(sp);
+        }
+        NSString *argstr = PlogArgsToStr(args);
+        [key appendFormat:@"%d:%@:%@|%@|%@", vid, show ? @"show" : @"hidden", vcls, luaPath ?: @"-", argstr];
+        if ([key isEqualToString:lastKey]) continue;
+        lastKey = key;
+        plog(@"### V16 dialog id=%d %s shell=%@ vo=%@ view=%@(%@) lua=%@ args=%@",
+             vid, show ? "SHOWN" : "hidden", sh, vname ?: @"-", view, vcls, luaPath ?: @"-", argstr);
+    }
+    if (key.length == 0 && lastKey.length) { lastKey = @""; plog(@"### V16 dialog gone"); }
+}
+#endif
+
 #pragma mark - ===== 快照 =====
 
 static NSString *plog_mask(NSString *s);   // 定义在后面（网络抓包段），这里先声明
@@ -1686,6 +1810,9 @@ static void plog_loop(void) {
 #ifdef PLOG_FLIP15
     @try { plog_flip15_watch(); } @catch (NSException *e) { (void)e; }
 #endif
+#ifdef PLOG_FLIP16
+    @try { plog_flip16_watch(); } @catch (NSException *e) { (void)e; }
+#endif
     if (n < 7200) {   // 最多跑 1 小时（每 0.5 秒一轮），避免你回来时探针已经停了
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{ plog_loop(); });
@@ -1741,6 +1868,9 @@ __attribute__((constructor)) static void plog_init(void) {
 #endif
 #ifdef PLOG_FLIP15
             @try { plog_flip15_watch(); } @catch (NSException *e) { (void)e; }
+#endif
+#ifdef PLOG_FLIP16
+            @try { plog_flip16_watch(); } @catch (NSException *e) { (void)e; }
 #endif
         });
         dispatch_resume(timer);
