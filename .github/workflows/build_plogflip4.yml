@@ -1,0 +1,16 @@
+name: Build PlogFlip4 Hold Android Until GS UserInfo
+on:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build libPlogFlip4.dylib
+        run: bash build_plogflip4.sh
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: libPlogFlip4
+          path: libPlogFlip4.dylib
+          if-no-files-found: error
