@@ -39,7 +39,8 @@
 // PLOG_FLIP12 = 最小安全版：Flip5（osType 一直压 1）+ 修好的 50ms 定时器；不碰 UserSave、不读模块槽
 // PLOG_FLIP13 = Flip12 + 打开 LM6 监控（LoginModule/NetworkManager 状态 + 错误码 + GameUID）
 // PLOG_FLIP14 = Flip13 + 只读观察弹窗来源（UINavigationManager 顶层视图变化 + 游戏自身日志尾部）
-#if defined(PLOG_FLIP2) || defined(PLOG_FLIP3) || defined(PLOG_FLIP4) || defined(PLOG_FLIP5) || defined(PLOG_FLIP6) || defined(PLOG_FLIP7) || defined(PLOG_FLIP8) || defined(PLOG_FLIP9) || defined(PLOG_FLIP10) || defined(PLOG_FLIP11) || defined(PLOG_FLIP12) || defined(PLOG_FLIP13) || defined(PLOG_FLIP14)
+// PLOG_FLIP15 = Flip14 + 枚举 UIWindowManager 已经打开的全部 UI 视图（弹窗在游戏内不在导航栈里）
+#if defined(PLOG_FLIP2) || defined(PLOG_FLIP3) || defined(PLOG_FLIP4) || defined(PLOG_FLIP5) || defined(PLOG_FLIP6) || defined(PLOG_FLIP7) || defined(PLOG_FLIP8) || defined(PLOG_FLIP9) || defined(PLOG_FLIP10) || defined(PLOG_FLIP11) || defined(PLOG_FLIP12) || defined(PLOG_FLIP13) || defined(PLOG_FLIP14) || defined(PLOG_FLIP15)
 #ifndef PLOG_FLIP_OS
 #define PLOG_FLIP_OS 1
 #endif
@@ -109,6 +110,13 @@
 #endif
 #endif
 
+// Flip15 = Flip14 + 枚举 UIWindowManager 已打开的全部视图（弹窗在游戏内、不上导航栈）
+#if defined(PLOG_FLIP15)
+#ifndef PLOG_FLIP14
+#define PLOG_FLIP14 1
+#endif
+#endif
+
 // Flip14 = Flip13 + 只读观察弹窗来源（UINavigationManager 顶层视图变化 + 游戏自身日志尾部）
 // （放在 Flip13 宏块之前，因为 Flip14 会把 PLOG_FLIP13 打开）
 #if defined(PLOG_FLIP14)
@@ -135,6 +143,8 @@ static NSMutableSet *gSeen = nil;
 static void plog_write(NSString *s) {
 #if defined(PLOG_SAFE_LOG)
     NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plogsafe.log"];
+#elif defined(PLOG_FLIP15)
+    NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plogflip15.log"];
 #elif defined(PLOG_FLIP14)
     NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plogflip14.log"];
 #elif defined(PLOG_FLIP13)
@@ -967,6 +977,67 @@ static void plog_flip14_watch(void) {
 }
 #endif
 
+#ifdef PLOG_FLIP15
+#pragma mark - ===== Flip15 枚举 UIWindowManager 所有已打开视图（只读） =====
+
+// IL2CPP Dictionary<int, UIViewShell> 布局（由 TryGetValue 0x4B0D6D4 反汇编确认）：
+//   +0x10 buckets  int[]        +0x18 entries   Entry[]
+//   +0x20 keySlots int[]        +0x28 valueSlots T[]      +0x30 count
+// 数组：+0x18 = length，+0x20 = 元素起始。
+static void plog_flip15_dump_shell_fast(void *shell, NSMutableString *out) {
+    if (!PlogValidPtr(shell)) return;
+    int vid = PlogSafeInt32((const uint8_t *)shell + 0x10);
+    uint8_t show = 0;
+    PlogSafeRead((const uint8_t *)shell + 0xA0, &show, 1);
+    void *vo = NULL;
+    if (!PlogSafeRead((const uint8_t *)shell + 0x20, &vo, 8)) vo = NULL;
+    NSString *vname = nil;
+    if (PlogValidPtr(vo)) {
+        void *s = NULL;
+        if (PlogSafeRead((const uint8_t *)vo + 0x18, &s, 8)) vname = PlogSafeIl2CppStr(s);
+    }
+    [out appendFormat:@"%d:%s%@%s ", vid, show ? "" : "!", vname ?: @"?", show ? "" : "(hidden)"];
+}
+
+static void plog_flip15_watch(void) {
+    static NSString *lastKey = nil;
+    // UIWindowManager.get_Instance() RVA 0x3399AB8；m_Views 在 +0x20
+    void *(*getWM)(const void *) = (void *(*)(const void *))(PlogBase() + 0x3399AB8);
+    void *wm = NULL;
+    @try { wm = getWM(NULL); } @catch (NSException *e) { wm = NULL; }
+    if (!PlogValidPtr(wm)) return;
+
+    void *dict = NULL;
+    if (!PlogSafeRead((const uint8_t *)wm + 0x20, &dict, 8) || !PlogValidPtr(dict)) return;
+    int32_t count = PlogSafeInt32((const uint8_t *)dict + 0x30);
+    if (count < 0 || count > 512) return;
+
+    void *keys = NULL, *vals = NULL;
+    if (!PlogSafeRead((const uint8_t *)dict + 0x20, &keys, 8)) keys = NULL;
+    if (!PlogSafeRead((const uint8_t *)dict + 0x28, &vals, 8)) vals = NULL;
+    if (!PlogValidPtr(keys) || !PlogValidPtr(vals)) return;
+
+    int32_t klen = PlogSafeInt32((const uint8_t *)keys + 0x18);
+    int32_t vlen = PlogSafeInt32((const uint8_t *)vals + 0x18);
+    int32_t n = klen < vlen ? klen : vlen;
+    if (n <= 0 || n > 512) return;
+
+    NSMutableString *out = [NSMutableString string];
+    int shown = 0;
+    for (int i = 0; i < n; i++) {
+        void *sh = NULL;
+        if (!PlogSafeRead((const uint8_t *)vals + 0x20 + 8 * i, &sh, 8)) continue;
+        if (!PlogValidPtr(sh)) continue;
+        plog_flip15_dump_shell_fast(sh, out);
+        if (++shown >= 48) { [out appendString:@"... "]; break; }
+    }
+    NSString *key = out.length ? out : @"(empty)";
+    if ([key isEqualToString:lastKey]) return;
+    lastKey = key;
+    plog(@"### V15 views(%d/%d)=%@", count, n, key);
+}
+#endif
+
 #pragma mark - ===== 快照 =====
 
 static NSString *plog_mask(NSString *s);   // 定义在后面（网络抓包段），这里先声明
@@ -1612,6 +1683,9 @@ static void plog_loop(void) {
 #ifdef PLOG_FLIP14
     @try { plog_flip14_watch(); } @catch (NSException *e) { (void)e; }
 #endif
+#ifdef PLOG_FLIP15
+    @try { plog_flip15_watch(); } @catch (NSException *e) { (void)e; }
+#endif
     if (n < 7200) {   // 最多跑 1 小时（每 0.5 秒一轮），避免你回来时探针已经停了
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{ plog_loop(); });
@@ -1664,6 +1738,9 @@ __attribute__((constructor)) static void plog_init(void) {
 #endif
 #ifdef PLOG_FLIP14
             @try { plog_flip14_watch(); } @catch (NSException *e) { (void)e; }
+#endif
+#ifdef PLOG_FLIP15
+            @try { plog_flip15_watch(); } @catch (NSException *e) { (void)e; }
 #endif
         });
         dispatch_resume(timer);
