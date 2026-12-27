@@ -1,0 +1,16 @@
+name: Build PlogFlip11 UserSave Fix
+on:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build libPlogFlip11.dylib
+        run: bash build_plogflip11.sh
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: libPlogFlip11
+          path: libPlogFlip11.dylib
+          if-no-files-found: error
