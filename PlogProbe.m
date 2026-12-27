@@ -26,17 +26,23 @@
 
 // PLOG_FLIP2 = 登录中压 Android、登录成功后恢复 iOS（新实验）
 // PLOG_FLIP3 = Flip2 + 更早 armed + 入站抓包（recv/recvfrom/SSLRead）
-#if (defined(PLOG_FLIP2) || defined(PLOG_FLIP3)) && !defined(PLOG_FLIP_OS)
+// PLOG_FLIP4 = Flip3 + 登录成功后继续压 Android，直到 GS 下发 _userInfo 才恢复 iOS；
+//              同时记录 LoginModule._userInfo/_isLoginInterrupt 与 NetworkManager.lastLoginErr
+#if (defined(PLOG_FLIP2) || defined(PLOG_FLIP3) || defined(PLOG_FLIP4)) && !defined(PLOG_FLIP_OS)
 #define PLOG_FLIP_OS 1
 #endif
 
-#pragma mark - ===== 日志 =====
+#if defined(PLOG_FLIP4) && !defined(PLOG_FLIP3)
+#define PLOG_FLIP3 1
+#endif
 
 static NSMutableSet *gSeen = nil;
 
 static void plog_write(NSString *s) {
 #if defined(PLOG_SAFE_LOG)
     NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plogsafe.log"];
+#elif defined(PLOG_FLIP4)
+    NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plogflip4.log"];
 #elif defined(PLOG_FLIP3)
     NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plogflip3.log"];
 #elif defined(PLOG_FLIP2)
@@ -365,10 +371,95 @@ static void plog_server_list(void *inst) {
 // 服务端/心跳校验发现平台不符 → 几秒后判「登录过期」踢下线。
 static int gFlipRestored = 0;
 static int gFlipCount = 0;
+
+#ifdef PLOG_FLIP4
+// 读 GameModule<T> 单例：槽里存的是类对象，get_Instance 以它当 this 取静态 _instance
+static const uintptr_t RVA_GAMEMODULE_INSTANCE = 0x4C11878;
+static const uintptr_t SLOT_LOGINMODULE   = 0x7DEBAD0;  // GameModule<LoginModule> 类槽
+static const uintptr_t SLOT_NETWORKMGR    = 0x7DEB8D0;  // GameModule<NetworkManager> 类槽
+static void *plog_module_instance(uintptr_t slotOff) {
+    void **slot = (void **)(PlogBase() + slotOff);
+    void *klass = *slot;
+    if (!PlogValidPtr(klass)) return NULL;
+    void *(*fn)(void *, const void *) = (void *(*)(void *, const void *))(PlogBase() + RVA_GAMEMODULE_INSTANCE);
+    void *inst = fn(klass, NULL);
+    return PlogValidPtr(inst) ? inst : NULL;
+}
+
+#define LM_OFF_NETSTATE       0x28
+#define LM_OFF_ISLOGININTERRUPT 0x2C
+#define LM_OFF_USERINFO       0x30
+#define LM_OFF_LOGININFO      0x40
+#define LM_OFF_ISLOGINSERVER  0x60
+#define LM_OFF_ISLOGIN        0x61
+#define NM_OFF_LASTLOGINERR   0x150
+
+static int gFlip4State = 0;   // 0=未进游戏 1=已登录等userInfo 2=已恢复
+static void plog_flip4_watch(void) {
+    void *lm = plog_module_instance(SLOT_LOGINMODULE);
+    void *nm = plog_module_instance(SLOT_NETWORKMGR);
+    if (!PlogValidPtr(lm)) return;
+    void *ui = *(void **)((uint8_t *)lm + LM_OFF_USERINFO);
+    int intr = *(uint8_t *)((uint8_t *)lm + LM_OFF_ISLOGININTERRUPT) ? 1 : 0;
+    int isLoginSrv = *(uint8_t *)((uint8_t *)lm + LM_OFF_ISLOGINSERVER) ? 1 : 0;
+    int isLoginM = *(uint8_t *)((uint8_t *)lm + LM_OFF_ISLOGIN) ? 1 : 0;
+    int lserr = PlogValidPtr(nm) ? *(int32_t *)((uint8_t *)nm + NM_OFF_LASTLOGINERR) : -1;
+    static NSString *lastKey = nil;
+    NSString *key = [NSString stringWithFormat:@"%d|%d|%d|%d|%d|%d",
+                     PlogValidPtr(ui) ? 1 : 0, intr, isLoginSrv, isLoginM, lserr, gFlip4State];
+    if (![key isEqualToString:lastKey]) {
+        lastKey = key;
+        plog(@"### LM userInfo=%d interrupt=%d loginSrv=%d isLogin=%d lastLoginErr=%d errName=%d state=%d",
+             PlogValidPtr(ui) ? 1 : 0, intr, isLoginSrv, isLoginM, lserr, lserr, gFlip4State);
+    }
+}
+#endif
+
 static void plog_maybe_flip_ostype(void *inst) {
     if (!PlogValidPtr(inst)) return;
     int cur = *(int32_t *)((uint8_t *)inst + PL_OFF_OS_TYPE);
     BOOL isLogin = *(uint8_t *)((uint8_t *)inst + PL_OFF_IS_LOGIN) != 0;
+
+#ifdef PLOG_FLIP4
+    // Flip4：登录成功后继续自称 Android，直到 GS 把用户数据（LoginModule._userInfo）下发；
+    // 下发后（或 25 秒兜底）才恢复 iOS。原 Flip3 在平台登录成功那一瞬恢复，导致
+    // 随后 gate 登录握手按 iOS 走 → 10 秒拿不到 _userInfo → DoLogoutGame →「登录超时」。
+    void *lm = plog_module_instance(SLOT_LOGINMODULE);
+    BOOL userInfoReady = NO;
+    if (PlogValidPtr(lm)) {
+        userInfoReady = PlogValidPtr(*(void **)((uint8_t *)lm + LM_OFF_USERINFO));
+    }
+    if (isLogin && (userInfoReady || gFlip4State == 1)) {
+        static double tLoginOk = 0;
+        if (tLoginOk == 0) tLoginOk = CFAbsoluteTimeGetCurrent();
+        double wait = CFAbsoluteTimeGetCurrent() - tLoginOk;
+        if (userInfoReady || wait > 25.0) {
+            if (cur != 0 && gFlip4State != 2) {
+                *(int32_t *)((uint8_t *)inst + PL_OFF_OS_TYPE) = 0;
+                gFlipRestored++;
+                gFlip4State = 2;
+                plog(@"### FLIP4-RESTORE osType: %d -> 0 (iOS)  [userInfo=%d wait=%.1fs]",
+                     cur, userInfoReady ? 1 : 0, wait);
+            }
+            return;
+        }
+        gFlip4State = 1;
+        if (cur != 1) *(int32_t *)((uint8_t *)inst + PL_OFF_OS_TYPE) = 1;
+        static double lastHold = 0;
+        if (CFAbsoluteTimeGetCurrent() - lastHold >= 2.0) {
+            lastHold = CFAbsoluteTimeGetCurrent();
+            plog(@"### FLIP4-HOLD osType=%d userInfo=0 wait=%.1fs (等 GS 下发用户数据)", cur, wait);
+        }
+        return;
+    }
+    if (isLogin && !userInfoReady) {
+        if (gFlip4State == 1) return;
+        gFlip4State = 1;
+        plog(@"### FLIP4-LOGINOK 平台登录成功，继续 Android 等 GS userInfo（osType=%d）", cur);
+        if (cur != 1) *(int32_t *)((uint8_t *)inst + PL_OFF_OS_TYPE) = 1;
+        return;
+    }
+#endif
 
     if (isLogin) {
         // 已登录：恢复真实平台（iOS=0），只记一次，之后不再碰
@@ -1055,6 +1146,9 @@ __attribute__((constructor)) static void plog_init(void) {
         dispatch_source_set_event_handler(timer, ^{
             if (!gPlogArmed) return;
             @try { plog_maybe_flip_ostype(PLInstance()); } @catch (NSException *e) { (void)e; }
+#ifdef PLOG_FLIP4
+            @try { plog_flip4_watch(); } @catch (NSException *e) { (void)e; }
+#endif
         });
         dispatch_resume(timer);
     }
