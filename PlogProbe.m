@@ -41,7 +41,8 @@
 // PLOG_FLIP14 = Flip13 + 只读观察弹窗来源（UINavigationManager 顶层视图变化 + 游戏自身日志尾部）
 // PLOG_FLIP15 = Flip14 + 枚举 UIWindowManager 已经打开的全部 UI 视图（弹窗在游戏内不在导航栈里）
 // PLOG_FLIP16 = Flip15 + 弹窗(2304:SystemDialog)出现时深挖：C# 类名、UIView 参数、LuaBind 脚本路径
-#if defined(PLOG_FLIP2) || defined(PLOG_FLIP3) || defined(PLOG_FLIP4) || defined(PLOG_FLIP5) || defined(PLOG_FLIP6) || defined(PLOG_FLIP7) || defined(PLOG_FLIP8) || defined(PLOG_FLIP9) || defined(PLOG_FLIP10) || defined(PLOG_FLIP11) || defined(PLOG_FLIP12) || defined(PLOG_FLIP13) || defined(PLOG_FLIP14) || defined(PLOG_FLIP15) || defined(PLOG_FLIP16)
+// PLOG_FLIP17 = Flip16 + 修类名跨页读取 + 解 LuaTable 参数(弹窗文案) + 弹窗瞬间 dump 游戏日志尾部
+#if defined(PLOG_FLIP2) || defined(PLOG_FLIP3) || defined(PLOG_FLIP4) || defined(PLOG_FLIP5) || defined(PLOG_FLIP6) || defined(PLOG_FLIP7) || defined(PLOG_FLIP8) || defined(PLOG_FLIP9) || defined(PLOG_FLIP10) || defined(PLOG_FLIP11) || defined(PLOG_FLIP12) || defined(PLOG_FLIP13) || defined(PLOG_FLIP14) || defined(PLOG_FLIP15) || defined(PLOG_FLIP16) || defined(PLOG_FLIP17)
 #ifndef PLOG_FLIP_OS
 #define PLOG_FLIP_OS 1
 #endif
@@ -111,6 +112,13 @@
 #endif
 #endif
 
+// Flip17 = Flip16 + 类名/参数解码修复
+#if defined(PLOG_FLIP17)
+#ifndef PLOG_FLIP16
+#define PLOG_FLIP16 1
+#endif
+#endif
+
 // Flip16 = Flip15 + SystemDialog(2304) 深挖
 #if defined(PLOG_FLIP16)
 #ifndef PLOG_FLIP15
@@ -151,6 +159,8 @@ static NSMutableSet *gSeen = nil;
 static void plog_write(NSString *s) {
 #if defined(PLOG_SAFE_LOG)
     NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plogsafe.log"];
+#elif defined(PLOG_FLIP17)
+    NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plogflip17.log"];
 #elif defined(PLOG_FLIP16)
     NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plogflip16.log"];
 #elif defined(PLOG_FLIP15)
@@ -1052,8 +1062,10 @@ static void plog_flip15_watch(void) {
 #pragma mark - ===== Flip16 SystemDialog(2304) 深挖 =====
 
 static NSString *PlogSafeCStr(const void *p, size_t max) {
-    if (!p || ((uintptr_t)p & 1)) return nil;
-    char buf[160];
+    // 注意：C 字符串字面量在二进制里的地址可以是奇数的，不能做对齐检查（Flip16 的 bug：
+    // 原来 if ((uintptr_t)p & 1) return nil 会把一半的类名挡掉）
+    if (!p) return nil;
+    char buf[192];
     if (max > sizeof(buf)) max = sizeof(buf);
     if (!PlogSafeRead(p, buf, max - 1)) return nil;
     buf[max - 1] = 0;
@@ -1061,50 +1073,85 @@ static NSString *PlogSafeCStr(const void *p, size_t max) {
     size_t n = 0;
     while (n < max - 1 && buf[n]) n++;
     if (n == 0) return nil;
+    int printable = 0;
     for (size_t i = 0; i < n; i++) {
         unsigned char c = (unsigned char)buf[i];
-        if (c < 0x20 || c > 0x7e) { buf[i] = '?'; }
+        if (c >= 0x20 && c < 0x7f) printable++;
+        else buf[i] = '?';
     }
+    if (printable * 10 < (int)n * 7) return nil;   // 不像 ASCII 字符串，别当类名
     return [NSString stringWithUTF8String:buf];
 }
 
 // 对象的 C# 类名：Il2CppObject.klass(0x0) -> Il2CppClass.name(0x10)
+// Flip17：0x10 读不到时，再在 klass 头 0x60 字节里扫候选指针（不同 il2cpp 版本布局可能有差异）
 static NSString *PlogClassNameOf(const void *obj) {
     if (!PlogValidPtr(obj)) return @"-";
     void *klass = NULL;
     if (!PlogSafeRead(obj, &klass, 8) || !PlogValidPtr(klass)) return @"?";
     const char *namep = NULL;
-    if (!PlogSafeRead((const uint8_t *)klass + 0x10, &namep, 8) || !namep) return @"?";
-    return PlogSafeCStr(namep, 128) ?: @"?";
+    if (PlogSafeRead((const uint8_t *)klass + 0x10, &namep, 8) && namep) {
+        NSString *s = PlogSafeCStr(namep, 128);
+        if (s.length) return s;
+    }
+    for (size_t off = 0x08; off <= 0x60; off += 8) {
+        void *cand = NULL;
+        if (!PlogSafeRead((const uint8_t *)klass + off, &cand, 8) || !cand) continue;
+        NSString *s = PlogSafeCStr(cand, 64);
+        if (s.length && s.length <= 48) return s;
+    }
+    return @"?";
+}
+
+// 深挖一个参数对象：打印类名，并把对象内部像是 Il2CppString 的指针都解出来（弹窗文案就在里面）
+static NSString *PlogDeepObj(void *obj, int depth) {
+    if (!obj) return @"null";
+    if (depth > 2) return @"...";
+    NSString *cls = PlogClassNameOf(obj);
+    if ([cls.lowercaseString containsString:@"string"]) {
+        NSString *s = PlogSafeIl2CppStr(obj);
+        if (s.length > 200) s = [[s substringToIndex:200] stringByAppendingString:@"..."];
+        return [NSString stringWithFormat:@"%@{%@}", cls, s ?: @"?"];
+    }
+    NSMutableString *out = [NSMutableString stringWithFormat:@"%@<%p>", cls, obj];
+    // 扫 0x10..0x80 的指针槽，找 Il2CppString
+    for (size_t off = 0x10; off <= 0x80; off += 8) {
+        void *slot = NULL;
+        if (!PlogSafeRead((const uint8_t *)obj + off, &slot, 8) || !slot) continue;
+        if (!PlogValidPtr(slot)) continue;
+        NSString *s = PlogSafeIl2CppStr(slot);
+        if (s.length) {
+            NSString *t = s.length > 160 ? [[s substringToIndex:160] stringByAppendingString:@"..."] : s;
+            [out appendFormat:@" (+0x%lx)=String{%@}", (unsigned long)off, t];
+            continue;
+        }
+        // 也可能是指向另一个对象，浅看一眼类名
+        NSString *c2 = PlogClassNameOf(slot);
+        if (c2.length && ![c2 isEqualToString:@"?"] && ![c2 isEqualToString:@"-"] &&
+            ![c2.lowercaseString containsString:@"string"]) {
+            [out appendFormat:@" (+0x%lx)=%@<%p>", (unsigned long)off, c2, slot];
+        }
+    }
+    return out;
 }
 
 // 把一个 object[] 的每个元素按类型尽力转成字符串（只读，全部有 mach_vm 兜底）
 static NSString *PlogArgsToStr(void *args) {
     if (!PlogValidPtr(args)) return @"-";
     int32_t len = PlogSafeInt32((const uint8_t *)args + 0x18);
-    if (len <= 0 || len > 24) return [NSString stringWithFormat:@"len=%d", len];
+    if (len <= 0 || len > 16) return [NSString stringWithFormat:@"len=%d", len];
     NSMutableString *out = [NSMutableString string];
     for (int i = 0; i < len; i++) {
         void *e = NULL;
         if (!PlogSafeRead((const uint8_t *)args + 0x20 + 8 * i, &e, 8)) break;
-        if (!e) { [out appendFormat:@"[%d]=null ", i]; continue; }
-        NSString *cls = PlogClassNameOf(e);
-        NSString *s = nil;
-        void *klass = NULL;
-        PlogSafeRead(e, &klass, 8);
-        NSString *kn = cls.lowercaseString;
-        if ([kn containsString:@"string"]) {
-            s = PlogSafeIl2CppStr(e);
-            if (s.length > 200) s = [[s substringToIndex:200] stringByAppendingString:@"..."];
-            [out appendFormat:@"[%d]=%@:{%@} ", i, cls, s ?: @"?"];
-        } else if ([kn containsString:@"int32"] || [kn containsString:@"int16"] || [kn containsString:@"bool"] || [kn containsString:@"byte"]) {
-            [out appendFormat:@"[%d]=%@:%d ", i, cls, PlogSafeInt32((const uint8_t *)e + 0x10)];
-        } else {
-            [out appendFormat:@"[%d]=%@<%p> ", i, cls, e];
-        }
+        [out appendFormat:@"[%d]=%@ ", i, PlogDeepObj(e, 0)];
     }
     return out;
 }
+
+#ifdef PLOG_FLIP17
+static void plog_flip17_on_shown(void);
+#endif
 
 static void plog_flip16_watch(void) {
     plog_once(@"v16build", @"### V16 build v2 (pointer-fix)");
@@ -1158,8 +1205,63 @@ static void plog_flip16_watch(void) {
         lastKey = key;
         plog(@"### V16 dialog id=%d %s shell=%p vo=%p view=%p(%@) lua=%@ args=%@",
              vid, show ? "SHOWN" : "hidden", sh, vo, view, vcls, luaPath ?: @"-", argstr);
+#ifdef PLOG_FLIP17
+        if (show) { @try { plog_flip17_on_shown(); } @catch (NSException *e) {} }
+#endif
     }
     if (key.length == 0 && lastKey.length) { lastKey = @""; plog(@"### V16 dialog gone"); }
+}
+#endif
+
+#ifdef PLOG_FLIP17
+#pragma mark - ===== Flip17 弹窗出现时 dump 游戏日志尾部（不看过滤词，全文尾巴） =====
+
+static void plog_flip17_gamelog_tail(void) {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSString *dir = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/logs"];
+    NSArray *files = [fm contentsOfDirectoryAtPath:dir error:nil];
+    NSString *best = nil;
+    NSDate *bestDate = nil;
+    for (NSString *n in files) {
+        NSString *p = [dir stringByAppendingPathComponent:n];
+        NSDictionary *attr = [fm attributesOfItemAtPath:p error:nil];
+        NSDate *d = attr[NSFileModificationDate];
+        if (!d) continue;
+        if (!bestDate || [d compare:bestDate] == NSOrderedDescending) { bestDate = d; best = p; }
+    }
+    if (!best) { plog(@"### LOGTAIL (no log file in %@)", dir); return; }
+    NSDictionary *attr = [fm attributesOfItemAtPath:best error:nil];
+    unsigned long long size = [attr[NSFileSize] unsignedLongLongValue];
+    unsigned long long from = size > 20000 ? size - 20000 : 0;
+    NSFileHandle *fh = [NSFileHandle fileHandleForReadingAtPath:best];
+    if (!fh) return;
+    NSData *data = nil;
+    @try {
+        [fh seekToFileOffset:from];
+        data = [fh readDataToEndOfFile];
+    } @catch (NSException *e) { data = nil; }
+    @try { [fh closeFile]; } @catch (NSException *e) {}
+    NSString *txt = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+    if (!txt) txt = [[NSString alloc] initWithData:data encoding:NSISOLatin1StringEncoding];
+    plog(@"### LOGTAIL %@ (size=%llu, from=%llu, %lu bytes)", best.lastPathComponent, size, from,
+         (unsigned long)(data ? data.length : 0));
+    NSArray *lines = [txt componentsSeparatedByString:@"\n"];
+    NSInteger total = (NSInteger)lines.count;
+    NSInteger start = total > 60 ? total - 60 : 0;
+    for (NSInteger i = start; i < total; i++) {
+        NSString *l = [lines[(NSUInteger)i] stringByTrimmingCharactersInSet:
+                       [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        if (l.length < 2) continue;
+        plog(@"### LOGTAIL | %@", l.length > 300 ? [l substringToIndex:300] : l);
+    }
+}
+
+// 弹窗变成 SHOWN 时调用：一次性把游戏日志尾部贴出来（弹窗文案/错误码通常也在这里）
+static void plog_flip17_on_shown(void) {
+    static BOOL dumped = NO;
+    if (dumped) return;
+    dumped = YES;
+    @try { plog_flip17_gamelog_tail(); } @catch (NSException *e) { plog(@"### LOGTAIL exp %@", [e reason]); }
 }
 #endif
 
