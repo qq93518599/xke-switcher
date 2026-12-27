@@ -1,0 +1,16 @@
+name: Build PlogFlip9 Fix Timer
+on:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build libPlogFlip9.dylib
+        run: bash build_plogflip9.sh
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: libPlogFlip9
+          path: libPlogFlip9.dylib
+          if-no-files-found: error
