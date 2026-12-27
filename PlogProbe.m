@@ -48,7 +48,8 @@
 // PLOG_FLIP18 = Flip17 + 弹窗(登录过期)出现时全进程内存扫描该文案，定位是哪段 Lua/字符串常量弹的
 // PLOG_FLIP19 = Flip18 + 调游戏自带 LuaLoader.LoadLuaFileSync 导出解密后的 Lua 脚本并搜"过期/重新登录"
 // PLOG_FLIP20 = Flip19 + 扫全部 3988 条 Lua 路径，命中「登录过期」整串时把整份脚本内容打进日志
-#if defined(PLOG_FLIP2) || defined(PLOG_FLIP3) || defined(PLOG_FLIP4) || defined(PLOG_FLIP5) || defined(PLOG_FLIP6) || defined(PLOG_FLIP7) || defined(PLOG_FLIP8) || defined(PLOG_FLIP9) || defined(PLOG_FLIP10) || defined(PLOG_FLIP11) || defined(PLOG_FLIP12) || defined(PLOG_FLIP13) || defined(PLOG_FLIP14) || defined(PLOG_FLIP15) || defined(PLOG_FLIP16) || defined(PLOG_FLIP17) || defined(PLOG_FLIP18) || defined(PLOG_FLIP19) || defined(PLOG_FLIP20)
+// PLOG_FLIP21 = Flip20 + 拦截 MIDAS 的 LoginExpired 回调（OnMidasLoginExpired 虚表槽），不再弹「登录过期」
+#if defined(PLOG_FLIP2) || defined(PLOG_FLIP3) || defined(PLOG_FLIP4) || defined(PLOG_FLIP5) || defined(PLOG_FLIP6) || defined(PLOG_FLIP7) || defined(PLOG_FLIP8) || defined(PLOG_FLIP9) || defined(PLOG_FLIP10) || defined(PLOG_FLIP11) || defined(PLOG_FLIP12) || defined(PLOG_FLIP13) || defined(PLOG_FLIP14) || defined(PLOG_FLIP15) || defined(PLOG_FLIP16) || defined(PLOG_FLIP17) || defined(PLOG_FLIP18) || defined(PLOG_FLIP19) || defined(PLOG_FLIP20) || defined(PLOG_FLIP21)
 #ifndef PLOG_FLIP_OS
 #define PLOG_FLIP_OS 1
 #endif
@@ -115,6 +116,13 @@
 #endif
 #ifndef PLOG_FLIP7
 #define PLOG_FLIP7 1
+#endif
+#endif
+
+// Flip21 = Flip17 + 把 MIDAS 的 LoginExpired 回调改成空操作（只做修复，不做 18/19/20 的重活）
+#if defined(PLOG_FLIP21)
+#ifndef PLOG_FLIP17
+#define PLOG_FLIP17 1
 #endif
 #endif
 
@@ -186,6 +194,8 @@ static NSMutableSet *gSeen = nil;
 static void plog_write(NSString *s) {
 #if defined(PLOG_SAFE_LOG)
     NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plogsafe.log"];
+#elif defined(PLOG_FLIP21)
+    NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plogflip21.log"];
 #elif defined(PLOG_FLIP20)
     NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plogflip20.log"];
 #elif defined(PLOG_FLIP19)
@@ -1191,6 +1201,9 @@ static void plog_flip18_scan_expired(void);
 #ifdef PLOG_FLIP19
 static void plog_flip19_dump_lua(void);
 #endif
+#ifdef PLOG_FLIP21
+static void plog_flip21_apply_fix(void);
+#endif
 
 static void plog_flip16_watch(void) {
     plog_once(@"v16build", @"### V16 build v2 (pointer-fix)");
@@ -1567,6 +1580,82 @@ static void plog_flip19_dump_lua(void) {
         };
         dispatch_async(dispatch_get_main_queue(), step);
     });
+}
+#endif
+
+#ifdef PLOG_FLIP21
+#pragma mark - ===== Flip21 精准修复：掐掉 MIDAS 的「登录过期」误报 =====
+//
+// 证据链（全部来自 Flip20 日志 + dump/反汇编）：
+//   Lua/Helper/UIErrorCodeHelper.lua : MidasPayErrorCode.LoginExpired == 10  ->  "登录过期，请重新登录"
+//   Lua/Tab/UIStringTab.lua          : OnMidasServerError                  ->  "登录过期，请重新登录"
+//   Lua/UI/Global.lua                : OnMidasServerError 的处理 = TabHelper.GetUIString + SystemWarning + BackToLogin
+//   AccountModule.OnMidasServerAPIError(int ret, string msg) [0x252F764]
+//        -> PlatformLogin.OnMidasErrorNeedRelogin() [0x2C197D4]
+//        -> UIEventSystem.PushEvent<MIDAS_PAY_ERROR,string>(449, ret, msg)
+//   PlatformLogin.OnMidasLoginExpired() [0x2C19690]
+//        -> OnMidasErrorNeedRelogin() -> PushEvent(449, 10, ...)
+//
+// 结论：弹窗不是登录失败、不是掉线，是 MIDAS 支付 SDK 报了个 LoginExpired(10)，
+//       业务层照标准流程「警告 + 回登录」。而我们只是拿 iOS 客户端登安卓角色，
+//       游戏会话本身是好的（isLogin=1、LM6 lastLoginErr=0，直到用户点掉弹窗）。
+//
+// 修法：把 AccountModule.OnMidasServerAPIError（S2C 回调）改成空函数 —— 它就是弹窗那次
+//       PushEvent(449) 的源头；同时把 OnMidasErrorNeedRelogin 也改成空函数，
+//       顺手掐掉另一条会在 OnMidasLoginExpired 里推 MidasPayFinish(713) 的路径。
+//       只掐掉这两个误报入口，不影响其它任何逻辑。
+//
+// 原理：IL2CPP 的方法体在 __TEXT 里，改前 4 条指令为 `ret`（0xD65F03C0）。
+//       ARM64 指令缓存需要 __builtin___clear_cache。
+//       iOS SDK 的 <mach/mach_vm.h> 会 #error，这里手写声明（和之前 mach_vm_read_overwrite 一样）。
+
+extern kern_return_t vm_protect(vm_map_t target_task, vm_address_t address, vm_size_t size,
+                                boolean_t set_maximum, vm_prot_t new_protection);
+
+static BOOL plog_patch_ret(uintptr_t rva, const uint8_t expect[8], const char *what) {
+    const uint8_t *probe = (const uint8_t *)(PlogBase() + rva);
+    if (expect && memcmp(probe, expect, 8) != 0) {
+        plog(@"### FIX21 %s prologue mismatch: %02X %02X %02X %02X %02X %02X %02X %02X",
+             what, probe[0], probe[1], probe[2], probe[3], probe[4], probe[5], probe[6], probe[7]);
+        return NO;
+    }
+    uintptr_t addr = PlogBase() + rva;
+    uintptr_t page = addr & ~(uintptr_t)0x3FFF;
+    vm_size_t psz = (vm_size_t)((addr - page) + 16);
+    vm_address_t base = (vm_address_t)page;
+    kern_return_t kr = vm_protect(mach_task_self(), base, psz, FALSE,
+                                  VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY);
+    if (kr != KERN_SUCCESS) {
+        plog(@"### FIX21 %s vm_protect failed kr=%d", what, (int)kr);
+        return NO;
+    }
+    uint32_t *ins = (uint32_t *)addr;
+    plog(@"### FIX21 %s before: %08X %08X %08X %08X", what, ins[0], ins[1], ins[2], ins[3]);
+    ins[0] = 0xD65F03C0u;   // ret
+    ins[1] = 0xD65F03C0u;
+    ins[2] = 0xD65F03C0u;
+    ins[3] = 0xD65F03C0u;
+    __builtin___clear_cache((char *)addr, (char *)(addr + 16));
+    vm_protect(mach_task_self(), base, psz, FALSE, VM_PROT_READ | VM_PROT_EXECUTE);
+    plog(@"### FIX21 %s patched to ret @0x%lx", what, (unsigned long)addr);
+    return YES;
+}
+
+static void plog_flip21_apply_fix(void) {
+    static BOOL done = NO;
+    if (done) return;
+    done = YES;
+    // 3.3.0.974785 的序言字节，和 dump.cs 的 RVA 一一对应
+    static const uint8_t kExpectS2C[8]     = {0xFF,0x03,0x01,0xD1,0xF6,0x57,0x01,0xA9}; // 0x252F764
+    static const uint8_t kExpectRelogin[8] = {0xFF,0x03,0x01,0xD1,0xF6,0x57,0x01,0xA9}; // 0x2C197D4
+    static const uint8_t kExpectExpired[8] = {0xF4,0x4F,0xBE,0xA9,0xFD,0x7B,0x01,0xA9}; // 0x2C19690
+    plog(@"### FIX21 patching MIDAS login-expired callbacks");
+    @try {
+        plog_patch_ret(0x252F764, kExpectS2C,     "AccountModule.OnMidasServerAPIError");
+        plog_patch_ret(0x2C197D4, kExpectRelogin, "PlatformLogin.OnMidasErrorNeedRelogin");
+        plog_patch_ret(0x2C19690, kExpectExpired, "PlatformLogin.OnMidasLoginExpired");
+    } @catch (NSException *e) { plog(@"### FIX21 exp %@", [e reason]); }
+    plog(@"### FIX21 done");
 }
 #endif
 
@@ -2188,6 +2277,10 @@ static void plog_loop(void) {
         }
         gPlogArmed = YES;
         plog(@"runtime ready, armed");
+#ifdef PLOG_FLIP21
+        // 修复要尽早：MIDAS 回调随时可能来，armed 后立刻打补丁（只改 3 个函数入口）
+        @try { plog_flip21_apply_fix(); } @catch (NSException *e) { (void)e; }
+#endif
 #ifndef PLOG_NO_NET_HOOK
         PlogInstallNetHook();
 #endif
