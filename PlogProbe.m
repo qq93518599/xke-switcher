@@ -28,11 +28,16 @@
 // PLOG_FLIP3 = Flip2 + 更早 armed + 入站抓包（recv/recvfrom/SSLRead）
 // PLOG_FLIP4 = Flip3 基础上：平台登录成功后不立刻恢复 iOS，保持 Android 15 秒再恢复
 //              （验证 gate 登录阶段是否需要在 Android 身份下完成）
-#if (defined(PLOG_FLIP2) || defined(PLOG_FLIP3) || defined(PLOG_FLIP4)) && !defined(PLOG_FLIP_OS)
+// PLOG_FLIP5 = 全程保持 Android：登录中压 1，登录成功后也不恢复（验证「恢复 iOS 即掉线」）
+#if (defined(PLOG_FLIP2) || defined(PLOG_FLIP3) || defined(PLOG_FLIP4) || defined(PLOG_FLIP5)) && !defined(PLOG_FLIP_OS)
 #define PLOG_FLIP_OS 1
 #endif
 
 #if defined(PLOG_FLIP4) && !defined(PLOG_FLIP3)
+#define PLOG_FLIP3 1
+#endif
+
+#if defined(PLOG_FLIP5) && !defined(PLOG_FLIP3)
 #define PLOG_FLIP3 1
 #endif
 
@@ -41,6 +46,8 @@ static NSMutableSet *gSeen = nil;
 static void plog_write(NSString *s) {
 #if defined(PLOG_SAFE_LOG)
     NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plogsafe.log"];
+#elif defined(PLOG_FLIP5)
+    NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plogflip5.log"];
 #elif defined(PLOG_FLIP4)
     NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plogflip4.log"];
 #elif defined(PLOG_FLIP3)
@@ -379,6 +386,7 @@ static int gFlipCount = 0;
 // 这里不读任何未验证的类槽/偏移，只用已验证的 PlatformLogin 字段，避免崩溃。
 #endif
 
+#ifndef PLOG_FLIP5
 static void plog_maybe_flip_ostype(void *inst) {
     if (!PlogValidPtr(inst)) return;
     int cur = *(int32_t *)((uint8_t *)inst + PL_OFF_OS_TYPE);
@@ -434,6 +442,22 @@ static void plog_maybe_flip_ostype(void *inst) {
     gFlipCount++;
     plog(@"### FLIP osType: %d -> 1 (Android)  [登录中, 第 %d 次, m_platfromLoginType=%d]",
          cur, gFlipCount, *(int32_t *)((uint8_t *)inst + PL_OFF_PLATFORM_TYPE));
+}
+#endif
+#endif
+
+#ifdef PLOG_FLIP5
+// Flip5：全程保持 Android（登录中、进游戏后都不恢复）。
+// 依据 Flip4：保持 15s 期间完全正常，一恢复成 iOS 立刻被踢 → 恢复动作本身触发掉线。
+static void plog_maybe_flip_ostype(void *inst) {
+    if (!PlogValidPtr(inst)) return;
+    int cur = *(int32_t *)((uint8_t *)inst + PL_OFF_OS_TYPE);
+    if (cur == 1) return;
+    *(int32_t *)((uint8_t *)inst + PL_OFF_OS_TYPE) = 1;
+    gFlipCount++;
+    plog(@"### FLIP5 osType: %d -> 1 (Android，保持不恢复) [第 %d 次, isLogin=%d m_platfromLoginType=%d]",
+         cur, gFlipCount, *(uint8_t *)((uint8_t *)inst + PL_OFF_IS_LOGIN) ? 1 : 0,
+         *(int32_t *)((uint8_t *)inst + PL_OFF_PLATFORM_TYPE));
 }
 #endif
 
