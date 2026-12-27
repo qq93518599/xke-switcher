@@ -33,7 +33,8 @@
 // PLOG_FLIP7 = Flip5 + 把 UserSave 的 LAST_PLATFORMTYPE 强制成 AndroidQQ(102)（从源头固定平台）
 // PLOG_FLIP8 = Flip7 + 无条件打印 LAST_PLATFORMTYPE 字段/UserSave 读写结果 + LoginModule/NetworkManager 状态
 // PLOG_FLIP9 = Flip8 + 修好 50ms 定时器（ARC 下局部 dispatch_source 会被释放导致从不触发）
-#if defined(PLOG_FLIP2) || defined(PLOG_FLIP3) || defined(PLOG_FLIP4) || defined(PLOG_FLIP5) || defined(PLOG_FLIP6) || defined(PLOG_FLIP7) || defined(PLOG_FLIP8) || defined(PLOG_FLIP9)
+// PLOG_FLIP10 = Flip9 去掉未验证的 NetworkManager 槽读取（Flip9 崩溃点），只保留已验证的 UserSave 写入
+#if defined(PLOG_FLIP2) || defined(PLOG_FLIP3) || defined(PLOG_FLIP4) || defined(PLOG_FLIP5) || defined(PLOG_FLIP6) || defined(PLOG_FLIP7) || defined(PLOG_FLIP8) || defined(PLOG_FLIP9) || defined(PLOG_FLIP10)
 #ifndef PLOG_FLIP_OS
 #define PLOG_FLIP_OS 1
 #endif
@@ -72,11 +73,24 @@
 #endif
 #endif
 
+// Flip10 = 修好的定时器 + osType 保持 Android + UserSave 写入（已验证的），但去掉 Flip6/8 的
+// LoginModule/NetworkManager 读取（那里用了没验证的类槽 0x7DEB8D0，导致 Flip9 启动即闪退）
+#if defined(PLOG_FLIP10)
+#ifndef PLOG_FLIP3
+#define PLOG_FLIP3 1
+#endif
+#ifndef PLOG_FLIP7
+#define PLOG_FLIP7 1
+#endif
+#endif
+
 static NSMutableSet *gSeen = nil;
 
 static void plog_write(NSString *s) {
 #if defined(PLOG_SAFE_LOG)
     NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plogsafe.log"];
+#elif defined(PLOG_FLIP10)
+    NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plogflip10.log"];
 #elif defined(PLOG_FLIP9)
     NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plogflip9.log"];
 #elif defined(PLOG_FLIP8)
@@ -425,7 +439,7 @@ static int gFlipCount = 0;
 // 这里不读任何未验证的类槽/偏移，只用已验证的 PlatformLogin 字段，避免崩溃。
 #endif
 
-#if !defined(PLOG_FLIP5) && !defined(PLOG_FLIP6) && !defined(PLOG_FLIP7) && !defined(PLOG_FLIP8)
+#if !defined(PLOG_FLIP5) && !defined(PLOG_FLIP6) && !defined(PLOG_FLIP7) && !defined(PLOG_FLIP8) && !defined(PLOG_FLIP10)
 static void plog_maybe_flip_ostype(void *inst) {
     if (!PlogValidPtr(inst)) return;
     int cur = *(int32_t *)((uint8_t *)inst + PL_OFF_OS_TYPE);
@@ -485,7 +499,7 @@ static void plog_maybe_flip_ostype(void *inst) {
 #endif
 #endif
 
-#if defined(PLOG_FLIP5) || defined(PLOG_FLIP6) || defined(PLOG_FLIP7) || defined(PLOG_FLIP8)
+#if defined(PLOG_FLIP5) || defined(PLOG_FLIP6) || defined(PLOG_FLIP7) || defined(PLOG_FLIP8) || defined(PLOG_FLIP9) || defined(PLOG_FLIP10)
 // Flip5/6/7：全程保持 Android（登录中、进游戏后都不恢复）。
 static void plog_maybe_flip_ostype(void *inst) {
     if (!PlogValidPtr(inst)) return;
@@ -499,7 +513,7 @@ static void plog_maybe_flip_ostype(void *inst) {
 }
 #endif
 
-#if defined(PLOG_FLIP7) || defined(PLOG_FLIP8)
+#if defined(PLOG_FLIP7) || defined(PLOG_FLIP8) || defined(PLOG_FLIP9) || defined(PLOG_FLIP10)
 // Flip7：从源头固定平台。
 // TryAutoLogin 里 `w21 = UserSave.GetInt(this.LAST_PLATFORMTYPE, 0)`（0x2c2c42c），
 // 然后 setPlatformLoginType(w21) / setOsType(w21)。也就是说「上次用的平台类型」是持久化的，
@@ -534,15 +548,11 @@ static void plog_flip7_fix_platform_key(void) {
         if (lastLogged != 102) { lastLogged = 102; plog(@"### FLIP7 key=%@ already=102(AndroidQQ)", key); }
         return;
     }
+    // SetInt 内部最后会自动调 UserSave.Save()（0x3418160 处 bl 0x3417cc0），这里不用再手动 Save。
     setInt((__bridge void *)key, 102, NULL);
-    void *us = getInst(NULL);
-    if (PlogValidPtr(us)) {
-        void (*save)(void *, const void *) = (void (*)(void *, const void *))(PlogBase() + RVA_USERSAVE_SAVE);
-        save(us, NULL);
-    }
     int after = getInt((__bridge void *)key, 0, NULL);
     lastLogged = after;
-    plog(@"### FLIP7 key=%@ %d -> %d (AndroidQQ)，已 Save()", key, cur, after);
+    plog(@"### FLIP7 key=%@ %d -> %d (AndroidQQ)，已写入", key, cur, after);
 }
 #endif
 
