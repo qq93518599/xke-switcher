@@ -14,7 +14,6 @@
 #import <UIKit/UIKit.h>
 #import <mach-o/dyld.h>
 #import <mach/mach.h>
-#import <mach/mach_vm.h>
 #import <objc/runtime.h>
 #import <dlfcn.h>
 #import <Security/SecureTransport.h>
@@ -784,6 +783,12 @@ static void plog_flip6_watch(void) {
 #pragma mark - ===== Flip14 弹窗来源观察（只读） =====
 
 // 安全读：任何可疑指针都先过 mach_vm_read_overwrite，读不到就返回 NO，不会崩
+// iOS SDK 的 mach/mach_vm.h 会 #error unsupported，所以这里手写声明。
+extern kern_return_t mach_vm_read_overwrite(vm_map_t target_task,
+                                            mach_vm_address_t address,
+                                            mach_vm_size_t size,
+                                            mach_vm_address_t data,
+                                            mach_vm_size_t *outsize);
 static BOOL PlogSafeRead(const void *addr, void *dst, size_t n) {
     if (!addr || !dst || n == 0) return NO;
     mach_vm_size_t out = 0;
