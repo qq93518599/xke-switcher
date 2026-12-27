@@ -49,7 +49,8 @@
 // PLOG_FLIP19 = Flip18 + 调游戏自带 LuaLoader.LoadLuaFileSync 导出解密后的 Lua 脚本并搜"过期/重新登录"
 // PLOG_FLIP20 = Flip19 + 扫全部 3988 条 Lua 路径，命中「登录过期」整串时把整份脚本内容打进日志
 // PLOG_FLIP21 = Flip20 + 拦截 MIDAS 的 LoginExpired 回调（OnMidasLoginExpired 虚表槽），不再弹「登录过期」
-#if defined(PLOG_FLIP2) || defined(PLOG_FLIP3) || defined(PLOG_FLIP4) || defined(PLOG_FLIP5) || defined(PLOG_FLIP6) || defined(PLOG_FLIP7) || defined(PLOG_FLIP8) || defined(PLOG_FLIP9) || defined(PLOG_FLIP10) || defined(PLOG_FLIP11) || defined(PLOG_FLIP12) || defined(PLOG_FLIP13) || defined(PLOG_FLIP14) || defined(PLOG_FLIP15) || defined(PLOG_FLIP16) || defined(PLOG_FLIP17) || defined(PLOG_FLIP18) || defined(PLOG_FLIP19) || defined(PLOG_FLIP20) || defined(PLOG_FLIP21)
+// PLOG_FLIP22 = Flip17 + 纯数据修复：把 UIEventSystem 里 449(OnMidasServerError) 的监听列表清空（不碰代码页）
+#if defined(PLOG_FLIP2) || defined(PLOG_FLIP3) || defined(PLOG_FLIP4) || defined(PLOG_FLIP5) || defined(PLOG_FLIP6) || defined(PLOG_FLIP7) || defined(PLOG_FLIP8) || defined(PLOG_FLIP9) || defined(PLOG_FLIP10) || defined(PLOG_FLIP11) || defined(PLOG_FLIP12) || defined(PLOG_FLIP13) || defined(PLOG_FLIP14) || defined(PLOG_FLIP15) || defined(PLOG_FLIP16) || defined(PLOG_FLIP17) || defined(PLOG_FLIP18) || defined(PLOG_FLIP19) || defined(PLOG_FLIP20) || defined(PLOG_FLIP21) || defined(PLOG_FLIP22)
 #ifndef PLOG_FLIP_OS
 #define PLOG_FLIP_OS 1
 #endif
@@ -116,6 +117,13 @@
 #endif
 #ifndef PLOG_FLIP7
 #define PLOG_FLIP7 1
+#endif
+#endif
+
+// Flip22 = Flip17 + 纯数据修复（不改代码页）：清空 UIEventSystem 里 449 的监听列表
+#if defined(PLOG_FLIP22)
+#ifndef PLOG_FLIP17
+#define PLOG_FLIP17 1
 #endif
 #endif
 
@@ -194,6 +202,8 @@ static NSMutableSet *gSeen = nil;
 static void plog_write(NSString *s) {
 #if defined(PLOG_SAFE_LOG)
     NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plogsafe.log"];
+#elif defined(PLOG_FLIP22)
+    NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plogflip22.log"];
 #elif defined(PLOG_FLIP21)
     NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plogflip21.log"];
 #elif defined(PLOG_FLIP20)
@@ -1204,6 +1214,9 @@ static void plog_flip19_dump_lua(void);
 #ifdef PLOG_FLIP21
 static void plog_flip21_apply_fix(void);
 #endif
+#ifdef PLOG_FLIP22
+static void plog_flip22_dump_and_mute(void);
+#endif
 
 static void plog_flip16_watch(void) {
     plog_once(@"v16build", @"### V16 build v2 (pointer-fix)");
@@ -1580,6 +1593,111 @@ static void plog_flip19_dump_lua(void) {
         };
         dispatch_async(dispatch_get_main_queue(), step);
     });
+}
+#endif
+
+#ifdef PLOG_FLIP22
+#pragma mark - ===== Flip22 纯数据修复：摘掉 OnMidasServerError(449) 的 Lua 监听 =====
+//
+// Flip21 改 __TEXT 里的代码指令 → iOS 代码页签名保护 → SIGBUS，游戏进不去。
+// 这次只改堆上的数据（可写，不涉及代码签名）：
+//   UIEventSystem : GameModule<UIEventSystem>   类槽 0x7DEB9D0
+//     +0x18  m_listeners : Dictionary<UIEventType, List<UIEventDelegate>>
+//   Dictionary : +0x20 keySlots, +0x28 valueSlots, +0x18 数组长度
+//   List<T>    : +0x10 _items, +0x18 _size, +0x1C _version, +0x20 _syncRoot
+// 把 key==449 那个 List 的 _size 置 0 —— 等价于 Clear()，它就不再分发 OnMidasServerError。
+// 449 = UIEventType.OnMidasServerError（"登录过期，请重新登录" 的 Lua 入口）。
+// 先只打印布局，确认 _size 偏移正确后再置 0（见下方 PHASE22 开关）。
+
+static void *plog_flip22_eventsystem(void) {
+    static const uintptr_t SLOT_UIEVENTSYSTEM = 0x7DEB9D0;
+    void **slot = (void **)(PlogBase() + SLOT_UIEVENTSYSTEM);
+    void *klass = *slot;
+    if (!PlogValidPtr(klass)) return NULL;
+    void *(*fn)(void *, const void *) =
+        (void *(*)(void *, const void *))(PlogBase() + RVA_GAMEMODULE_INSTANCE);
+    void *inst = NULL;
+    @try { inst = fn(klass, NULL); } @catch (NSException *e) { inst = NULL; }
+    return PlogValidPtr(inst) ? inst : NULL;
+}
+
+static void plog_flip22_dump_and_mute(void) {
+    static BOOL done = NO;          // 成功清掉 449 之后才置位
+    static int tries = 0;
+    if (done) return;
+    void *es = plog_flip22_eventsystem();
+    if (!PlogValidPtr(es)) return;
+    tries++;
+    void *dict = NULL;
+    if (!PlogSafeRead((const uint8_t *)es + 0x18, &dict, 8) || !PlogValidPtr(dict)) {
+        if (tries == 1) plog(@"### FIX22 eventsystem=%p dict=%p (nil)", es, dict);
+        return;
+    }
+    void *keys = NULL, *vals = NULL;
+    PlogSafeRead((const uint8_t *)dict + 0x20, &keys, 8);
+    PlogSafeRead((const uint8_t *)dict + 0x28, &vals, 8);
+    if (!PlogValidPtr(keys) || !PlogValidPtr(vals)) {
+        if (tries == 1) plog(@"### FIX22 dict=%p keys=%p vals=%p (nil)", dict, keys, vals);
+        return;
+    }
+    int32_t klen = PlogSafeInt32((const uint8_t *)keys + 0x18);
+    int32_t vlen = PlogSafeInt32((const uint8_t *)vals + 0x18);
+    int32_t n = klen < vlen ? klen : vlen;
+    if (tries == 1) {
+        plog(@"### FIX22 es=%p dict=%p keys=%p(%d) vals=%p(%d)",
+             es, dict, keys, klen, vals, vlen);
+    }
+    if (n <= 0 || n > 2048) return;
+
+    // 精确做法：调用 Dictionary<UIEventType, List<UIEventDelegate>>.TryGetValue
+    //   RVA 0x4B332EC；ABI: x0=dict, x1=key(枚举按值), x2=out List**, x3=MethodInfo*
+    //   MethodInfo 必须是配对的泛型实例 —— 直接借用 UIEventSystem.RegisterEvent 用的那个槽：
+    //   0x323F528 处 `adrp x8,#0x7d78000; ldr x3,[x8,#0x658]` → 槽 RVA 0x7D78658
+    // 这样不用猜 keySlots/valueSlots 的排布（这个构建里 keySlots 和 valueSlots 可能不对齐）。
+    typedef BOOL (*FnTryGet)(void *, int32_t, void **, const void *);
+    FnTryGet tryGet = (FnTryGet)(PlogBase() + 0x4B332EC);
+    void *mi = NULL;
+    if (!PlogSafeRead((const uint8_t *)(PlogBase() + 0x7D78658), &mi, 8) || !PlogValidPtr(mi)) {
+        if (tries == 1) plog(@"### FIX22 TryGetValue MethodInfo slot nil");
+        return;
+    }
+    int found = 0;
+    for (int k = 0; k < 2; k++) {
+        int32_t want = k == 0 ? 449 : 713;
+        void *lst = NULL;
+        BOOL ok = NO;
+        @try { ok = tryGet(dict, want, &lst, mi); } @catch (NSException *e) { ok = NO; }
+        if (!ok || !PlogValidPtr(lst)) continue;
+        found++;
+        int32_t size = PlogSafeInt32((const uint8_t *)lst + 0x18);
+        void *items = NULL;
+        int32_t ilen = -1;
+        if (PlogSafeRead((const uint8_t *)lst + 0x10, &items, 8) && PlogValidPtr(items)) {
+            ilen = PlogSafeInt32((const uint8_t *)items + 0x18);
+        }
+        plog(@"### FIX22 tryGet key=%d -> list=%p items=%p(ilen=%d) size=%d",
+             want, lst, items, ilen, size);
+        // 只清 449(OnMidasServerError)：这一条对业务只有「弹过期框 + 回登录」的副作用。
+        // 713(MidasPayFinish) 不碰，免得影响充值相关逻辑（Lua 侧本来也没注册它）。
+        if (want == 449 && size > 0 && size <= 100000) {
+            // 直接写堆内存（GC 堆本来就是可写的 RW，不需要 vm_protect）。
+            // 只把 _size 置 0，_items 数组原样不动 —— 等价于 List.Clear()。
+            *(int32_t *)((uint8_t *)lst + 0x18) = 0;
+            plog(@"### FIX22 key=449 MUTED size %d -> 0 (list=%p)", size, lst);
+            done = YES;
+        }
+    }
+    if (!found && tries == 1) {
+        NSMutableString *ks = [NSMutableString string];
+        for (int i = 0; i < n && i < 400; i++) {
+            int32_t key = 0;
+            if (!PlogSafeRead((const uint8_t *)keys + 0x20 + 4 * i, &key, 4)) continue;
+            if (key == 0) continue;
+            [ks appendFormat:@"%d ", key];
+        }
+        plog(@"### FIX22 449 not found; keys: %@",
+             ks.length > 900 ? [ks substringToIndex:900] : ks);
+    }
 }
 #endif
 
@@ -2283,6 +2401,10 @@ static void plog_loop(void) {
         // 修复要尽早：MIDAS 回调随时可能来，armed 后立刻打补丁（只改 3 个函数入口）
         @try { plog_flip21_apply_fix(); } @catch (NSException *e) { (void)e; }
 #endif
+#ifdef PLOG_FLIP22
+        // 纯数据修复：清掉 449 的监听（不动代码页）
+        @try { plog_flip22_dump_and_mute(); } @catch (NSException *e) { (void)e; }
+#endif
 #ifndef PLOG_NO_NET_HOOK
         PlogInstallNetHook();
 #endif
@@ -2315,6 +2437,10 @@ static void plog_loop(void) {
 #endif
 #ifdef PLOG_FLIP16
     @try { plog_flip16_watch(); } @catch (NSException *e) { (void)e; }
+#endif
+#ifdef PLOG_FLIP22
+    // 449 的监听可能在进场景后才注册，每轮都试着清（日志只在第一次打印）
+    @try { plog_flip22_dump_and_mute(); } @catch (NSException *e) { (void)e; }
 #endif
     if (n < 7200) {   // 最多跑 1 小时（每 0.5 秒一轮），避免你回来时探针已经停了
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
