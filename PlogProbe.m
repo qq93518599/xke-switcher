@@ -24,7 +24,7 @@
 #import <stdarg.h>
 #import <string.h>
 #import "fishhook.h"
-#ifdef PLOG_FLIP19
+#if defined(PLOG_FLIP19) || defined(PLOG_FLIP20)
 #import "lua_paths.h"
 #endif
 
@@ -1562,6 +1562,7 @@ static void plog_flip19_dump_lua(void) {
                 dispatch_async(dispatch_get_main_queue(), step);
             } else {
                 plog(@"### LUA dump done, paths=%d hits=%d", kLuaPathCount, hits);
+                step = nil;   // 断开自引用，免得 block 永远留着
             }
         };
         dispatch_async(dispatch_get_main_queue(), step);
