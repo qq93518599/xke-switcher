@@ -32,7 +32,8 @@
 // PLOG_FLIP6 = Flip5 + 读 LoginModule/NetworkManager 状态（gate 登录是否拿到 userInfo、错误码）
 // PLOG_FLIP7 = Flip5 + 把 UserSave 的 LAST_PLATFORMTYPE 强制成 AndroidQQ(102)（从源头固定平台）
 // PLOG_FLIP8 = Flip7 + 无条件打印 LAST_PLATFORMTYPE 字段/UserSave 读写结果 + LoginModule/NetworkManager 状态
-#if defined(PLOG_FLIP2) || defined(PLOG_FLIP3) || defined(PLOG_FLIP4) || defined(PLOG_FLIP5) || defined(PLOG_FLIP6) || defined(PLOG_FLIP7) || defined(PLOG_FLIP8)
+// PLOG_FLIP9 = Flip8 + 修好 50ms 定时器（ARC 下局部 dispatch_source 会被释放导致从不触发）
+#if defined(PLOG_FLIP2) || defined(PLOG_FLIP3) || defined(PLOG_FLIP4) || defined(PLOG_FLIP5) || defined(PLOG_FLIP6) || defined(PLOG_FLIP7) || defined(PLOG_FLIP8) || defined(PLOG_FLIP9)
 #ifndef PLOG_FLIP_OS
 #define PLOG_FLIP_OS 1
 #endif
@@ -58,11 +59,26 @@
 #define PLOG_FLIP3 1
 #endif
 
+// Flip9 = Flip8 的全部功能 + 修好定时器，所以把它名下需要的都打开
+#if defined(PLOG_FLIP9)
+#ifndef PLOG_FLIP3
+#define PLOG_FLIP3 1
+#endif
+#ifndef PLOG_FLIP7
+#define PLOG_FLIP7 1
+#endif
+#ifndef PLOG_FLIP8
+#define PLOG_FLIP8 1
+#endif
+#endif
+
 static NSMutableSet *gSeen = nil;
 
 static void plog_write(NSString *s) {
 #if defined(PLOG_SAFE_LOG)
     NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plogsafe.log"];
+#elif defined(PLOG_FLIP9)
+    NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plogflip9.log"];
 #elif defined(PLOG_FLIP8)
     NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plogflip8.log"];
 #elif defined(PLOG_FLIP7)
@@ -1243,6 +1259,13 @@ static void plog_loop(void) {
     // 要在它之后、LoginServerCor 读 pf/URL 之前重新压回 1。
     @try { plog_maybe_flip_ostype(PLInstance()); } @catch (NSException *e) { (void)e; }
 #endif
+#if defined(PLOG_FLIP6) || defined(PLOG_FLIP8)
+    // 双保险：即使定时器出问题，0.5 秒轮询里也要把这些诊断/修正跑起来
+    @try { plog_flip6_watch(); } @catch (NSException *e) { (void)e; }
+#endif
+#if defined(PLOG_FLIP7) || defined(PLOG_FLIP8)
+    @try { plog_flip7_fix_platform_key(); } @catch (NSException *e) { (void)e; }
+#endif
     if (n < 7200) {   // 最多跑 1 小时（每 0.5 秒一轮），避免你回来时探针已经停了
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{ plog_loop(); });
@@ -1266,8 +1289,12 @@ __attribute__((constructor)) static void plog_init(void) {
     // 登录 URL、读 m_osType，窗口可能只有几十毫秒。这里另起一个 100ms 的定时器
     // 专门盯 osType，armed 之后才动字段（避免运行时就绪前碰 Instance）。
     dispatch_queue_t q = dispatch_get_main_queue();
+    // 注意：必须用 static 持有。ARC 下局部 dispatch_source_t 在构造函数返回时就被释放，
+    // 会立刻被取消 —— 这就是 Flip3~Flip8 的 50ms 定时器从未触发的原因。
+    static dispatch_source_t gPlogTimer = nil;
     dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, q);
     if (timer) {
+        gPlogTimer = timer;
 #ifdef PLOG_FLIP3
         uint64_t iv = (uint64_t)(0.05 * NSEC_PER_SEC);   // 50ms：窗口只有几十毫秒
 #else
@@ -1277,6 +1304,8 @@ __attribute__((constructor)) static void plog_init(void) {
                                   iv, (uint64_t)(0.02 * NSEC_PER_SEC));
         dispatch_source_set_event_handler(timer, ^{
             if (!gPlogArmed) return;
+            static BOOL tickLogged = NO;
+            if (!tickLogged) { tickLogged = YES; plog(@"### TIMER50 first tick fired"); }
             @try { plog_maybe_flip_ostype(PLInstance()); } @catch (NSException *e) { (void)e; }
 #if defined(PLOG_FLIP6) || defined(PLOG_FLIP8)
             @try { plog_flip6_watch(); } @catch (NSException *e) { (void)e; }
