@@ -1,0 +1,16 @@
+name: Build PlogFlip6 Gate State Watch
+on:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build libPlogFlip6.dylib
+        run: bash build_plogflip6.sh
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: libPlogFlip6
+          path: libPlogFlip6.dylib
+          if-no-files-found: error
