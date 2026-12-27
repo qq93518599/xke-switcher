@@ -1126,11 +1126,11 @@ static void plog_flip16_watch(void) {
 
     NSMutableString *key = [NSMutableString string];
     for (int i = 0; i < n; i++) {
-        int32_t vid = 0;
-        if (!PlogSafeRead((const uint8_t *)keys + 0x20 + 4 * i, &vid, 4)) continue;
-        if (vid != 2304) continue;   // SystemDialog
         void *sh = NULL;
         if (!PlogSafeRead((const uint8_t *)vals + 0x20 + 8 * i, &sh, 8) || !PlogValidPtr(sh)) continue;
+        // id 必须从 shell 自己读（keySlots 与 valueSlots 在这个构建里不对齐，不能按 keySlots 找）
+        int32_t vid = PlogSafeInt32((const uint8_t *)sh + 0x10);
+        if (vid != 2304) continue;   // SystemDialog
         uint8_t show = 0;
         PlogSafeRead((const uint8_t *)sh + 0xA0, &show, 1);
         void *view = NULL;
