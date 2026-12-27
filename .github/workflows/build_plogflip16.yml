@@ -1,0 +1,16 @@
+name: Build PlogFlip16 Popup Watch
+on:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build libPlogFlip16.dylib
+        run: bash build_plogflip16.sh
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: libPlogFlip16
+          path: libPlogFlip16.dylib
+          if-no-files-found: error
