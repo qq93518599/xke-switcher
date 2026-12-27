@@ -13,6 +13,7 @@
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
 #import <mach-o/dyld.h>
+#import <mach/mach.h>
 #import <objc/runtime.h>
 #import <dlfcn.h>
 #import <Security/SecureTransport.h>
@@ -37,7 +38,8 @@
 // PLOG_FLIP11 = Flip10 + 修掉 UserSave 传参 bug（IL2CPP 要 Il2CppString* 不是 NSString*）+ 安全检查 + 转储 UserSave
 // PLOG_FLIP12 = 最小安全版：Flip5（osType 一直压 1）+ 修好的 50ms 定时器；不碰 UserSave、不读模块槽
 // PLOG_FLIP13 = Flip12 + 打开 LM6 监控（LoginModule/NetworkManager 状态 + 错误码 + GameUID）
-#if defined(PLOG_FLIP2) || defined(PLOG_FLIP3) || defined(PLOG_FLIP4) || defined(PLOG_FLIP5) || defined(PLOG_FLIP6) || defined(PLOG_FLIP7) || defined(PLOG_FLIP8) || defined(PLOG_FLIP9) || defined(PLOG_FLIP10) || defined(PLOG_FLIP11) || defined(PLOG_FLIP12) || defined(PLOG_FLIP13)
+// PLOG_FLIP14 = Flip13 + 只读观察弹窗来源（UINavigationManager 顶层视图变化 + 游戏自身日志尾部）
+#if defined(PLOG_FLIP2) || defined(PLOG_FLIP3) || defined(PLOG_FLIP4) || defined(PLOG_FLIP5) || defined(PLOG_FLIP6) || defined(PLOG_FLIP7) || defined(PLOG_FLIP8) || defined(PLOG_FLIP9) || defined(PLOG_FLIP10) || defined(PLOG_FLIP11) || defined(PLOG_FLIP12) || defined(PLOG_FLIP13) || defined(PLOG_FLIP14)
 #ifndef PLOG_FLIP_OS
 #define PLOG_FLIP_OS 1
 #endif
@@ -107,6 +109,14 @@
 #endif
 #endif
 
+// Flip14 = Flip13 + 只读观察弹窗来源（UINavigationManager 顶层视图变化 + 游戏自身日志尾部）
+// （放在 Flip13 宏块之前，因为 Flip14 会把 PLOG_FLIP13 打开）
+#if defined(PLOG_FLIP14)
+#ifndef PLOG_FLIP13
+#define PLOG_FLIP13 1
+#endif
+#endif
+
 // Flip13 = Flip12（osType 保持 + 修好的定时器）+ 打开 LM6 监控（LoginModule/NetworkManager 状态）
 #if defined(PLOG_FLIP13)
 #ifndef PLOG_FLIP3
@@ -125,6 +135,8 @@ static NSMutableSet *gSeen = nil;
 static void plog_write(NSString *s) {
 #if defined(PLOG_SAFE_LOG)
     NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plogsafe.log"];
+#elif defined(PLOG_FLIP14)
+    NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plogflip14.log"];
 #elif defined(PLOG_FLIP13)
     NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plogflip13.log"];
 #elif defined(PLOG_FLIP11)
@@ -764,6 +776,187 @@ static void plog_flip6_watch(void) {
         }
     }
 #endif
+}
+
+#ifdef PLOG_FLIP14
+#pragma mark - ===== Flip14 弹窗来源观察（只读） =====
+
+// 安全读：任何可疑指针都先过 mach_vm_read_overwrite，读不到就返回 NO，不会崩
+static BOOL PlogSafeRead(const void *addr, void *dst, size_t n) {
+    if (!addr || !dst || n == 0) return NO;
+    mach_vm_size_t out = 0;
+    kern_return_t kr = mach_vm_read_overwrite(mach_task_self(),
+                                              (mach_vm_address_t)(uintptr_t)addr, (mach_vm_size_t)n,
+                                              (mach_vm_address_t)(uintptr_t)dst, &out);
+    return kr == KERN_SUCCESS && out == n;
+}
+static int32_t PlogSafeInt32(const void *addr) {
+    int32_t v = 0;
+    if (PlogSafeRead(addr, &v, 4)) return v;
+    return 0;
+}
+static NSString *PlogSafeIl2CppStr(void *p) {    if (!p || ((uintptr_t)p & 7)) return nil;
+    int32_t len = 0;
+    if (!PlogSafeRead((const uint8_t *)p + 0x10, &len, 4)) return nil;
+    if (len <= 0 || len > 512) return nil;
+    unichar *buf = (unichar *)malloc((size_t)len * 2);
+    if (!buf) return nil;
+    NSString *s = nil;
+    if (PlogSafeRead((const uint8_t *)p + 0x14, buf, (size_t)len * 2)) {
+        s = [NSString stringWithCharacters:buf length:(NSUInteger)len];
+    }
+    free(buf);
+    return s;
+}
+
+static void plog_flip14_dump_shell(void *shell, const char *tag) {
+    if (!PlogValidPtr(shell)) return;
+    int vid = PlogSafeInt32((const uint8_t *)shell + 0x10);
+    void *vo = NULL;
+    if (!PlogSafeRead((const uint8_t *)shell + 0x20, &vo, 8)) vo = NULL;
+    NSString *vname = nil, *vpath = nil;
+    if (PlogValidPtr(vo)) {
+        void *s = NULL;
+        if (PlogSafeRead((const uint8_t *)vo + 0x18, &s, 8)) vname = PlogSafeIl2CppStr(s);
+        s = NULL;
+        if (PlogSafeRead((const uint8_t *)vo + 0x20, &s, 8)) vpath = PlogSafeIl2CppStr(s);
+    }
+    void *args = NULL;
+    NSMutableString *argstr = [NSMutableString string];
+    if (PlogSafeRead((const uint8_t *)shell + 0x28, &args, 8) && PlogValidPtr(args)) {
+        int len = PlogSafeInt32((const uint8_t *)args + 0x18);
+        if (len > 0 && len <= 16) {
+            for (int i = 0; i < len; i++) {
+                void *e = NULL;
+                if (!PlogSafeRead((const uint8_t *)args + 0x20 + 8 * i, &e, 8)) break;
+                NSString *s = PlogSafeIl2CppStr(e);
+                if (s.length) {
+                    [argstr appendFormat:@"[%d]=%@ ", i, s.length > 140 ? [s substringToIndex:140] : s];
+                } else {
+                    [argstr appendFormat:@"[%d]=%p ", i, e];
+                }
+            }
+        } else {
+            [argstr appendFormat:@"len=%d", len];
+        }
+    }
+    plog(@"### V14 %s id=%d name=%@ path=%@ args=%@",
+         tag, vid, vname ?: @"-", vpath ?: @"-", argstr.length ? argstr : @"-");
+}
+
+// 游戏自己的日志（Documents/logs 下最新文件的新增部分）
+static void plog_flip14_gamelog(void) {
+    static NSString *curPath = nil;
+    static long long lastSize = -1;
+    static time_t lastPick = 0;
+    time_t now = time(NULL);
+    if (!curPath || now - lastPick > 3) {
+        lastPick = now;
+        NSString *dir = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/logs"];
+        NSArray *files = [[NSFileManager defaultManager] contentsOfDirectoryAtPath:dir error:nil];
+        NSString *best = nil;
+        NSDate *bestDate = nil;
+        static BOOL listed = NO;
+        if (!listed) {
+            listed = YES;
+            plog(@"### V14 logs dir: %@", [files componentsJoinedByString:@", "] ?: @"(nil)");
+        }
+        for (NSString *n in files) {
+            NSString *p = [dir stringByAppendingPathComponent:n];
+            NSDictionary *attr = [[NSFileManager defaultManager] attributesOfItemAtPath:p error:nil];
+            NSDate *d = attr[NSFileModificationDate];
+            if (!d) continue;
+            if (!bestDate || [d compare:bestDate] == NSOrderedDescending) { bestDate = d; best = p; }
+        }
+        if (best && ![best isEqualToString:curPath]) {
+            curPath = best;
+            lastSize = 0;
+            plog(@"### V14 gamelog -> %@", curPath.lastPathComponent);
+        }
+    }
+    if (!curPath) return;
+    NSDictionary *attr = [[NSFileManager defaultManager] attributesOfItemAtPath:curPath error:nil];
+    long long size = [attr[NSFileSize] longLongValue];
+    if (size <= lastSize) { lastSize = size; return; }
+    long long from = lastSize;
+    if (size - from > 65536) from = size - 65536;
+    NSFileHandle *fh = [NSFileHandle fileHandleForReadingAtPath:curPath];
+    if (!fh) return;
+    NSString *chunk = nil;
+    @try {
+        [fh seekToFileOffset:(unsigned long long)from];
+        NSData *data = [fh readDataToEndOfFile];
+        chunk = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+        if (!chunk) chunk = [[NSString alloc] initWithData:data encoding:NSISOLatin1StringEncoding];
+    } @catch (NSException *e) { chunk = nil; }
+    @try { [fh closeFile]; } @catch (NSException *e) {}
+    lastSize = size;
+    if (!chunk.length) return;
+    int shown = 0;
+    for (NSString *line in [chunk componentsSeparatedByString:@"\n"]) {
+        NSString *l = [line stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        if (l.length < 4) continue;
+        NSString *low = l.lowercaseString;
+        if ([low containsString:@"login"] || [low containsString:@"relogin"] ||
+            [low containsString:@"logout"] || [low containsString:@"kick"] ||
+            [low containsString:@"timeout"] || [low containsString:@"expire"] ||
+            [low containsString:@"error"] || [low containsString:@"平台"] ||
+            [l containsString:@"登录"] || [l containsString:@"超时"] || [l containsString:@"过期"]) {
+            plog(@"### GAMELOG %@", l.length > 260 ? [l substringToIndex:260] : l);
+            if (++shown >= 12) break;
+        }
+    }
+}
+
+static void plog_flip14_watch(void) {
+    // 1) PlatformLogin 自身错误/超时相关字段
+    void *pl = PLInstance();
+    static NSString *lastPlKey = nil;
+    if (PlogValidPtr(pl)) {
+        uint8_t pending = 0;
+        float to = 0;
+        int32_t lerr = 0;
+        void *msgp = NULL;
+        PlogSafeRead((const uint8_t *)pl + 0x80, &pending, 1);
+        PlogSafeRead((const uint8_t *)pl + 0x84, &to, 4);
+        PlogSafeRead((const uint8_t *)pl + 0x8C, &lerr, 4);
+        if (PlogSafeRead((const uint8_t *)pl + 0x90, &msgp, 8)) { /* msgp may be nil */ }
+        NSString *lmsg = PlogSafeIl2CppStr(msgp);
+        NSString *k = [NSString stringWithFormat:@"%d|%.1f|%d|%@", pending, to, lerr, lmsg ?: @"-"];
+        if (![k isEqualToString:lastPlKey]) {
+            lastPlKey = k;
+            plog(@"### V14 pl pending=%d timeout=%.1f lastError=%d(%s) msg=%@",
+                 pending, to, lerr, plog_lserr_name(lerr), lmsg ?: @"-");
+        }
+    }
+
+    // 2) 顶层视图（弹窗会是某个 UIView 名字 + Args 里带文案）
+    void *nav = NULL;
+    void *(*getNav)(const void *) = (void *(*)(const void *))(PlogBase() + 0x32C85B8);
+    @try { nav = getNav(NULL); } @catch (NSException *e) { nav = NULL; }
+    static NSString *lastKey = nil;
+    if (PlogValidPtr(nav)) {
+        void *(*getTop)(void *, const void *) = (void *(*)(void *, const void *))(PlogBase() + 0x32CD5AC);
+        void *(*getSecond)(void *, const void *) = (void *(*)(void *, const void *))(PlogBase() + 0x32CD6F4);
+        int (*cnt)(void *, const void *) = (int (*)(void *, const void *))(PlogBase() + 0x32CD04C);
+        int c = -1;
+        @try { c = cnt(nav, NULL); } @catch (NSException *e) {}
+        void *top = NULL, *sec = NULL;
+        @try { top = getTop(nav, NULL); } @catch (NSException *e) {}
+        @try { sec = getSecond(nav, NULL); } @catch (NSException *e) {}
+        int topId = PlogValidPtr(top) ? PlogSafeInt32((const uint8_t *)top + 0x10) : 0;
+        int secId = PlogValidPtr(sec) ? PlogSafeInt32((const uint8_t *)sec + 0x10) : 0;
+        NSString *k = [NSString stringWithFormat:@"%d|%p|%p", c, top, sec];
+        if (![k isEqualToString:lastKey]) {
+            lastKey = k;
+            plog(@"### V14 stack=%d top=%p(id=%d) second=%p(id=%d)", c, top, topId, sec, secId);
+            if (PlogValidPtr(top)) plog_flip14_dump_shell(top, "top");
+            if (PlogValidPtr(sec)) plog_flip14_dump_shell(sec, "second");
+        }
+    }
+
+    // 3) 游戏日志新增行
+    plog_flip14_gamelog();
 }
 #endif
 
@@ -1409,6 +1602,9 @@ static void plog_loop(void) {
 #if defined(PLOG_FLIP11)
     @try { plog_flip11_dump_usersave(); } @catch (NSException *e) { (void)e; }
 #endif
+#ifdef PLOG_FLIP14
+    @try { plog_flip14_watch(); } @catch (NSException *e) { (void)e; }
+#endif
     if (n < 7200) {   // 最多跑 1 小时（每 0.5 秒一轮），避免你回来时探针已经停了
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{ plog_loop(); });
@@ -1458,6 +1654,9 @@ __attribute__((constructor)) static void plog_init(void) {
 #endif
 #ifdef PLOG_FLIP11
             @try { plog_flip11_dump_usersave(); } @catch (NSException *e) { (void)e; }
+#endif
+#ifdef PLOG_FLIP14
+            @try { plog_flip14_watch(); } @catch (NSException *e) { (void)e; }
 #endif
         });
         dispatch_resume(timer);
