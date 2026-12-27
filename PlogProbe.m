@@ -47,7 +47,8 @@
 // PLOG_FLIP17 = Flip16 + 修类名跨页读取 + 解 LuaTable 参数(弹窗文案) + 弹窗瞬间 dump 游戏日志尾部
 // PLOG_FLIP18 = Flip17 + 弹窗(登录过期)出现时全进程内存扫描该文案，定位是哪段 Lua/字符串常量弹的
 // PLOG_FLIP19 = Flip18 + 调游戏自带 LuaLoader.LoadLuaFileSync 导出解密后的 Lua 脚本并搜"过期/重新登录"
-#if defined(PLOG_FLIP2) || defined(PLOG_FLIP3) || defined(PLOG_FLIP4) || defined(PLOG_FLIP5) || defined(PLOG_FLIP6) || defined(PLOG_FLIP7) || defined(PLOG_FLIP8) || defined(PLOG_FLIP9) || defined(PLOG_FLIP10) || defined(PLOG_FLIP11) || defined(PLOG_FLIP12) || defined(PLOG_FLIP13) || defined(PLOG_FLIP14) || defined(PLOG_FLIP15) || defined(PLOG_FLIP16) || defined(PLOG_FLIP17) || defined(PLOG_FLIP18) || defined(PLOG_FLIP19)
+// PLOG_FLIP20 = Flip19 + 扫全部 3988 条 Lua 路径，命中「登录过期」整串时把整份脚本内容打进日志
+#if defined(PLOG_FLIP2) || defined(PLOG_FLIP3) || defined(PLOG_FLIP4) || defined(PLOG_FLIP5) || defined(PLOG_FLIP6) || defined(PLOG_FLIP7) || defined(PLOG_FLIP8) || defined(PLOG_FLIP9) || defined(PLOG_FLIP10) || defined(PLOG_FLIP11) || defined(PLOG_FLIP12) || defined(PLOG_FLIP13) || defined(PLOG_FLIP14) || defined(PLOG_FLIP15) || defined(PLOG_FLIP16) || defined(PLOG_FLIP17) || defined(PLOG_FLIP18) || defined(PLOG_FLIP19) || defined(PLOG_FLIP20)
 #ifndef PLOG_FLIP_OS
 #define PLOG_FLIP_OS 1
 #endif
@@ -117,6 +118,13 @@
 #endif
 #endif
 
+// Flip20 = Flip19 + 扫全量路径 + 整份脚本入日志
+#if defined(PLOG_FLIP20)
+#ifndef PLOG_FLIP19
+#define PLOG_FLIP19 1
+#endif
+#endif
+
 // Flip19 = Flip18 + 导出解密 Lua
 #if defined(PLOG_FLIP19)
 #ifndef PLOG_FLIP18
@@ -178,6 +186,8 @@ static NSMutableSet *gSeen = nil;
 static void plog_write(NSString *s) {
 #if defined(PLOG_SAFE_LOG)
     NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plogsafe.log"];
+#elif defined(PLOG_FLIP20)
+    NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plogflip20.log"];
 #elif defined(PLOG_FLIP19)
     NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plogflip19.log"];
 #elif defined(PLOG_FLIP18)
@@ -1471,6 +1481,11 @@ static void plog_flip19_dump_range(int from, int to, void *strKlass, int *pHits,
         buf[len] = 0;
 
         BOOL interesting = NO;
+        static const char kLoginExpired[] = "\xE7\x99\xBB\xE5\xBD\x95\xE8\xBF\x87\xE6\x9C\x9F";  // 登录过期
+        static const char kPleaseRelogin[] = "\xE8\xAF\xB7\xE9\x87\x8D\xE6\x96\xB0\xE7\x99\xBB\xE5\xBD\x95";  // 请重新登录
+        BOOL strong = memmem(buf, (size_t)len, kLoginExpired, sizeof(kLoginExpired) - 1) != NULL;
+        if (memmem(buf, (size_t)len, kPleaseRelogin, sizeof(kPleaseRelogin) - 1)) strong = YES;
+        if (strong) interesting = YES;
         if (memmem(buf, (size_t)len, "\xE8\xBF\x87\xE6\x9C\x9F", 6)) interesting = YES;           // 过期
         if (!interesting && memmem(buf, (size_t)len, "\xE9\x87\x8D\xE6\x96\xB0\xE7\x99\xBB\xE5\xBD\x95", 12)) interesting = YES;  // 重新登录
         if (!interesting && memmem(buf, (size_t)len, "\xE8\xB6\x85\xE6\x97\xB6", 6)) interesting = YES;  // 超时
@@ -1480,7 +1495,7 @@ static void plog_flip19_dump_range(int from, int to, void *strKlass, int *pHits,
             NSData *d = [NSData dataWithBytes:buf length:(NSUInteger)len];
             if ([d writeToFile:dst atomically:YES]) {
                 (*pHits)++;
-                plog(@"### LUA HIT %@ len=%d -> %@", path, len, dst.lastPathComponent);
+                plog(@"### LUA HIT%@ %@ len=%d -> %@", strong ? @"(STRONG)" : @"", path, len, dst.lastPathComponent);
                 const unsigned char *p = buf;
                 const size_t L = (size_t)len;
                 const char *n1 = "\xE8\xBF\x87\xE6\x9C\x9F";
@@ -1501,7 +1516,21 @@ static void plog_flip19_dump_range(int from, int to, void *strKlass, int *pHits,
                     s = [s stringByReplacingOccurrencesOfString:@"\n" withString:@" | "];
                     plog(@"### LUA CTX %@ @%zu: %@", path, o, s.length > 500 ? [s substringToIndex:500] : s);
                     pos = o + 1;
-                    if (++(*pDumped) > 60) break;
+                    if (++(*pDumped) > 200) break;
+                }
+                // 强命中（含「登录过期」/「请重新登录」）：整份脚本按 base64 分块打进日志，
+                // 避免 UTF-8 解码失败退化成 latin1 造成的乱码，线下 base64 解码即可无损还原。
+                if (strong && len <= 400000) {
+                    size_t off = 0;
+                    const size_t kChunk = 1800;
+                    while (off < L) {
+                        size_t n = L - off < kChunk ? L - off : kChunk;
+                        NSData *dd = [NSData dataWithBytes:p + off length:n];
+                        NSString *b64 = [dd base64EncodedStringWithOptions:0];
+                        plog(@"### LUAB64 %@ +%zu: %@", path, off, b64);
+                        off += n;
+                    }
+                    plog(@"### LUAB64 %@ END len=%zu", path, L);
                 }
             }
         }
@@ -1513,7 +1542,7 @@ static void plog_flip19_dump_lua(void) {
     static BOOL done = NO;
     if (done) return;
     done = YES;
-    plog(@"### LUA v2 (x0=path, batched) dump start");
+    plog(@"### LUA v3 (all-paths) dump start");
 
     dispatch_async(dispatch_get_main_queue(), ^{
         void *strKlass = PlogStringKlass();
