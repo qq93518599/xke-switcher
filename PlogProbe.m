@@ -395,6 +395,31 @@ static void *plog_module_instance(uintptr_t slotOff) {
 #define NM_OFF_LASTLOGINERR   0x150
 
 static int gFlip4State = 0;   // 0=未进游戏 1=已登录等userInfo 2=已恢复
+static const char *plog_lserr_name(int v) {
+    switch (v) {
+        case 0: return "Success";
+        case 101: return "AuthNotPass";
+        case 102: return "CannotRecover";
+        case 103: return "AlreadyIn";
+        case 104: return "ProtoVerMismatch";
+        case 105: return "CannotCreateUser";
+        case 106: return "Banned";
+        case 107: return "WhiteListOnly";
+        case 108: return "NeedQueue";
+        case 109: return "Timeout";
+        case 110: return "TooManyClients";
+        case 111: return "AreaPlatfromMismatch";
+        case 112: return "NeedInitUser";
+        case 113: return "NoSceneServer";
+        case 114: return "MaxUserCount";
+        case 115: return "MaxUserCountHard";
+        case 116: return "BannedByJiaZhang";
+        case 117: return "BannedBySafeIdip";
+        case 118: return "BannedBySafeIdipGM";
+        case 119: return "CrossRealmPlayDone";
+        default: return "?";
+    }
+}
 static void plog_flip4_watch(void) {
     void *lm = plog_module_instance(SLOT_LOGINMODULE);
     void *nm = plog_module_instance(SLOT_NETWORKMGR);
@@ -409,8 +434,9 @@ static void plog_flip4_watch(void) {
                      PlogValidPtr(ui) ? 1 : 0, intr, isLoginSrv, isLoginM, lserr, gFlip4State];
     if (![key isEqualToString:lastKey]) {
         lastKey = key;
-        plog(@"### LM userInfo=%d interrupt=%d loginSrv=%d isLogin=%d lastLoginErr=%d errName=%d state=%d",
-             PlogValidPtr(ui) ? 1 : 0, intr, isLoginSrv, isLoginM, lserr, lserr, gFlip4State);
+        plog(@"### LM userInfo=%d interrupt=%d loginSrv=%d isLogin=%d lastLoginErr=%d(%s) state=%d",
+             PlogValidPtr(ui) ? 1 : 0, intr, isLoginSrv, isLoginM, lserr,
+             plog_lserr_name(lserr), gFlip4State);
     }
 }
 #endif
