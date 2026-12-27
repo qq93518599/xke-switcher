@@ -34,7 +34,9 @@
 // PLOG_FLIP8 = Flip7 + 无条件打印 LAST_PLATFORMTYPE 字段/UserSave 读写结果 + LoginModule/NetworkManager 状态
 // PLOG_FLIP9 = Flip8 + 修好 50ms 定时器（ARC 下局部 dispatch_source 会被释放导致从不触发）
 // PLOG_FLIP10 = Flip9 去掉未验证的 NetworkManager 槽读取（Flip9 崩溃点），只保留已验证的 UserSave 写入
-#if defined(PLOG_FLIP2) || defined(PLOG_FLIP3) || defined(PLOG_FLIP4) || defined(PLOG_FLIP5) || defined(PLOG_FLIP6) || defined(PLOG_FLIP7) || defined(PLOG_FLIP8) || defined(PLOG_FLIP9) || defined(PLOG_FLIP10)
+// PLOG_FLIP11 = Flip10 + 修掉 UserSave 传参 bug（IL2CPP 要 Il2CppString* 不是 NSString*）+ 安全检查 + 转储 UserSave
+// PLOG_FLIP12 = 最小安全版：Flip5（osType 一直压 1）+ 修好的 50ms 定时器；不碰 UserSave、不读模块槽
+#if defined(PLOG_FLIP2) || defined(PLOG_FLIP3) || defined(PLOG_FLIP4) || defined(PLOG_FLIP5) || defined(PLOG_FLIP6) || defined(PLOG_FLIP7) || defined(PLOG_FLIP8) || defined(PLOG_FLIP9) || defined(PLOG_FLIP10) || defined(PLOG_FLIP11) || defined(PLOG_FLIP12)
 #ifndef PLOG_FLIP_OS
 #define PLOG_FLIP_OS 1
 #endif
@@ -84,11 +86,35 @@
 #endif
 #endif
 
+// Flip12 = Flip5 最小安全版 + 修好的定时器
+#if defined(PLOG_FLIP12)
+#ifndef PLOG_FLIP3
+#define PLOG_FLIP3 1
+#endif
+#ifndef PLOG_FLIP5
+#define PLOG_FLIP5 1
+#endif
+#endif
+
+// Flip11 = Flip10 + 修好 IL2CPP 传参 + UserSave 转储
+#if defined(PLOG_FLIP11)
+#ifndef PLOG_FLIP3
+#define PLOG_FLIP3 1
+#endif
+#ifndef PLOG_FLIP7
+#define PLOG_FLIP7 1
+#endif
+#endif
+
 static NSMutableSet *gSeen = nil;
 
 static void plog_write(NSString *s) {
 #if defined(PLOG_SAFE_LOG)
     NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plogsafe.log"];
+#elif defined(PLOG_FLIP11)
+    NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plogflip11.log"];
+#elif defined(PLOG_FLIP12)
+    NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plogflip12.log"];
 #elif defined(PLOG_FLIP10)
     NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/plogflip10.log"];
 #elif defined(PLOG_FLIP9)
@@ -439,7 +465,7 @@ static int gFlipCount = 0;
 // 这里不读任何未验证的类槽/偏移，只用已验证的 PlatformLogin 字段，避免崩溃。
 #endif
 
-#if !defined(PLOG_FLIP5) && !defined(PLOG_FLIP6) && !defined(PLOG_FLIP7) && !defined(PLOG_FLIP8) && !defined(PLOG_FLIP10)
+#if !defined(PLOG_FLIP5) && !defined(PLOG_FLIP6) && !defined(PLOG_FLIP7) && !defined(PLOG_FLIP8) && !defined(PLOG_FLIP10) && !defined(PLOG_FLIP12)
 static void plog_maybe_flip_ostype(void *inst) {
     if (!PlogValidPtr(inst)) return;
     int cur = *(int32_t *)((uint8_t *)inst + PL_OFF_OS_TYPE);
@@ -499,7 +525,7 @@ static void plog_maybe_flip_ostype(void *inst) {
 #endif
 #endif
 
-#if defined(PLOG_FLIP5) || defined(PLOG_FLIP6) || defined(PLOG_FLIP7) || defined(PLOG_FLIP8) || defined(PLOG_FLIP9) || defined(PLOG_FLIP10)
+#if defined(PLOG_FLIP5) || defined(PLOG_FLIP6) || defined(PLOG_FLIP7) || defined(PLOG_FLIP8) || defined(PLOG_FLIP9) || defined(PLOG_FLIP10) || defined(PLOG_FLIP11) || defined(PLOG_FLIP12)
 // Flip5/6/7：全程保持 Android（登录中、进游戏后都不恢复）。
 static void plog_maybe_flip_ostype(void *inst) {
     if (!PlogValidPtr(inst)) return;
@@ -513,7 +539,7 @@ static void plog_maybe_flip_ostype(void *inst) {
 }
 #endif
 
-#if defined(PLOG_FLIP7) || defined(PLOG_FLIP8) || defined(PLOG_FLIP9) || defined(PLOG_FLIP10)
+#if defined(PLOG_FLIP7) || defined(PLOG_FLIP8) || defined(PLOG_FLIP9) || defined(PLOG_FLIP10) || defined(PLOG_FLIP11)
 // Flip7：从源头固定平台。
 // TryAutoLogin 里 `w21 = UserSave.GetInt(this.LAST_PLATFORMTYPE, 0)`（0x2c2c42c），
 // 然后 setPlatformLoginType(w21) / setOsType(w21)。也就是说「上次用的平台类型」是持久化的，
@@ -526,8 +552,13 @@ static const uintptr_t RVA_USERSAVE_SAVE        = 0x3417CC0;  // instance void S
 #define PL_OFF_LAST_PLATFORMTYPE 0x20
 
 static void plog_flip7_fix_platform_key(void) {
+    // 0.5s 一次足够；50ms 一次调 IL2CPP 太频繁
+    static int tick = 0;
+    if ((tick++ % 10) != 0) return;
     void *inst = PLInstance();
     if (!PlogValidPtr(inst)) return;
+    // 注意：raw 才是 IL2CPP 认的 Il2CppString*。key 是 NSString，只能用于日志显示，
+    // 传给 IL2CPP 的 GetInt/SetInt 会被当成字符串解引用直接闪退（Flip9 就是这么崩的）。
     void *raw = *(void **)((uint8_t *)inst + PL_OFF_LAST_PLATFORMTYPE);
     NSString *key = PLReadStr(inst, PL_OFF_LAST_PLATFORMTYPE);
     static BOOL loggedKey = NO;
@@ -535,25 +566,82 @@ static void plog_flip7_fix_platform_key(void) {
         loggedKey = YES;
         plog(@"### FLIP7 raw@0x20=%p key=%@", raw, key ?: @"(nil)");
     }
-    if (!key.length) return;
+    if (!PlogValidPtr(raw)) return;
+    // 基本校验：Il2CppString 布局 [0..0xF]=klass/monitor，[0x10]=length，[0x14]=utf16 chars
+    int32_t slen = *(int32_t *)((uint8_t *)raw + 0x10);
+    if (slen <= 0 || slen > 256) {
+        static BOOL loggedBadLen = NO;
+        if (!loggedBadLen) { loggedBadLen = YES; plog(@"### FLIP7 raw@0x20 length=%d 异常，跳过", slen); }
+        return;
+    }
 
-    // 这两个是 IL2CPP 静态方法：x0 = 参数，没有 this 指针
+    // 这两个是 IL2CPP 静态方法：x0 = key(Il2CppString*)，没有 this 指针
     int (*getInt)(const void *, int, const void *) = (int (*)(const void *, int, const void *))(PlogBase() + RVA_USERSAVE_GETINT);
     void (*setInt)(const void *, int, const void *) = (void (*)(const void *, int, const void *))(PlogBase() + RVA_USERSAVE_SETINT);
     void *(*getInst)(const void *) = (void *(*)(const void *))(PlogBase() + RVA_USERSAVE_GETINSTANCE);
 
-    int cur = getInt((__bridge void *)key, 0, NULL);
+    void *us = getInst(NULL);
+    if (!PlogValidPtr(us)) {
+        static BOOL loggedNoUs = NO;
+        if (!loggedNoUs) { loggedNoUs = YES; plog(@"### FLIP7 UserSave=null，跳过"); }
+        return;
+    }
+    // 安全闸：UserSave._properties(0x20) 必须已加载，否则 SetInt 里 Dictionary.TryGetValue 会崩
+    void *props = *(void **)((uint8_t *)us + 0x20);
+    if (!PlogValidPtr(props)) {
+        static BOOL loggedNoProps = NO;
+        if (!loggedNoProps) { loggedNoProps = YES; plog(@"### FLIP7 UserSave._properties=null，跳过"); }
+        return;
+    }
+
+    int cur = getInt(raw, 0, NULL);
     static int lastLogged = -999;
     if (cur == 102) {
         if (lastLogged != 102) { lastLogged = 102; plog(@"### FLIP7 key=%@ already=102(AndroidQQ)", key); }
         return;
     }
     // SetInt 内部最后会自动调 UserSave.Save()（0x3418160 处 bl 0x3417cc0），这里不用再手动 Save。
-    setInt((__bridge void *)key, 102, NULL);
-    int after = getInt((__bridge void *)key, 0, NULL);
+    setInt(raw, 102, NULL);
+    int after = getInt(raw, 0, NULL);
     lastLogged = after;
     plog(@"### FLIP7 key=%@ %d -> %d (AndroidQQ)，已写入", key, cur, after);
 }
+
+#ifdef PLOG_FLIP11
+// 一次性把 UserSave 的存储位置和内容转储出来（只读），确认「平台类型」到底存在哪里
+static void plog_flip11_dump_usersave(void) {
+    static BOOL done = NO;
+    if (done) return;
+    done = YES;
+    @try {
+        void *(*getInst)(const void *) = (void *(*)(const void *))(PlogBase() + RVA_USERSAVE_GETINSTANCE);
+        void *us = getInst(NULL);
+        if (PlogValidPtr(us)) {
+            void *(*getPath)(void *, const void *) = (void *(*)(void *, const void *))(PlogBase() + 0x34177C4);
+            NSString *path = PlogReadIl2CppStr(getPath(us, NULL));
+            plog(@"### US path=%@", path ?: @"(nil)");
+            if (path.length) {
+                NSString *content = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil];
+                plog(@"### US content len=%lu", (unsigned long)content.length);
+                int shown = 0;
+                for (NSString *line in [content componentsSeparatedByString:@"\n"]) {
+                    if ([line rangeOfString:@"PLATFORM"].location != NSNotFound ||
+                        [line rangeOfString:@"LAST_"].location != NSNotFound) {
+                        plog(@"### US %@", line.length > 300 ? [line substringToIndex:300] : line);
+                        if (++shown >= 10) break;
+                    }
+                }
+                if (!shown) plog(@"### US (no PLATFORM/LAST_ keys found)");
+            }
+        }
+        NSString *docs = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents"];
+        NSArray *names = [[NSFileManager defaultManager] contentsOfDirectoryAtPath:docs error:nil];
+        plog(@"### US Documents: %@", [names componentsJoinedByString:@", "]);
+    } @catch (NSException *e) {
+        plog(@"### US dump exception: %@", [e reason]);
+    }
+}
+#endif
 #endif
 
 #if defined(PLOG_FLIP6) || defined(PLOG_FLIP8)
@@ -1273,8 +1361,11 @@ static void plog_loop(void) {
     // 双保险：即使定时器出问题，0.5 秒轮询里也要把这些诊断/修正跑起来
     @try { plog_flip6_watch(); } @catch (NSException *e) { (void)e; }
 #endif
-#if defined(PLOG_FLIP7) || defined(PLOG_FLIP8)
+#if defined(PLOG_FLIP7) || defined(PLOG_FLIP8) || defined(PLOG_FLIP11)
     @try { plog_flip7_fix_platform_key(); } @catch (NSException *e) { (void)e; }
+#endif
+#if defined(PLOG_FLIP11)
+    @try { plog_flip11_dump_usersave(); } @catch (NSException *e) { (void)e; }
 #endif
     if (n < 7200) {   // 最多跑 1 小时（每 0.5 秒一轮），避免你回来时探针已经停了
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
@@ -1320,8 +1411,11 @@ __attribute__((constructor)) static void plog_init(void) {
 #if defined(PLOG_FLIP6) || defined(PLOG_FLIP8)
             @try { plog_flip6_watch(); } @catch (NSException *e) { (void)e; }
 #endif
-#if defined(PLOG_FLIP7) || defined(PLOG_FLIP8)
+#if defined(PLOG_FLIP7) || defined(PLOG_FLIP8) || defined(PLOG_FLIP11)
             @try { plog_flip7_fix_platform_key(); } @catch (NSException *e) { (void)e; }
+#endif
+#ifdef PLOG_FLIP11
+            @try { plog_flip11_dump_usersave(); } @catch (NSException *e) { (void)e; }
 #endif
         });
         dispatch_resume(timer);
