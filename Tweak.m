@@ -2249,8 +2249,10 @@ static void XKECYQFReset(void) {
 static void XKECYQFAdvance(void) {
     gYQFWaiting = NO; gYQFCurSlot = 0;
     gYQFIdx++;
-    if (gYQFIdx >= (int)gYQFSeq.count) gYQFIdx = 0;
-    gYQFNextAt = CFAbsoluteTimeGetCurrent();
+    // 圈尾停顿 1.6s：把原本压在圈首 2技能 前的 CD 等待前移，2技能按下时已 ready（安卓 6圈x6轮实测 DPS 持平）
+    NSTimeInterval gap = 0;
+    if (gYQFIdx >= (int)gYQFSeq.count) { gYQFIdx = 0; gap = 1.600; }
+    gYQFNextAt = CFAbsoluteTimeGetCurrent() + gap;
 }
 static void XKECTickYQF(void) {
     if (!gXKEComboRunning || !gYQFSeq.count) return;
